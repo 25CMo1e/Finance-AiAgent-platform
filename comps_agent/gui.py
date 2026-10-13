@@ -1,0 +1,1086 @@
+"""Zero-dependency local web GUI for the comps agent.
+
+Run it with::
+
+    python gui.py                     # or: python agent.py --gui
+    python -m comps_agent.gui --port 8765
+
+The GUI is a small ``http.server`` app: the browser page collects a prompt and
+options, the server runs the existing pipeline in a background thread, then
+returns the rendered report (Markdown -> HTML) with the SVG charts inlined.
+Nothing outside the standard library is required.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import html as html_lib
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import threading
+import time
+import uuid
+import webbrowser
+from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.cookies import SimpleCookie
+from pathlib import Path
+from typing import Optional
+from urllib.parse import parse_qs, unquote, urlparse
+
+from . import mdrender, tools
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:  # allow "python comps_agent/gui.py" too
+    sys.path.insert(0, str(ROOT))
+
+from agent import run as run_agent  # noqa: E402
+
+INDEX_PATH = Path(__file__).resolve().parent / "webui" / "index.html"
+html_escape = html_lib.escape
+DEFAULT_RUNS_DIR = ROOT / "output" / "gui"
+KB_DIR = ROOT / "kb"                       # 知识库根目录（与代码默认值一致）
+KB_MATERIALS_DIR = KB_DIR / "materials"    # 从网页上传进知识库的原始文件
+
+# 任务目录里的产出物按类型提供（Office/PDF 走下载，SVG 走内联预览）
+_MIME_TYPES = {
+    ".svg": "image/svg+xml",
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".md": "text/markdown; charset=utf-8",
+    ".csv": "text/csv; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8",
+}
+
+# Refuse oversized submissions early (the body carries the files base64-encoded,
+# so the wire size is ~4/3 of the raw bytes).
+MAX_BODY_BYTES = 80 * 1024 * 1024
+
+# A client that stalls mid-upload (Wi-Fi switch, laptop going to sleep, dropped
+# VPN) must not pin a handler thread forever: give up on the request body after
+# this many seconds without receiving *anything*, and reap idle keep-alive
+# connections after the longer idle window. Both timeouts are about silence,
+# not about total duration, so a slow-but-steady upload is never cut short.
+BODY_READ_TIMEOUT = 45.0
+IDLE_CONNECTION_TIMEOUT = 75.0
+
+# Bumped whenever the frontend/backend contract changes; shown in the UI so it
+# is obvious whether the running process is the current code.
+GUI_BUILD = "v9 · AI 平台 Demo"
+
+
+def lan_ips() -> list[str]:
+    """Best-effort list of this machine's LAN addresses (for sharing the URL)."""
+
+    ips: list[str] = []
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        probe.connect(("8.8.8.8", 80))  # no packets sent; just picks the route
+        ips.append(probe.getsockname()[0])
+    except OSError:
+        pass
+    finally:
+        probe.close()
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip not in ips and not ip.startswith("127."):
+                ips.append(ip)
+    except OSError:
+        pass
+    if not ips:
+        try:
+            ip = socket.gethostbyname(socket.gethostname())
+            if ip and not ip.startswith("127."):
+                ips.append(ip)
+        except OSError:
+            pass
+    return ips
+
+
+def check_reachable(host: str, port: int, timeout: float = 2.0) -> bool:
+    """Can this machine reach its own LAN address:port? (startup self-check)"""
+
+    if host in ("0.0.0.0", "", "::"):
+        return True
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _persist_token(token: str, path: str = ".env") -> bool:
+    """Remember an auto-generated access token so restarts keep the same link.
+
+    Without this, every restart mints a new token and every colleague's open
+    tab silently starts failing with 401. Returns True when the value was
+    written; an existing ``COMPS_GUI_TOKEN`` is never overwritten.
+    """
+
+    if not token:
+        return False
+    env_path = Path(path)
+    try:
+        existing = env_path.read_text(encoding="utf-8") if env_path.exists() else ""
+        if "COMPS_GUI_TOKEN" in existing:
+            return False
+        prefix = "" if (not existing or existing.endswith("\n")) else "\n"
+        with env_path.open("a", encoding="utf-8") as fh:
+            fh.write(f"{prefix}\n# 固定访问口令：改掉它，同事手里的旧链接会失效\n"
+                     f"COMPS_GUI_TOKEN={token}\n")
+        return True
+    except OSError:
+        return False
+
+# The GUI is target-agnostic: no company or sector is baked in. These strings
+# are only placeholders/templates the user is expected to fill in.
+PROMPT_PLACEHOLDER = (
+    "例如：帮我做一个【目标公司/代码】的可比公司分析，重点关注【赛道或业务】的同业公司，"
+    "包含 EV/Revenue、EV/Gross Profit、增长率、利润率等关键指标。"
+)
+PROMPT_TEMPLATE = (
+    "对【目标公司/代码】做一份可比公司分析，重点关注【赛道或业务】的同业公司，"
+    "包含 EV/Revenue、EV/Gross Profit、增长率、利润率等关键指标。"
+)
+
+_STATE_LABEL = {
+    "queued": "排队中",
+    "running": "运行中",
+    "done": "已完成",
+    "error": "失败",
+}
+
+
+@dataclass
+class Job:
+    id: str
+    prompt: str
+    live: bool
+    llm: bool
+    out_dir: Path
+    demo: bool = False
+    sid: str = ""  # browser session that submitted it (shared server hygiene)
+    files: list = field(default_factory=list)  # paths of uploaded material
+    materials: list = field(default_factory=list)  # their display names
+    state: str = "queued"
+    logs: list[str] = field(default_factory=list)
+    report_md: str = ""
+    error: str = ""
+    meta: dict = field(default_factory=dict)
+    created: float = field(default_factory=time.time)
+    finished: Optional[float] = None
+    lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def log(self, message: str) -> None:
+        stamp = time.strftime("%H:%M:%S")
+        with self.lock:
+            self.logs.append(f"[{stamp}] {message}")
+
+    @property
+    def mode(self) -> str:
+        parts = ["演示模式（忽略输入）"] if self.demo else ["实时联网"]
+        parts.append("DeepSeek 叙述" if self.llm else "确定性模板")
+        return " · ".join(parts)
+
+    def snapshot(self, with_html: bool = True, current_sid: str = "") -> dict:
+        with self.lock:
+            logs = list(self.logs)
+            report_md = self.report_md
+            state, error = self.state, self.error
+        short = self.prompt.strip().replace("\n", " ")
+        data = {
+            "id": self.id,
+            "prompt": self.prompt,
+            "prompt_short": short[:60] + ("…" if len(short) > 60 else ""),
+            "state": state,
+            "state_label": _STATE_LABEL.get(state, state),
+            "mode": self.mode,
+            "created": time.strftime("%m-%d %H:%M:%S", time.localtime(self.created)),
+            "logs": logs,
+            "error": error,
+            "out_dir": str(self.out_dir),
+            "elapsed": round((self.finished or time.time()) - self.created, 1),
+            "title": _report_title(report_md) if report_md else "报告预览",
+            "demo": self.demo,
+            "materials": list(self.materials),
+            "material_count": len(self.materials),
+            "plan": dict(self.meta.get("plan") or {}),
+            "mine": bool(self.sid) and self.sid == (current_sid or ""),
+            "docx": (self.out_dir / "report.docx").exists(),
+            "pdf": (self.out_dir / "report.pdf").exists(),
+        }
+        if with_html and state == "done" and report_md:
+            try:
+                data["report_html"] = mdrender.render(report_md, image_resolver=self._resolve_image)
+            except Exception as exc:  # noqa: BLE001 - never wedge the UI
+                self.log(f"报告渲染失败（已回退为纯文本）：{type(exc).__name__}: {exc}")
+                data["report_html"] = (
+                    '<div class="error-card">报告渲染成 HTML 时出错，下面是原始 Markdown'
+                    f"（{html_escape(type(exc).__name__)}: {html_escape(str(exc))}）</div>"
+                    f"<pre>{html_escape(report_md)}</pre>"
+                )
+                data["render_error"] = f"{type(exc).__name__}: {exc}"
+        return data
+
+    def _resolve_image(self, src: str, alt: str) -> str:
+        """Inline ``charts/*.svg`` instead of issuing extra requests."""
+
+        fallback = f'<img src="{src}" alt="{alt}">'
+        if src.startswith(("http://", "https://", "data:")):
+            return fallback
+        candidate = (self.out_dir / src).resolve()
+        try:
+            candidate.relative_to(self.out_dir.resolve())
+        except ValueError:
+            return fallback
+        if candidate.suffix.lower() != ".svg" or not candidate.exists():
+            return fallback
+        svg = candidate.read_text(encoding="utf-8")
+        if svg.lstrip().startswith("<?xml"):
+            svg = svg.split("?>", 1)[-1]
+        return (
+            f'<figure class="chart">{svg}'
+            f"<figcaption>{alt or candidate.name} · {candidate.name}</figcaption></figure>"
+        )
+
+
+def _report_title(report_md: str) -> str:
+    for line in report_md.splitlines():
+        line = line.strip()
+        if line.startswith("# "):
+            return line[2:].strip()
+    return "报告预览"
+
+
+def _safe_material_name(name: str) -> str:
+    """Strip any directory component so an upload cannot escape the job folder."""
+
+    name = os.path.basename(str(name or "").strip().replace("\\", "/"))
+    name = re.sub(r"[^0-9A-Za-z\u4e00-\u9fff._\-()\[\] ]+", "_", name).strip(" .")
+    return name or "material"
+
+
+def _save_upload(upload_dir: Path, name: str, data: bytes) -> Path:
+    safe = _safe_material_name(name)
+    path = upload_dir / safe
+    stem, suffix = path.stem, path.suffix
+    n = 2
+    while path.exists():
+        path = upload_dir / f"{stem}-{n}{suffix}"
+        n += 1
+    path.write_bytes(data)
+    return path
+
+
+def _decode_uploads(items) -> list:
+    """Turn ``[{name, data(base64)}]`` from the browser into (name, bytes)."""
+
+    out: list = []
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "material")
+        b64 = item.get("data") or item.get("base64") or ""
+        if not b64:
+            continue
+        try:
+            raw = base64.b64decode(str(b64), validate=False)
+        except (ValueError, TypeError):
+            continue
+        if raw:
+            out.append((name, raw))
+    return out
+
+
+def _save_kb_upload(name: str, data: bytes) -> Path:
+    """把上传文件落到知识库材料目录；同名文件按"更新"处理（覆盖后重建索引）。"""
+
+    KB_MATERIALS_DIR.mkdir(parents=True, exist_ok=True)
+    path = KB_MATERIALS_DIR / _safe_material_name(name)
+    path.write_bytes(data)
+    return path
+
+
+def _kb_info() -> dict:
+    """知识库状态 + 可选项（给前端渲染知识库页面用）。"""
+
+    import sys
+
+    from . import embedding, kb
+    from .llm import _config, internal_egress_allowed
+
+    overview = kb.stats(KB_DIR)
+    vector = overview.get("vector") or {}
+    files = []
+    for item in overview.get("files", []):
+        path = str(item.get("path") or "")
+        files.append({
+            "title": item.get("title", ""),
+            "name": Path(path).name,
+            "path": path,
+            "kind": item.get("kind", ""),
+            "level": item.get("level", ""),
+            "indexed_at": item.get("indexed_at", ""),
+            "note": item.get("note", ""),
+            # 只有网页上传进 materials/ 的文件才允许在页面上删除；外部索引目录不动。
+            "deletable": path.startswith(str(KB_MATERIALS_DIR)),
+        })
+    cfg = _config()
+    allowed, why = internal_egress_allowed(cfg["base_url"])
+    embed_cfg = embedding.config()
+    return {
+        "kb_dir": str(KB_DIR),
+        "materials_dir": str(KB_MATERIALS_DIR),
+        "documents": overview.get("documents", 0),
+        "chunks": overview.get("chunks", 0),
+        "by_kind": overview.get("by_kind", {}),
+        "files": files,
+        "vector": {
+            "enabled": vector.get("enabled"),
+            "ready": vector.get("ready"),
+            "coverage": vector.get("coverage"),
+            "vectors": vector.get("vectors"),
+            "chunks": vector.get("chunks"),
+            "pending": vector.get("pending"),
+            "model": vector.get("model"),
+            "dim": vector.get("dim"),
+            "reason": vector.get("reason", ""),
+            "last_error": vector.get("last_error", ""),
+        },
+        "projects": _kb_projects(),
+        "embedding": {
+            "model": embed_cfg.model,
+            "local_path": embed_cfg.local_path,
+            "batch_size": embed_cfg.batch_size,
+            "python": sys.version.split()[0],
+            "executable": sys.executable,
+            "venv_python": str(ROOT / ".venv" / "bin" / "python"),
+            "venv_exists": (ROOT / ".venv" / "bin" / "python").exists(),
+            "using_venv": _using_project_venv(),
+        },
+        "llm": {
+            "available": bool(cfg["api_key"]),
+            "model": cfg["model"],
+            "base_url": cfg["base_url"],
+            "internal_egress_allowed": allowed,
+            "internal_egress_reason": why,
+            "block_switch": os.environ.get("KB_BLOCK_INTERNAL_EGRESS", "0"),
+        },
+        "build": GUI_BUILD,
+    }
+
+
+def _using_project_venv() -> bool:
+    """服务是不是用项目 .venv 的 Python 跑的（决定了向量能不能用）。"""
+
+    venv_python = (ROOT / ".venv" / "bin" / "python").resolve()
+    try:
+        return Path(sys.executable).resolve() == venv_python
+    except OSError:
+        return False
+
+
+def _kb_projects() -> list[dict]:
+    """库里出现过哪些 project（用于问答/上传时的过滤下拉）。"""
+
+    import sqlite3
+
+    db = KB_DIR / "index.db"
+    if not db.exists():
+        return []
+    try:
+        with sqlite3.connect(db) as con:
+            rows = con.execute(
+                "SELECT COALESCE(project,''), COUNT(*) FROM documents GROUP BY 1 ORDER BY 2 DESC"
+            ).fetchall()
+        return [{"project": project, "documents": count} for project, count in rows]
+    except sqlite3.DatabaseError:
+        return []
+
+
+def _kb_upload(payload: dict) -> dict:
+    """上传文件 → 落盘 → 走工具注册表入库（同一路径有审计、有 caller）。"""
+
+    uploads = _decode_uploads(payload.get("files"))
+    if not uploads:
+        return {"error": "没有收到文件。"}
+    project = str(payload.get("project") or "").strip()
+    level = str(payload.get("level") or "internal").strip() or "internal"
+    saved: list[str] = []
+    failed: list[dict] = []
+    for name, data in uploads:
+        try:
+            saved.append(str(_save_kb_upload(name, data)))
+        except OSError as exc:
+            failed.append({"name": name, "error": f"保存失败：{exc}"})
+    outcome = {"saved": saved, "failed": failed}
+    if saved:
+        result = tools.call("kb_index", paths=saved, level=level, project=project,
+                            kb_dir=str(KB_DIR))
+        outcome["ok"] = bool(result.get("ok"))
+        outcome["stats"] = result.get("result") if result.get("ok") else None
+        if not result.get("ok"):
+            outcome["error"] = result.get("error")
+    outcome["status"] = _kb_info()
+    return outcome
+
+
+def _kb_delete(payload: dict) -> dict:
+    """删除网页上传的文件并同步清理索引（只允许删 materials/ 里的文件）。"""
+
+    requested = _safe_material_name(str(payload.get("name") or ""))
+    target = (KB_MATERIALS_DIR / requested).resolve()
+    if not target.is_file():
+        # 前端可能只传了不带扩展名的标题：按 stem 匹配一个真实文件
+        import glob as _glob
+
+        pattern = _glob.escape(requested) + ".*"
+        matches = sorted(p for p in KB_MATERIALS_DIR.glob(pattern) if p.is_file())
+        if len(matches) == 1:
+            target = matches[0].resolve()
+    try:
+        target.relative_to(KB_MATERIALS_DIR.resolve())
+    except ValueError:
+        return {"error": "路径越界。"}
+    if not target.is_file():
+        return {"error": f"文件不存在：{requested}"}
+    target.unlink()
+    result = tools.call("kb_index", paths=[str(KB_MATERIALS_DIR)], level="internal",
+                        kb_dir=str(KB_DIR))
+    return {"ok": bool(result.get("ok")), "removed": target.name,
+            "error": result.get("error"), "status": _kb_info()}
+
+
+def _kb_ask(payload: dict) -> dict:
+    from . import kb_qa
+
+    question = str(payload.get("question") or "").strip()
+    if not question:
+        return {"error": "请输入问题。"}
+    top_k = payload.get("top_k") or kb_qa.DEFAULT_TOP_K
+    try:
+        top_k = max(1, min(10, int(top_k)))
+    except (TypeError, ValueError):
+        top_k = kb_qa.DEFAULT_TOP_K
+    retrieval = str(payload.get("retrieval") or "auto").strip().lower() or "auto"
+    if retrieval not in ("auto", "hybrid", "bm25", "vector"):
+        retrieval = "auto"
+    return kb_qa.ask(
+        question, kb_dir=KB_DIR, top_k=top_k,
+        project=str(payload.get("project") or "").strip() or None,
+        level=str(payload.get("level") or "").strip() or None,
+        retrieval=retrieval,
+        use_llm=bool(payload.get("use_llm", True)),
+    )
+
+
+class JobStore:
+    def __init__(self, runs_dir: Path, max_concurrent: int = 3) -> None:
+        self.runs_dir = runs_dir
+        # Several colleagues share one server: cap how many analyses run at the
+        # same time, and let the rest wait in the queue instead of hammering
+        # the LLM / SEC endpoints (and getting rate-limited).
+        self.max_concurrent = max(1, int(max_concurrent))
+        self._slots = threading.Semaphore(self.max_concurrent)
+        self._waiting = 0
+        self._jobs: dict[str, Job] = {}
+        self._order: list[str] = []
+        self._lock = threading.Lock()
+
+    def running_count(self) -> int:
+        with self._lock:
+            return sum(1 for i in self._order if self._jobs[i].state == "running")
+
+    def queue_length(self) -> int:
+        with self._lock:
+            return sum(1 for i in self._order if self._jobs[i].state == "queued")
+
+    def create(self, prompt: str, live: bool, llm: bool, demo: bool = False,
+               sid: str = "", uploads: Optional[list] = None) -> Job:
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        job_id = f"{stamp}-{uuid.uuid4().hex[:4]}"
+        job = Job(id=job_id, prompt=prompt, live=live, llm=llm, demo=demo, sid=sid,
+                  out_dir=self.runs_dir / job_id)
+        if uploads:
+            upload_dir = job.out_dir / "uploads"
+            upload_dir.mkdir(parents=True, exist_ok=True)
+            for name, data in uploads:
+                path = _save_upload(upload_dir, name, data)
+                job.files.append(path)
+                job.materials.append(path.name)
+        with self._lock:
+            self._jobs[job_id] = job
+            self._order.insert(0, job_id)
+        job.log(f"任务 {job_id} 已创建｜模式：{job.mode}")
+        job.log(f"输出目录：{job.out_dir}")
+        if job.materials:
+            job.log(f"已收到目标公司材料 {len(job.materials)} 个：{'、'.join(job.materials)}")
+        busy = self.running_count()
+        if busy >= self.max_concurrent or self.queue_length() > 1:
+            job.log(
+                f"排队中：服务器同时最多跑 {self.max_concurrent} 个任务，"
+                f"当前 {busy} 个在跑、{max(0, self.queue_length() - 1)} 个在等。"
+                "轮到你会自动开始，期间的日志会照常刷新。"
+            )
+        if demo:
+            job.log("提示：演示模式输出的是一份内置样例报告，与你在需求里写的公司无关。")
+        threading.Thread(target=self._execute, args=(job,), daemon=True, name=f"job-{job_id}").start()
+        return job
+
+    def get(self, job_id: str) -> Optional[Job]:
+        with self._lock:
+            return self._jobs.get(job_id)
+
+    def all(self) -> list[Job]:
+        with self._lock:
+            return [self._jobs[i] for i in self._order]
+
+    def _execute(self, job: Job) -> None:
+        self._slots.acquire()          # 排队：超过并发上限时在这里等
+        try:
+            with job.lock:
+                job.state = "running"
+            job.log("开始执行。")
+            self._run_once(job)
+        finally:
+            self._slots.release()
+
+    def _run_once(self, job: Job) -> None:
+        # 审计上下文：本次任务里所有工具调用的审计行都会带上提交者会话（caller）。
+        tools.set_caller(job.sid)
+        try:
+            report_path = run_agent(
+                job.prompt, job.out_dir, use_llm=job.llm,
+                log=job.log, demo=job.demo, meta=job.meta,
+                files=job.files,
+            )
+            with job.lock:
+                job.report_md = report_path.read_text(encoding="utf-8")
+                job.state = "done"
+        except Exception as exc:  # noqa: BLE001 - surfaced to the UI
+            job.log(f"出错：{type(exc).__name__}: {exc}")
+            with job.lock:
+                job.error = f"{type(exc).__name__}: {exc}"
+                job.state = "error"
+        finally:
+            with job.lock:
+                job.finished = time.time()
+            job.log(f"任务结束（{_STATE_LABEL.get(job.state, job.state)}）")
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "CompsGui/1.0"
+    protocol_version = "HTTP/1.1"
+    # Applied by StreamRequestHandler.setup(): an idle keep-alive connection is
+    # closed instead of blocking a thread until the client comes back.
+    timeout = IDLE_CONNECTION_TIMEOUT
+    store: JobStore  # injected by build_server
+    token: str = ""  # shared access token; empty = open access
+
+    # -- sessions / access control ---------------------------------------
+    def _prepare(self) -> None:
+        """Resolve the browser session and check the (optional) access token."""
+
+        jar = SimpleCookie()
+        try:
+            jar.load(self.headers.get("Cookie") or "")
+        except Exception:  # noqa: BLE001
+            jar = SimpleCookie()
+        self.cookies = {k: v.value for k, v in jar.items()}
+        self.new_cookies: dict[str, str] = {}
+
+        sid = self.cookies.get("comps_sid", "")
+        if not re.fullmatch(r"[0-9a-f]{16,32}", sid or ""):
+            sid = uuid.uuid4().hex
+            self.new_cookies["comps_sid"] = sid
+        self.sid = sid
+
+        params = parse_qs(urlparse(self.path).query)
+        supplied = (
+            (params.get("token") or [""])[0]
+            or self.headers.get("X-Auth-Token")
+            or self.cookies.get("comps_token", "")
+        )
+        self.authed = (not self.token) or (supplied == self.token)
+        if self.token and self.authed and self.cookies.get("comps_token") != self.token:
+            self.new_cookies["comps_token"] = self.token
+
+    def _client_is_local(self) -> bool:
+        return (self.client_address[0] or "") in ("127.0.0.1", "::1")
+
+    def _login_page(self, error: str = "") -> None:
+        tip = f'<p class="err">{html_escape(error)}</p>' if error else ""
+        body = f"""<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI 平台 Demo · 访问口令</title>
+<style>
+ body{{font:14px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;background:#f5f6f8;color:#16181d;
+      display:grid;place-items:center;height:100vh;margin:0}}
+ form{{background:#fff;border:1px solid #e3e6ea;border-radius:12px;padding:28px 30px;width:min(92vw,360px);
+      box-shadow:0 8px 24px -12px rgba(16,24,40,.18)}}
+ h1{{font-size:16px;margin:0 0 6px}} p{{margin:0 0 16px;color:#6b7280;font-size:12.5px;line-height:1.6}}
+ input{{width:100%;box-sizing:border-box;padding:10px 12px;font:inherit;border:1px solid #e3e6ea;border-radius:9px}}
+ input:focus{{outline:none;border-color:#2f4fd8;box-shadow:0 0 0 3px #eef1fe}}
+ button{{width:100%;margin-top:12px;padding:10px;border:0;border-radius:9px;background:#2f4fd8;color:#fff;
+        font:inherit;font-weight:600;cursor:pointer}}
+ .err{{color:#b91c1c;font-size:12.5px}}
+</style></head>
+<body><form method="post" action="/login">
+ <h1>AI 平台 Demo</h1>
+ <p>请输入访问口令（由分享链接的同事提供）。</p>{tip}
+ <input name="token" type="password" placeholder="访问口令" autofocus autocomplete="current-password">
+ <button type="submit">进入</button>
+</form></body></html>"""
+        self._text(body, "text/html; charset=utf-8", code=401)
+
+    def log_message(self, fmt: str, *args) -> None:
+        line = fmt % args
+        if any(code in line for code in ('" 200 ', '" 202 ', '" 204 ')):
+            return  # keep the console quiet for routine traffic
+        sys.stderr.write("  · %s\n" % line)
+
+    def log_error(self, fmt: str, *args) -> None:
+        line = fmt % args
+        if "timed out" in line:
+            return  # routine: an idle keep-alive client simply went away
+        sys.stderr.write("  · %s\n" % line)
+
+    def _send(self, code: int, body: bytes, ctype: str, extra: Optional[dict] = None) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for name, value in getattr(self, "new_cookies", {}).items():
+            self.send_header("Set-Cookie", f"{name}={value}; Path=/; HttpOnly; SameSite=Lax")
+        for key, value in (extra or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _json(self, payload, code: int = 200, extra: Optional[dict] = None) -> None:
+        self._send(code, json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                   "application/json; charset=utf-8", extra)
+
+    def _error(self, code: int, message: str, extra: Optional[dict] = None) -> None:
+        self._json({"error": message}, code=code, extra=extra)
+
+    def _read_body(self, length: int) -> Optional[bytes]:
+        """Read the whole request body, but never block on a stalled client.
+
+        Returns ``None`` after answering the client itself (408 on silence,
+        400 when the connection died mid-body); the caller must then bail out.
+        Chunked reads mean the timeout only fires when *no* bytes arrive, so a
+        slow-but-steady upload is not cut short.
+        """
+
+        if length <= 0:
+            return b"{}"
+        chunks: list[bytes] = []
+        remaining = length
+        try:
+            self.connection.settimeout(BODY_READ_TIMEOUT)
+            while remaining > 0:
+                chunk = self.rfile.read(min(remaining, 1 << 20))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+        except OSError as exc:  # socket.timeout / ConnectionResetError / ...
+            self.close_connection = True
+            self._error(
+                408,
+                f"上传中断：等待请求体超过 {int(BODY_READ_TIMEOUT)} 秒没有收到数据"
+                f"（{type(exc).__name__}）。请重试；材料较大时建议压缩或拆分后再提交。",
+                extra={"Connection": "close"},
+            )
+            return None
+        finally:
+            try:
+                self.connection.settimeout(self.timeout or None)
+            except OSError:
+                pass
+        if remaining > 0:
+            self.close_connection = True
+            self._error(
+                400,
+                f"上传未完成：连接在收到 {length - remaining}/{length} 字节时断开。请重试。",
+                extra={"Connection": "close"},
+            )
+            return None
+        return b"".join(chunks)
+
+    def _drain_body(self, budget: int = 16 * 1024 * 1024,
+                    deadline: float = 3.0) -> None:
+        """Discard (part of) an unread body so the client can still read our reply.
+
+        Used on the 413 path: closing a socket that still has incoming data
+        makes the OS send RST, which can destroy the response the browser is
+        about to parse. Bounded both in bytes and in time.
+        """
+
+        if not self.close_connection:
+            return
+        end = time.monotonic() + deadline
+        remaining = budget
+        try:
+            self.connection.settimeout(0.5)
+            while remaining > 0 and time.monotonic() < end:
+                chunk = self.rfile.read(min(remaining, 1 << 20))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+        except OSError:
+            pass
+
+    def _text(self, text: str, ctype: str = "text/plain; charset=utf-8",
+              code: int = 200, extra: Optional[dict] = None) -> None:
+        self._send(code, text.encode("utf-8"), ctype, extra)
+
+    def _job_or_404(self, job_id: str) -> Optional[Job]:
+        job = self.store.get(job_id)
+        if job is None:
+            self._error(404, f"未知任务：{job_id}")
+        return job
+
+    def do_GET(self) -> None:  # noqa: N802
+        self._prepare()
+        if not self.authed:
+            self._login_page()
+            return
+        path = unquote(urlparse(self.path).path)
+
+        if path in ("/", "/index.html"):
+            if not INDEX_PATH.exists():
+                self._error(500, "缺少前端文件 comps_agent/webui/index.html")
+                return
+            self._text(INDEX_PATH.read_text(encoding="utf-8"), "text/html; charset=utf-8")
+            return
+
+        if path == "/favicon.ico":
+            self._send(204, b"", "image/x-icon")
+            return
+
+        if path == "/api/config":
+            from .llm import _config
+
+            cfg = _config()
+            runs = self.store.runs_dir
+            label = str(runs.relative_to(ROOT)) if str(runs).startswith(str(ROOT)) else str(runs)
+            self._json({
+                "default_prompt": "",  # 通用 agent：不预填任何具体公司
+                "prompt_placeholder": PROMPT_PLACEHOLDER,
+                "prompt_template": PROMPT_TEMPLATE,
+                "llm_available": bool(cfg["api_key"]),
+                "llm_model": cfg["model"],
+                "runs_dir": str(runs),
+                "runs_label": label,
+                "python": sys.version.split()[0],
+                "build": GUI_BUILD,
+                "is_local": self._client_is_local(),
+                "token_required": bool(self.token),
+                "max_concurrent": self.store.max_concurrent,
+                "running": self.store.running_count(),
+                "queued": self.store.queue_length(),
+                "tools": [{"name": t.name, "title": t.title, "scopes": list(t.scopes),
+                           "read_only": t.read_only}
+                          for t in _platform_tools()],
+            })
+            return
+
+        if path == "/api/tools":
+            self._json([t.schema() for t in _platform_tools()])
+            return
+
+        if path == "/api/kb/status":
+            self._json(_kb_info())
+            return
+
+        if path == "/api/jobs":
+            self._json([j.snapshot(with_html=False, current_sid=self.sid)
+                        for j in self.store.all()])
+            return
+
+        parts = [p for p in path.split("/") if p]
+        if len(parts) >= 3 and parts[0] == "api" and parts[1] == "jobs":
+            job = self._job_or_404(parts[2])
+            if job is None:
+                return
+            tail = parts[3:]
+            if not tail:
+                self._json(job.snapshot(current_sid=self.sid))
+                return
+            if tail == ["report.md"]:
+                with job.lock:
+                    body = job.report_md
+                if not body:
+                    self._error(409, "报告尚未生成。")
+                    return
+                self._text(body, "text/markdown; charset=utf-8", extra={
+                    "Content-Disposition": f'attachment; filename="{job.id}-report.md"',
+                })
+                return
+            if tail[0] in ("files", "charts"):
+                target = (job.out_dir / Path(*tail[1:])).resolve()
+                try:
+                    target.relative_to(job.out_dir.resolve())
+                except ValueError:
+                    self._error(403, "路径越界。")
+                    return
+                if not target.is_file():
+                    self._error(404, "文件不存在。")
+                    return
+                ctype = _MIME_TYPES.get(target.suffix.lower(), "application/octet-stream")
+                # Office/PDF 走「附件下载」，否则浏览器会当文本打开
+                extra = (
+                    {"Content-Disposition": f'attachment; filename="{target.name}"'}
+                    if target.suffix.lower() in (".docx", ".pdf", ".xlsx", ".pptx")
+                    else None
+                )
+                self._send(200, target.read_bytes(), ctype, extra)
+                return
+        self._error(404, "未找到路由。")
+
+    def do_HEAD(self) -> None:  # noqa: N802
+        self.do_GET()
+
+    def do_POST(self) -> None:  # noqa: N802
+        self._prepare()
+        path = unquote(urlparse(self.path).path)
+        parts = [p for p in path.split("/") if p]
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > MAX_BODY_BYTES:
+            # Answer before reading: the body carries files base64-encoded, so
+            # the wire size is ~4/3 of the raw bytes. Explicitly end the
+            # connection, otherwise the unread body desyncs the keep-alive
+            # stream and the browser never sees this message.
+            self._error(
+                413,
+                f"提交内容过大：请求体 {length / 1048576:.1f}MB，超过 "
+                f"{MAX_BODY_BYTES // 1048576}MB 上限（文件经 base64 会膨胀约 1/3，"
+                "原始材料请控制在 60MB 以内）。请压缩或拆分后再提交。",
+                extra={"Connection": "close"},
+            )
+            self._drain_body()
+            return
+        raw = self._read_body(length)
+        if raw is None:  # already answered: timeout (408) or truncated upload (400)
+            return
+
+        if path == "/login":
+            form = parse_qs(raw.decode("utf-8", "ignore"))
+            supplied = (form.get("token") or [""])[0]
+            if self.token and supplied == self.token:
+                self.new_cookies["comps_token"] = self.token
+                self._send(303, b"", "text/plain; charset=utf-8",
+                           {"Location": "/"})
+            else:
+                self._login_page("口令不对，请向分享链接的同事确认。")
+            return
+
+        if not self.authed:
+            self._error(401, "需要访问口令。")
+            return
+
+        try:
+            payload = json.loads(raw.decode("utf-8") or "{}")
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self._error(400, "请求体不是合法 JSON。")
+            return
+
+        if path == "/api/run":
+            prompt = str(payload.get("prompt") or "").strip()
+            uploads = _decode_uploads(payload.get("files"))
+            if not prompt and not uploads:
+                self._error(400, "请输入分析需求（目标公司/代码 + 赛道或业务），或上传目标公司提供的材料。")
+                return
+            job = self.store.create(
+                prompt,
+                live=bool(payload.get("live")),
+                llm=bool(payload.get("llm")),
+                demo=bool(payload.get("demo")),
+                sid=self.sid,
+                uploads=uploads,
+            )
+            self._json({"id": job.id, "out_dir": str(job.out_dir)}, code=202)
+            return
+
+        # ---- 知识库：上传入库 / 删除 / 问答 / 重建向量 ----------------------
+        if path == "/api/kb/upload":
+            result = _kb_upload(payload)
+            if result.get("error") and not result.get("saved"):
+                self._error(400, str(result["error"]))
+                return
+            if result.get("failed") and not result.get("saved"):
+                self._error(400, "；".join(item["error"] for item in result["failed"]))
+                return
+            self._json(result)
+            return
+
+        if path == "/api/kb/delete":
+            result = _kb_delete(payload)
+            if result.get("error") and not result.get("ok"):
+                self._error(400, str(result["error"]))
+                return
+            self._json(result)
+            return
+
+        if path == "/api/kb/ask":
+            result = _kb_ask(payload)
+            if result.get("error"):
+                self._error(400, str(result["error"]))
+                return
+            self._json(result)
+            return
+
+        if path == "/api/kb/rebuild-vectors":
+            outcome = tools.call("kb_vector", action="rebuild",
+                                 force=bool(payload.get("force")), kb_dir=str(KB_DIR))
+            if not outcome.get("ok"):
+                self._error(500, str(outcome.get("error") or "重建失败"))
+                return
+            self._json({"ok": True, "result": outcome.get("result"),
+                        "status": _kb_info()})
+            return
+
+        if len(parts) == 4 and parts[0] == "api" and parts[1] == "jobs" and parts[3] == "reveal":
+            job = self._job_or_404(parts[2])
+            if job is None:
+                return
+            job.out_dir.mkdir(parents=True, exist_ok=True)
+            opener = "open" if sys.platform == "darwin" else ("xdg-open" if os.name == "posix" else None)
+            if opener is None:
+                self._error(501, "当前系统不支持自动打开目录。")
+                return
+            try:
+                subprocess.Popen([opener, str(job.out_dir)],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except OSError as exc:
+                self._error(500, f"打开目录失败：{exc}")
+                return
+            self._json({"ok": True, "out_dir": str(job.out_dir)})
+            return
+
+        self._error(404, "未找到路由。")
+
+
+def _platform_tools():
+    """Registered platform capabilities (empty if the registry is unavailable)."""
+
+    try:
+        from . import tools as tool_registry
+
+        return tool_registry.all_tools()
+    except Exception:  # noqa: BLE001 - 能力清单缺失不应影响服务启动
+        return []
+
+
+def build_server(host: str = "127.0.0.1", port: int = 8765,
+                 runs_dir: Path = DEFAULT_RUNS_DIR, token: str = "",
+                 max_concurrent: int = 3) -> ThreadingHTTPServer:
+    store = JobStore(Path(runs_dir), max_concurrent=max_concurrent)
+    handler = type("BoundHandler", (Handler,), {"store": store, "token": token})
+    httpd = _QuietThreadingHTTPServer((host, port), handler)
+    httpd.daemon_threads = True
+    return httpd
+
+
+class _QuietThreadingHTTPServer(ThreadingHTTPServer):
+    """Threaded HTTP server that stays quiet when a client simply walks away.
+
+    Closing a laptop lid or switching Wi-Fi leaves keep-alive sockets reset
+    (or half-open); that is routine here, not an error worth a traceback in the
+    console the user is watching.
+    """
+
+    def handle_error(self, request, client_address) -> None:
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
+            return
+        super().handle_error(request, client_address)
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    from .llm import _load_dotenv
+
+    _load_dotenv()  # so COMPS_GUI_TOKEN / DEEPSEEK_* can live in .env
+    parser = argparse.ArgumentParser(description="Web GUI for the comps agent")
+    parser.add_argument("--host", default="127.0.0.1", help="bind host (default 127.0.0.1)")
+    parser.add_argument("--lan", action="store_true",
+                        help="bind 0.0.0.0 so colleagues on the office network can open it")
+    parser.add_argument("--port", type=int, default=8765, help="bind port (default 8765; 0 = random free port)")
+    parser.add_argument("--out", default=str(DEFAULT_RUNS_DIR), help="directory for GUI run outputs")
+    parser.add_argument("--token", default=os.environ.get("COMPS_GUI_TOKEN", ""),
+                        help="shared access token; also read from $COMPS_GUI_TOKEN")
+    parser.add_argument("--no-auth", action="store_true",
+                        help="do not require a token (only for a trusted network)")
+    parser.add_argument("--max-concurrent", type=int, default=3,
+                        help="how many analyses may run at the same time (default 3)")
+    parser.add_argument("--no-browser", action="store_true", help="do not open a browser window")
+    args = parser.parse_args(argv)
+
+    # Secure by default when sharing: generate a token if the user did not
+    # provide one, and print it as part of the share link.
+    auto_token = False
+    if args.lan and not args.token and not args.no_auth:
+        args.token = "comps-" + uuid.uuid4().hex[:6]
+        auto_token = True
+    pinned = _persist_token(args.token) if auto_token else False
+
+    host = "0.0.0.0" if args.lan else args.host
+    httpd = build_server(host, args.port, Path(args.out), token=args.token,
+                         max_concurrent=args.max_concurrent)
+    host, port = httpd.server_address[0], httpd.server_address[1]
+    url = f"http://{host}:{port}/"
+
+    print("AI 平台 Demo 已启动（场景：可比公司分析）")
+    print(f"  · 本机地址：http://127.0.0.1:{port}/")
+    if args.lan or host == "0.0.0.0":
+        ips = lan_ips()
+        for ip in ips:
+            suffix = f"?token={args.token}" if args.token else ""
+            print(f"  · 同事访问：http://{ip}:{port}/{suffix}")
+        if ips:
+            ok = check_reachable(ips[0], port)
+            print(f"  · 自检：局域网地址{'可达 ✓' if ok else '连不通 ✗'}"
+                  + ("" if ok else "（多为防火墙未放行，见下方提示）"))
+        if auto_token and pinned:
+            print(f"  · 访问口令（自动生成，已写入 .env，以后重启不变）：{args.token}")
+        elif auto_token:
+            print(f"  · 访问口令（自动生成，本次有效）：{args.token}")
+            print("     想每次一样就写进 .env：COMPS_GUI_TOKEN=你的口令；"
+                  "完全不要口令用 --no-auth")
+        if not args.token:
+            print("  ⚠️ 未设置访问口令：局域网内任何人都能打开并发起任务（会消耗你的 API key）。")
+            print("     建议加：--token <口令>，或写入 .env 的 COMPS_GUI_TOKEN")
+    else:
+        print(f"  · 地址：{url}")
+    print(f"  · 输出目录：{Path(args.out)}")
+    print(f"  · 并发上限：同时最多 {max(1, args.max_concurrent)} 个任务（其余自动排队）")
+    print("  · 按 Ctrl+C 停止")
+
+    if not args.no_browser:
+        threading.Timer(0.6, lambda: webbrowser.open(
+            f"http://127.0.0.1:{port}/" + (f"?token={args.token}" if args.token else "")
+        )).start()
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\n已停止。")
+    finally:
+        httpd.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

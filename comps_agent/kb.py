@@ -1,0 +1,1191 @@
+"""本地知识库：文档解析 → 表格键值化 → 分块 → SQLite FTS5 + 本地向量混合检索。
+
+设计要点（对应 KB_DESIGN.md 的 P1/P2/P3）：
+
+1. **零依赖**：只用标准库（sqlite3 / zipfile / csv / re / hashlib）。
+2. **中文可用**：FTS5 原生的 unicode61 与 trigram 对中文都不友好（两字查询 0 命中），
+   因此入库前做「单字 + 二元组」切分，查询侧同样切分（实测两字中文/中英混合全命中）。
+3. **表格键值化**：表格行转成 ``表=xx | 公司=xx | 指标=xx | 数值=xx`` 的行文本，
+   否则「去年营收多少」这类问题必漏。
+4. **增量更新**：按文件 sha256 哈希比对，未变跳过、变了重编、删了清理。
+5. **本地向量（P3）**：向量只在本机算（``embedding.py``：sentence-transformers +
+   ``models/bge-small-zh-v1.5``），与 chunk 用稳定的内容寻址 id（``chunks.chunk_id``）
+   关联，一起存在 ``kb/index.db``；BM25 与向量用 RRF 融合，不做
+   「BM25 分值 + 余弦相似度」这种量纲不一致的相加。
+6. **数据边界**：调用方（tools.py）把 kb_index / kb_search 标为 internal，
+   检索结果只允许进本地模型。
+
+向量相关的表/字段：
+
+* ``chunks.chunk_id``：``sha256(kind + section + text)``；内容没变则 id 不变
+  （文件改了但某块没变 → 直接复用已有向量，不重算）。
+* ``chunk_vectors(chunk_id PK, doc_id, model_key, dim, vec BLOB, ...)``：``vec`` 是
+  L2 归一化后的 float32 原始字节；``model_key`` 把模型与配置绑在向量行上，
+  换模型/换切块配置后旧向量不会被当作新模型的向量使用。
+* ``embedding_meta(key, value)``：模型、维度、索引版本、上次运行结果与错误。
+"""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import os
+import re
+import sqlite3
+import time
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Iterable, Optional
+
+from . import documents, embedding
+
+SUPPORTED_EXTS = {
+    ".docx", ".xlsx", ".pptx", ".pdf", ".txt", ".md", ".markdown",
+    ".csv", ".tsv", ".json", ".html", ".htm",
+}
+
+DEFAULT_KB_DIR = Path(__file__).resolve().parent.parent / "kb"
+CHUNK_SIZE = 900        # 每块目标字符数
+CHUNK_OVERLAP = 120     # 相邻块重叠，避免切断句子
+
+_CJK = r"\u4e00-\u9fff"
+_CJK_RUN = re.compile(f"[{_CJK}]+")
+_TOKEN_RUN = re.compile(f"[{_CJK}]+|[A-Za-z0-9_.%\\-]+")
+
+
+
+# --------------------------------------------------------------------------- #
+# 归一化与切分
+# --------------------------------------------------------------------------- #
+
+# 同义词：索引与查询两侧都做，解决「营收 / 收入」这类同义表述
+_SYNONYMS = {
+    "营收": "收入", "营业额": "收入", "总营收": "收入", "营业收入": "收入",
+    "净利": "净利润", "盈利": "利润", "毛利": "毛利",
+    "同比增速": "增速", "增长率": "增速", "涨幅": "增速",
+    "毛利率": "毛利率", "净利率": "净利率",
+    "雇员": "员工", "员工人数": "员工", "人数": "员工",
+}
+
+# 相对时间词：查询侧会按当前年份展开（去年→2025），文档里通常写具体年份
+_RELATIVE_YEARS = {
+    "去年": -1, "上年": -1, "上一年": -1, "上一财年": -1, "上个财年": -1, "前一年": -1,
+    "今年": 0, "本财年": 0, "当年": 0, "本年度": 0,
+    "明年": 1, "下一年": 1,
+}
+
+
+def normalize(text: str, *, expand_years: bool = False, now_year: Optional[int] = None) -> str:
+    """同义词替换（+ 可选把「去年/今年」展开成具体年份）。"""
+
+    out = text or ""
+    for src, dst in _SYNONYMS.items():
+        out = out.replace(src, dst)
+    if expand_years:
+        year = now_year or time.localtime().tm_year
+        for word, offset in _RELATIVE_YEARS.items():
+            out = out.replace(word, f"{year + offset}")
+    return out
+
+
+def segment(text: str) -> str:
+    """中文单字 + 二元组、英文数字原样小写——FTS5 之前必须做的切分。"""
+
+    tokens: list[str] = []
+    for chunk in _TOKEN_RUN.findall(text or ""):
+        if _CJK_RUN.fullmatch(chunk):
+            tokens.extend(chunk)
+            tokens.extend(chunk[i:i + 2] for i in range(len(chunk) - 1))
+        else:
+            tokens.append(chunk.lower())
+    return " ".join(tokens)
+
+
+def _seg_for_index(text: str) -> str:
+    return segment(normalize(text))
+
+
+def _seg_for_query(query: str) -> str:
+    return segment(normalize(query, expand_years=True))
+
+
+def _int_env(name: str, default: int) -> int:
+    raw = os.environ.get(name, "")
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
+    return value if value > 0 else default
+
+
+def _float_env(name: str, default: float) -> float:
+    raw = os.environ.get(name, "")
+    try:
+        return float(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
+
+
+def retrieval_config() -> dict:
+    """混合检索参数（集中管理，全部可用环境变量覆盖）。
+
+    KB_BM25_TOP_K          每路 BM25 召回条数（默认 20）
+    KB_VECTOR_TOP_K        每路向量召回条数（默认 20）
+    KB_RRF_K               RRF 平滑常数（默认 60）
+    KB_EXACT_MATCH_BONUS   原文精确命中的额外加权（默认 0，需实验验证后才开）
+    """
+
+    cfg = embedding.config()  # 顺带把 .env 里的 KB_* 键读进环境
+    return {
+        "bm25_top_k": _int_env("KB_BM25_TOP_K", 20),
+        "vector_top_k": _int_env("KB_VECTOR_TOP_K", 20),
+        "rrf_k": _int_env("KB_RRF_K", 60),
+        "exact_bonus": _float_env("KB_EXACT_MATCH_BONUS", 0.0),
+        "bm25_weight": _float_env("KB_RRF_BM25_WEIGHT", 1.0),
+        # BM25 走"放宽匹配(OR)"时的权重系数：没有精确命中时，这一路的排名本身就不可信，
+        # 不该和向量第 1 名同权（实测：会因此把完全无关的段落排到引用第 1 条）。
+        # 默认 0.5：实测 0.3~0.9 区间内标注集指标完全一致（关键词 MRR 0.90 / 语义 0.92），
+        # 而真实库上"问库里没有的内容时"不再把无关段落排到第 1（见 KB_DESIGN 9.7）。
+        "bm25_or_weight": _float_env("KB_RRF_BM25_OR_WEIGHT", 0.5),
+        "min_score": _float_env("KB_VECTOR_MIN_SCORE", 0.0),
+        "embedding": cfg,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# 文档解析：正文 + 表格键值化
+# --------------------------------------------------------------------------- #
+
+
+@dataclass
+class Chunk:
+    section: str = ""
+    kind: str = "text"           # text / table
+    text: str = ""
+
+
+def _kv_lines(name: str, rows: list[list[str]], sheet: str = "") -> list[str]:
+    """表格 → 键值行文本（表头作为键）。"""
+
+    lines: list[str] = []
+    if not rows:
+        return lines
+    header = [c.strip() for c in rows[0]]
+    for index, row in enumerate(rows[1:], start=2):
+        pairs = []
+        for col, value in enumerate(row):
+            value = (value or "").strip()
+            if not value:
+                continue
+            key = header[col] if col < len(header) and header[col] else f"列{col + 1}"
+            pairs.append(f"{key}={value}")
+        if pairs:
+            prefix = f"表={name} " + (f"页签={sheet} " if sheet else "")
+            lines.append(f"{prefix}行={index} " + " | ".join(pairs))
+    return lines
+
+
+def _docx_tables(data: bytes) -> list[tuple[str, list[list[str]]]]:
+    """从 .docx 里提取表格（w:tbl → w:tr → w:tc）。"""
+
+    out: list[tuple[str, list[list[str]]]] = []
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+        xml = zf.read("word/document.xml").decode("utf-8", "ignore")
+    except (zipfile.BadZipFile, KeyError):
+        return out
+    for t_index, table_xml in enumerate(re.findall(r"<w:tbl\b.*?</w:tbl>", xml, re.S), start=1):
+        rows: list[list[str]] = []
+        for row_xml in re.findall(r"<w:tr\b.*?</w:tr>", table_xml, re.S):
+            cells = [
+                " ".join(documents._xml_runs(cell, "w:t")).strip()  # noqa: SLF001
+                for cell in re.findall(r"<w:tc\b.*?</w:tc>", row_xml, re.S)
+            ]
+            if any(cells):
+                rows.append(cells)
+        if rows:
+            out.append((f"表格{t_index}", rows))
+    return out
+
+
+def _xlsx_tables(data: bytes) -> list[tuple[str, list[list[str]]]]:
+    """从 .xlsx 里按工作表提取表格。"""
+
+    out: list[tuple[str, list[list[str]]]] = []
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        return out
+    shared: list[str] = []
+    if "xl/sharedStrings.xml" in zf.namelist():
+        shared = documents._xml_runs(zf.read("xl/sharedStrings.xml").decode("utf-8", "ignore"), "si")  # noqa: SLF001
+    for name in sorted(n for n in zf.namelist() if re.match(r"xl/worksheets/sheet\d+\.xml$", n)):
+        xml = zf.read(name).decode("utf-8", "ignore")
+        rows: list[list[str]] = []
+        for row_xml in re.findall(r"<row\b.*?</row>", xml, re.S):
+            cells: list[str] = []
+            for cell in re.findall(r"<c\b.*?</c>|<c\b[^>]*/>", row_xml, re.S):
+                inline = documents._xml_runs(cell, "t")  # noqa: SLF001
+                if inline:
+                    cells.append(" ".join(inline).strip())
+                    continue
+                values = documents._xml_runs(cell, "v")  # noqa: SLF001
+                if not values:
+                    cells.append("")
+                    continue
+                value = values[0].strip()
+                if re.search(r't="s"', cell) and value.isdigit() and int(value) < len(shared):
+                    value = shared[int(value)]
+                cells.append(value)
+            if any(c.strip() for c in cells):
+                rows.append(cells)
+        if rows:
+            out.append((Path(name).stem, rows))
+    return out
+
+
+def _csv_table(path: Path) -> list[tuple[str, list[list[str]]]]:
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError):
+        try:
+            text = path.read_text(encoding="gbk", errors="ignore")
+        except OSError:
+            return []
+    delimiter = "\t" if path.suffix.lower() == ".tsv" else ","
+    rows = [row for row in csv.reader(io.StringIO(text), delimiter=delimiter) if any(c.strip() for c in row)]
+    return [(path.stem, rows)] if rows else []
+
+
+def tables_of(path: Path, data: Optional[bytes] = None) -> list[tuple[str, list[list[str]]]]:
+    """从支持的文件里提取表格（xlsx / docx / csv / tsv）。"""
+
+    ext = path.suffix.lower()
+    if ext in (".csv", ".tsv"):
+        return _csv_table(path)
+    if data is None:
+        try:
+            data = path.read_bytes()
+        except OSError:
+            return []
+    if ext == ".xlsx":
+        return _xlsx_tables(data)
+    if ext == ".docx":
+        return _docx_tables(data)
+    return []
+
+
+def chunks_of(path: Path) -> tuple[list[Chunk], str]:
+    """把一个文件切成块：正文按标题/长度切，表格转键值行。返回 (块列表, 备注)。"""
+
+    chunks: list[Chunk] = []
+    note = ""
+    data: Optional[bytes] = None
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        return [], f"读取失败：{exc}"
+
+    # 1) 表格键值化
+    for name, rows in tables_of(path, data):
+        lines = _kv_lines(name, rows, sheet=name if path.suffix.lower() == ".xlsx" else "")
+        if lines:
+            for start in range(0, len(lines), 40):      # 40 行一组，便于定位
+                group = lines[start:start + 40]
+                chunks.append(Chunk(section=name, kind="table", text="\n".join(group)))
+
+    # 2) 正文（纯表格文件不再重复索引原始文本，避免同一内容两份）
+    if chunks and path.suffix.lower() in (".csv", ".tsv", ".xlsx"):
+        return chunks, ""
+    doc = documents.read_document(path, data)
+    note = doc.note or ""
+    if not doc.ok:
+        return chunks, note or "解析失败"
+    text = doc.text or ""
+    sections = re.split(r"(?m)^(\s*#{1,6}\s+.*)$", text)
+    current = ""
+    for piece in sections:
+        if not piece or not piece.strip():
+            continue
+        if re.match(r"^\s*#{1,6}\s+", piece):
+            current = piece.strip().lstrip("#").strip()
+            continue
+        body = piece.strip()
+        while len(body) > CHUNK_SIZE:
+            chunks.append(Chunk(section=current, kind="text", text=body[:CHUNK_SIZE]))
+            body = body[CHUNK_SIZE - CHUNK_OVERLAP:]
+        if body:
+            chunks.append(Chunk(section=current, kind="text", text=body))
+    return chunks, note
+
+
+# --------------------------------------------------------------------------- #
+# 索引
+# --------------------------------------------------------------------------- #
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS documents(
+  id INTEGER PRIMARY KEY, path TEXT UNIQUE, title TEXT, kind TEXT,
+  size INTEGER, mtime REAL, hash TEXT, level TEXT, project TEXT, owner TEXT,
+  note TEXT, indexed_at TEXT, parser TEXT
+);
+CREATE TABLE IF NOT EXISTS chunks(
+  id INTEGER PRIMARY KEY, doc_id INTEGER, seq INTEGER, section TEXT, kind TEXT, text TEXT,
+  chunk_id TEXT
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(seg, tokenize='unicode61');
+CREATE INDEX IF NOT EXISTS idx_chunks_doc ON chunks(doc_id);
+CREATE TABLE IF NOT EXISTS chunk_vectors(
+  chunk_id TEXT PRIMARY KEY, doc_id INTEGER, model_key TEXT, dim INTEGER,
+  vec BLOB NOT NULL, created_at TEXT, updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_chunk_vectors_doc ON chunk_vectors(doc_id);
+CREATE TABLE IF NOT EXISTS embedding_meta(key TEXT PRIMARY KEY, value TEXT);
+"""
+
+
+def _connect(kb_dir: Path) -> sqlite3.Connection:
+    kb_dir.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(kb_dir / "index.db")
+    con.executescript(SCHEMA)
+    _migrate(con)
+    return con
+
+
+def _chunk_id(kind: str, section: str, text: str) -> str:
+    """稳定的内容寻址 chunk id：内容不变 → id 不变 → 向量可复用。"""
+
+    raw = f"{kind or ''}\x1f{section or ''}\x1f{text or ''}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _migrate(con: sqlite3.Connection) -> None:
+    """老库升级：补 ``chunks.chunk_id`` / ``documents.parser`` 列并回填（幂等）。"""
+
+    cols = {row[1] for row in con.execute("PRAGMA table_info(chunks)")}
+    if "chunk_id" not in cols:
+        con.execute("ALTER TABLE chunks ADD COLUMN chunk_id TEXT")
+    con.execute("CREATE INDEX IF NOT EXISTS idx_chunks_chunk_id ON chunks(chunk_id)")
+    doc_cols = {row[1] for row in con.execute("PRAGMA table_info(documents)")}
+    if "parser" not in doc_cols:
+        # 没有解析器指纹的老库：下次索引时会被判定为"需要重新解析"，
+        # 这正是我们想要的（解析器升级后老的乱码文本要重算）。
+        con.execute("ALTER TABLE documents ADD COLUMN parser TEXT")
+    pending = con.execute(
+        "SELECT id, kind, section, text FROM chunks WHERE chunk_id IS NULL OR chunk_id=''"
+    ).fetchall()
+    if pending:
+        con.executemany(
+            "UPDATE chunks SET chunk_id=? WHERE id=?",
+            [(_chunk_id(kind, section, text), cid) for cid, kind, section, text in pending],
+        )
+    con.commit()
+
+
+def _hash(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def parser_signature() -> str:
+    """解析器指纹：能用的解析库变了 / 解析逻辑改了 → 已入库文件需要重新解析。
+
+    为什么要它：文件哈希只看字节，装了 pypdf 之后"文件没变"但抽取能力变了，
+    只用哈希判断会永远跳过，老的乱码文本就留在库里了。
+    """
+
+    import importlib.util
+
+    libraries = [name for name in ("pypdf", "PyPDF2", "pdfminer")   # 与 documents._extract_pdf 顺序一致
+                 if importlib.util.find_spec(name) is not None]
+    return "parse-v2+" + ("+".join(libraries) if libraries else "naive")
+
+
+def iter_files(paths: Iterable[str | Path]) -> list[Path]:
+    """展开文件/目录，只保留支持的扩展名。"""
+
+    out: list[Path] = []
+    for item in paths:
+        p = Path(item).expanduser()
+        if p.is_dir():
+            out.extend(sorted(
+                q for q in p.rglob("*")
+                if q.is_file() and q.suffix.lower() in SUPPORTED_EXTS and not q.name.startswith(".")
+            ))
+        elif p.is_file() and p.suffix.lower() in SUPPORTED_EXTS:
+            out.append(p)
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# 向量索引（本地 Embedding，与 chunks 用 chunk_id 关联）
+# --------------------------------------------------------------------------- #
+
+def _set_meta(con: sqlite3.Connection, values: dict) -> None:
+    con.executemany(
+        "INSERT OR REPLACE INTO embedding_meta(key,value) VALUES(?,?)",
+        [(str(k), str(v)) for k, v in values.items()],
+    )
+    con.commit()
+
+
+def _meta(con: sqlite3.Connection) -> dict:
+    try:
+        return dict(con.execute("SELECT key, value FROM embedding_meta").fetchall())
+    except sqlite3.DatabaseError:
+        return {}
+
+
+def _vector_counts(con: sqlite3.Connection, model_key: str) -> tuple[int, int, int]:
+    """返回 (chunk 总数, 属于当前模型的向量可覆盖的 chunk 数, 向量行总数)。"""
+
+    total = int(con.execute("SELECT COUNT(*) FROM chunks").fetchone()[0])
+    current = int(con.execute(
+        "SELECT COUNT(*) FROM chunks c JOIN chunk_vectors v"
+        " ON v.chunk_id = c.chunk_id AND v.model_key = ?", (model_key,)).fetchone()[0])
+    stored = int(con.execute("SELECT COUNT(*) FROM chunk_vectors").fetchone()[0])
+    return total, current, stored
+
+
+def _pending_vectors(con: sqlite3.Connection, model_key: str) -> list[tuple]:
+    """还缺向量的 chunk：(chunk_id, doc_id, section, text)，按 id 稳定排序。"""
+
+    return con.execute(
+        "SELECT c.chunk_id, c.doc_id, c.section, c.text FROM chunks c"
+        " LEFT JOIN chunk_vectors v ON v.chunk_id = c.chunk_id AND v.model_key = ?"
+        " WHERE v.chunk_id IS NULL AND c.chunk_id IS NOT NULL"
+        " GROUP BY c.chunk_id ORDER BY MIN(c.id)",
+        (model_key,),
+    ).fetchall()
+
+
+def sync_vectors(con: sqlite3.Connection, *, log=None, force: bool = False,
+                 cfg=None, kb_dir: Optional[Path] = None) -> dict:
+    """把缺失的 chunk 向量补齐（幂等）。失败时保留已算出的部分，并记录错误。
+
+    关键性质：
+    * 未变的 chunk（``chunk_id`` 相同）直接复用已有向量，不重复计算；
+    * 换模型/换配置后旧向量不再被认作可用向量（``model_key`` 不同）；
+    * 中途失败 → 已提交的向量保留，``last_run_ok=0`` + 错误信息落库，
+      下次索引会只补缺失部分（可安全重试）；
+    * 不完整/损坏时绝不假装成功：调用方据 ``ok`` / ``coverage`` 决定降级。
+    """
+
+    emit = log or (lambda _m: None)
+    cfg = cfg or embedding.config()
+    stats = {
+        "enabled": cfg.enabled, "ok": True, "error": "", "model": cfg.model,
+        "model_key": cfg.model_key, "embedded": 0, "reused": 0,
+        "stale_removed": 0, "orphan_removed": 0, "corrupt_removed": 0,
+        "chunks": 0, "vectors": 0, "pending_before": 0,
+        "coverage": 1.0, "dim": 0,
+    }
+    if not cfg.enabled:
+        stats["ok"] = False
+        stats["error"] = "向量检索已关闭（KB_VECTOR_ENABLED=0）：本次只更新 BM25 索引"
+        emit("        向量检索已关闭（KB_VECTOR_ENABLED=0），只更新关键词索引")
+        return stats
+
+    meta_dim = 0
+    try:
+        meta_dim = int(_meta(con).get("dim") or 0)
+    except (TypeError, ValueError):
+        meta_dim = 0
+
+    # 1) 清掉不属于当前模型/配置的向量、维度/字节数不一致的坏向量，以及孤儿向量
+    if force:
+        removed = con.execute("DELETE FROM chunk_vectors").rowcount or 0
+        reason = "强制重建"
+    else:
+        removed = con.execute(
+            "DELETE FROM chunk_vectors WHERE model_key <> ?", (cfg.model_key,)).rowcount or 0
+        reason = "模型/配置变化"
+    corrupt = con.execute(
+        "DELETE FROM chunk_vectors WHERE dim <= 0 OR length(vec) <> dim * 4").rowcount or 0
+    if meta_dim:
+        corrupt += con.execute(
+            "DELETE FROM chunk_vectors WHERE dim <> ?", (meta_dim,)).rowcount or 0
+    orphan = con.execute(
+        "DELETE FROM chunk_vectors WHERE chunk_id NOT IN"
+        " (SELECT chunk_id FROM chunks WHERE chunk_id IS NOT NULL)").rowcount or 0
+    con.commit()
+    if removed:
+        stats["stale_removed"] = removed
+        emit(f"        清除 {removed} 条过期向量（{reason}）")
+    if orphan:
+        stats["orphan_removed"] = orphan
+        emit(f"        清除 {orphan} 条孤儿向量（对应 chunk 已删除）")
+    if corrupt:
+        stats["corrupt_removed"] = corrupt
+        emit(f"        清除 {corrupt} 条损坏向量（维度/长度与索引元数据不一致）")
+    if not cfg.auto_rebuild and not force:
+        leftover = int(con.execute(
+            "SELECT COUNT(*) FROM chunk_vectors WHERE model_key <> ?",
+            (cfg.model_key,)).fetchone()[0])
+        if leftover:
+            emit(f"        提示：库内还有 {leftover} 条其它模型的向量（KB_VECTOR_AUTO_REBUILD=0，未清除）")
+
+    pending = _pending_vectors(con, cfg.model_key)
+    stats["pending_before"] = len(pending)
+    if not pending:
+        _record_vector_meta(con, cfg, ok=True, error="", embedded=0)
+        total, current, _stored = _vector_counts(con, cfg.model_key)
+        stats.update(chunks=total, vectors=current,
+                     coverage=(current / total if total else 1.0),
+                     reused=current)
+        emit(f"        向量索引已是最新（{current}/{total} 块）")
+        return stats
+
+    # 2) 加载本地编码器（失败则给出可读错误，BM25 仍可用）
+    try:
+        encoder = embedding.encoder(cfg)
+    except embedding.EmbeddingUnavailable as exc:
+        stats["ok"] = False
+        stats["error"] = str(exc)
+        _record_vector_meta(con, cfg, ok=False, error=str(exc), embedded=0)
+        emit(f"        向量不可用：{exc}")
+        total, current, _stored = _vector_counts(con, cfg.model_key)
+        stats.update(chunks=total, vectors=current,
+                     coverage=(current / total if total else 1.0))
+        return stats
+    stats["dim"] = encoder.dimension
+    if meta_dim and meta_dim != encoder.dimension:
+        extra_removed = con.execute(
+            "DELETE FROM chunk_vectors WHERE dim <> ?", (encoder.dimension,)).rowcount or 0
+        if extra_removed:
+            stats["corrupt_removed"] = int(stats.get("corrupt_removed", 0)) + extra_removed
+            con.commit()
+    reused = int(con.execute(
+        "SELECT COUNT(*) FROM chunks c JOIN chunk_vectors v"
+        " ON v.chunk_id = c.chunk_id AND v.model_key = ?", (cfg.model_key,)).fetchone()[0])
+
+    # 3) 批量编码（同一内容只编码一次），逐批提交 → 中断也不会丢已算出的部分
+    unique: dict[str, str] = {}
+    doc_of: dict[str, int] = {}
+    for chunk_id, doc_id, section, text in pending:
+        doc_of[chunk_id] = int(doc_id)
+        if chunk_id not in unique:
+            unique[chunk_id] = f"{section}\n{text}" if section else (text or "")
+    keys = list(unique)
+    step = max(1, cfg.batch_size * 16)
+    now = time.strftime("%Y-%m-%d %H:%M:%S")
+    for start in range(0, len(keys), step):
+        block = keys[start:start + step]
+        try:
+            matrix = encoder.encode([unique[k] for k in block], batch_size=cfg.batch_size,
+                                    prefix=cfg.doc_prefix, max_chars=cfg.max_chars)
+            rows = [
+                (key, doc_of.get(key, 0), cfg.model_key, encoder.dimension,
+                 embedding.to_blob(matrix[index]), now, now)
+                for index, key in enumerate(block)
+            ]
+            con.executemany(
+                "INSERT OR REPLACE INTO chunk_vectors"
+                "(chunk_id,doc_id,model_key,dim,vec,created_at,updated_at)"
+                " VALUES(?,?,?,?,?,?,?)", rows)
+            con.commit()
+        except Exception as exc:  # noqa: BLE001 - 单批失败不该丢掉已有结果
+            stats["ok"] = False
+            stats["error"] = f"向量生成失败：{type(exc).__name__}: {exc}"
+            break
+        stats["embedded"] = int(stats["embedded"]) + len(block)
+        emit(f"        向量 {min(start + len(block), len(keys))}/{len(keys)} 块")
+
+    total, current, _stored = _vector_counts(con, cfg.model_key)
+    stats.update(chunks=total, vectors=current,
+                 coverage=(current / total if total else 1.0), reused=reused)
+    _record_vector_meta(con, cfg, ok=bool(stats["ok"]), error=str(stats["error"]),
+                        embedded=int(stats["embedded"]), dim=encoder.dimension)
+    if stats["ok"]:
+        emit(f"        向量索引完成：{current}/{total} 块（新算 {stats['embedded']}，复用 {reused}）")
+    else:
+        emit(f"        向量索引不完整（{current}/{total} 块）：{stats['error']}")
+    return stats
+
+
+def _record_vector_meta(con: sqlite3.Connection, cfg, *, ok: bool, error: str,
+                        embedded: int, dim: int = 0) -> None:
+    total, current, _stored = _vector_counts(con, cfg.model_key)
+    _set_meta(con, {
+        "model": cfg.model,
+        "model_key": cfg.model_key,
+        "dim": dim or _meta(con).get("dim", ""),
+        "index_version": cfg.index_version,
+        "doc_prefix": cfg.doc_prefix,
+        "max_chars": cfg.max_chars,
+        "query_prefix": cfg.query_prefix,
+        "device": cfg.device,
+        "chunks": total,
+        "vectors": current,
+        "coverage": round(current / total, 4) if total else 1.0,
+        "embedded_this_run": embedded,
+        "last_run_ok": "1" if ok else "0",
+        "last_error": error[:500],
+        "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+    })
+
+
+def vector_status(kb_dir: Path = DEFAULT_KB_DIR, probe: bool = False) -> dict:
+    """向量索引状态：够不够用、是否需要重建、上次失败原因。
+
+    ``probe=True`` 会真正加载一次模型（慢，约数秒到数十秒），用于确认「能推理」；
+    默认只做廉价检查（开关、目录、依赖是否装得上）。
+    """
+
+    cfg = embedding.config()
+    con = _connect(Path(kb_dir))
+    try:
+        meta = _meta(con)
+        total, current, stored = _vector_counts(con, cfg.model_key)
+        available, reason = embedding.available(cfg, probe=probe)
+        pending = max(0, total - current)
+        stale = max(0, stored - current)
+        dim = int(meta.get("dim") or 0) or None
+        corrupt = int(con.execute(
+            "SELECT COUNT(*) FROM chunk_vectors WHERE dim <= 0 OR length(vec) <> dim * 4"
+            + (f" OR dim <> {int(dim)}" if dim else "")).fetchone()[0])
+        matched = (meta.get("model") == cfg.model and meta.get("model_key") == cfg.model_key)
+        # 空库（还没有任何 chunk）不算"未就绪"：没有东西需要向量，等入库时自然会生成。
+        mismatch = total > 0 and not matched
+        ready = bool(cfg.enabled and available and not mismatch
+                     and pending == 0 and stale == 0 and corrupt == 0)
+        if not cfg.enabled:
+            reason = "向量检索已关闭（KB_VECTOR_ENABLED=0）"
+        elif total == 0:
+            reason = reason or "知识库还是空的：上传文件入库时会自动生成向量"
+        elif mismatch:
+            reason = reason or "向量索引与当前模型/配置不一致，需重建（kb.reindex_vectors）"
+        elif corrupt:
+            reason = reason or f"检测到 {corrupt} 条损坏向量，需重建（kb.reindex_vectors）"
+        elif pending:
+            reason = reason or f"还有 {pending} 个 chunk 没有向量，需重建/续算"
+        return {
+            "enabled": cfg.enabled,
+            "ready": ready,
+            "available": available,
+            "reason": reason,
+            "model": cfg.model,
+            "model_key": cfg.model_key,
+            "stored_model": meta.get("model", ""),
+            "stored_model_key": meta.get("model_key", ""),
+            "dim": dim,
+            "local_path": cfg.local_path,
+            "index_version": cfg.index_version,
+            "stored_index_version": meta.get("index_version", ""),
+            "index_db": str(Path(kb_dir) / "index.db"),
+            "chunks": total,
+            "vectors": current,
+            "stored_vectors": stored,
+            "pending": pending,
+            "stale_vectors": stale,
+            "corrupt_vectors": corrupt,
+            "coverage": round(current / total, 4) if total else 1.0,
+            "last_run_ok": meta.get("last_run_ok", ""),
+            "last_error": meta.get("last_error", ""),
+            "updated_at": meta.get("updated_at", ""),
+        }
+    finally:
+        con.close()
+
+
+def reindex_vectors(kb_dir: Path = DEFAULT_KB_DIR, *, force: bool = False,
+                    log=None) -> dict:
+    """安全重建向量索引（不动 BM25 索引、不动原文件）。
+
+    ``force=False``：只补缺失/过期部分（增量续算）。
+    ``force=True`` ：丢弃并重算全部向量（模型切换、怀疑索引损坏时用）。
+    """
+
+    cfg = embedding.config()
+    con = _connect(Path(kb_dir))
+    try:
+        stats = sync_vectors(con, log=log, force=force, cfg=cfg, kb_dir=Path(kb_dir))
+    finally:
+        con.close()
+    return {"stats": stats, "status": vector_status(kb_dir)}
+
+
+def index(paths: Iterable[str | Path], kb_dir: Path = DEFAULT_KB_DIR,
+          level: str = "internal", project: str = "", owner: str = "",
+          prune: bool = True, log=None, vectors: bool = True,
+          rebuild_vectors: bool = False) -> dict:
+    """索引/更新文档（按哈希增量）并补齐本地向量。返回统计信息。
+
+    ``vectors=False`` 只更新 BM25 索引（向量索引保持原样，用于临时跳过向量化）；
+    ``rebuild_vectors=True`` 丢弃并重算全部向量（换模型/怀疑损坏时用）。
+    """
+
+    emit = log or (lambda _m: None)
+    files = iter_files(paths)
+    con = _connect(Path(kb_dir))
+    parser = parser_signature()
+    stats = {"files": len(files), "added": 0, "updated": 0, "skipped": 0, "removed": 0,
+             "chunks": 0, "reparsed": 0, "low_quality": 0}
+    try:
+        known = {row[0]: (row[1], row[2], row[3]) for row in con.execute(
+            "SELECT path, id, hash, parser FROM documents")}
+        seen: set[str] = set()
+        for path in files:
+            key = str(path.resolve())
+            seen.add(key)
+            try:
+                digest = _hash(path)
+            except OSError as exc:
+                emit(f"        跳过 {path.name}：{exc}")
+                continue
+            prev = known.get(key)
+            if prev and prev[1] == digest and prev[2] == parser:
+                stats["skipped"] += 1
+                continue
+            if prev and prev[1] == digest:
+                stats["reparsed"] += 1
+                emit(f"        重新解析 {path.name}（解析器/依赖有变化，原文未变）")
+
+            chunks, note = chunks_of(path)
+            if prev:
+                con.execute("DELETE FROM fts WHERE rowid IN (SELECT id FROM chunks WHERE doc_id=?)", (prev[0],))
+                con.execute("DELETE FROM chunks WHERE doc_id=?", (prev[0],))
+                con.execute(
+                    "UPDATE documents SET hash=?,size=?,mtime=?,note=?,indexed_at=?,parser=? WHERE id=?",
+                    (digest, path.stat().st_size, path.stat().st_mtime, note,
+                     time.strftime("%Y-%m-%d %H:%M:%S"), parser, prev[0]),
+                )
+                doc_id = prev[0]
+                stats["updated"] += 1
+            else:
+                cur = con.execute(
+                    "INSERT INTO documents(path,title,kind,size,mtime,hash,level,project,owner,"
+                    "note,indexed_at,parser) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (key, path.stem, path.suffix.lower().lstrip("."), path.stat().st_size,
+                     path.stat().st_mtime, digest, level, project, owner, note,
+                     time.strftime("%Y-%m-%d %H:%M:%S"), parser),
+                )
+                doc_id = int(cur.lastrowid)
+                stats["added"] += 1
+
+            for seq, chunk in enumerate(chunks):
+                chunk_id = _chunk_id(chunk.kind, chunk.section, chunk.text)
+                cur = con.execute(
+                    "INSERT INTO chunks(doc_id,seq,section,kind,text,chunk_id) VALUES(?,?,?,?,?,?)",
+                    (doc_id, seq, chunk.section, chunk.kind, chunk.text, chunk_id),
+                )
+                con.execute("INSERT INTO fts(rowid, seg) VALUES(?,?)",
+                            (int(cur.lastrowid), _seg_for_index(f"{chunk.section} {chunk.text}")))
+                stats["chunks"] += 1
+            if not chunks and note:
+                stats["low_quality"] += 1
+                emit(f"        ⚠ {path.name} 未写入文本：{note}")
+            emit(f"        {'更新' if prev else '新增'} {path.name}（{len(chunks)} 块）")
+
+        if prune:
+            for key, (doc_id, _old_hash, _parser) in known.items():
+                if key not in seen and not Path(key).exists():
+                    con.execute("DELETE FROM fts WHERE rowid IN (SELECT id FROM chunks WHERE doc_id=?)", (doc_id,))
+                    con.execute("DELETE FROM chunks WHERE doc_id=?", (doc_id,))
+                    con.execute("DELETE FROM chunk_vectors WHERE doc_id=?", (doc_id,))
+                    con.execute("DELETE FROM documents WHERE id=?", (doc_id,))
+                    stats["removed"] += 1
+        con.commit()
+
+        if vectors:
+            vector_stats = sync_vectors(con, log=emit, force=rebuild_vectors,
+                                        cfg=retrieval_config()["embedding"],
+                                        kb_dir=Path(kb_dir))
+            stats["vectors"] = vector_stats
+        else:
+            stats["vectors"] = {"enabled": False, "ok": True,
+                                "error": "本次调用 vectors=False：未更新向量索引"}
+    finally:
+        con.close()
+    return stats
+
+
+def _match_tokens(tokens: list[str], mode: str) -> str:
+    if not tokens:
+        return ""
+    joiner = " OR " if mode == "or" else " "
+    return joiner.join(f'"{t}"' for t in tokens)
+
+
+def _match_query(seg: str, mode: str) -> str:
+    return _match_tokens([t for t in seg.split() if t], mode)
+
+
+def _filter_clause(level: Optional[str], project: Optional[str],
+                   kind: Optional[str]) -> tuple[str, list]:
+    """权限/业务过滤（SQL 层执行，先过滤再排序/打分 —— 不让越权内容进候选集）。"""
+
+    where: list[str] = []
+    params: list = []
+    if level:
+        where.append("d.level = ?")
+        params.append(level)
+    if project:
+        where.append("d.project = ?")
+        params.append(project)
+    if kind:
+        where.append("c.kind = ?")
+        params.append(kind)
+    return ((" AND " + " AND ".join(where)) if where else ""), params
+
+
+def _bm25_candidates(con: sqlite3.Connection, seg: str, extra: str,
+                     params: list, limit: int) -> tuple[list[tuple], str]:
+    """BM25 召回：先 AND 精确匹配，无结果再放宽为 OR（保持原有行为）。"""
+
+    sql = (
+        "SELECT c.id, c.chunk_id, c.text, c.section, c.kind, d.path, d.title,"
+        " bm25(fts) AS score, c.doc_id, c.seq "
+        "FROM fts JOIN chunks c ON c.id = fts.rowid JOIN documents d ON d.id = c.doc_id "
+        # bm25() 在同分时可能返回 -0.0，故补上稳定排序键
+        f"WHERE fts MATCH ?{extra} ORDER BY score, c.kind='table' DESC, c.doc_id, c.seq LIMIT ?"
+    )
+    rows = con.execute(sql, [_match_query(seg, "and"), *params, limit]).fetchall()
+    if rows:
+        return rows, "and"
+    # 放宽为 OR 时不改词元，只是这一路在 RRF 里会降权（见 _fuse_rrf 调用处）：
+    # 实测（tests/kb_sweep.py）比"过滤单字虚词"更好——过滤会伤到纯关键词模式的语义召回
+    # （语义 MRR 0.64→0.56），而降权不伤任何一列指标。
+    rows = con.execute(sql, [_match_query(seg, "or"), *params, limit]).fetchall()
+    return rows, "or"
+
+
+def _vector_candidates(con: sqlite3.Connection, query: str, extra: str, params: list,
+                       limit: int, cfg, min_score: float = 0.0) -> tuple[list[tuple], dict]:
+    """向量召回：过滤后取候选向量 → 余弦相似度（向量已 L2 归一化，点积即余弦）。"""
+
+    info = {"used": False, "reason": "", "scanned": 0, "top_k": limit,
+            "min_score": min_score, "best_score": None}
+    available, reason = embedding.available(cfg)
+    if not available:
+        info["reason"] = reason
+        return [], info
+
+    count = int(con.execute(
+        "SELECT COUNT(*) FROM chunk_vectors v JOIN chunks c ON c.chunk_id = v.chunk_id"
+        f" JOIN documents d ON d.id = c.doc_id WHERE v.model_key = ?{extra}",
+        [cfg.model_key, *params]).fetchone()[0])
+    if count == 0:
+        info["reason"] = "没有属于当前模型的向量（需先重建向量索引）"
+        return [], info
+    if count > cfg.max_scan:
+        info["reason"] = (f"候选向量 {count} 条超过暴力检索上限 {cfg.max_scan}"
+                          "（KB_VECTOR_MAX_SCAN），本次跳过向量召回")
+        return [], info
+
+    rows = con.execute(
+        "SELECT c.id, c.chunk_id, c.text, c.section, c.kind, d.path, d.title,"
+        " v.vec, v.dim, c.doc_id, c.seq "
+        "FROM chunk_vectors v JOIN chunks c ON c.chunk_id = v.chunk_id"
+        " JOIN documents d ON d.id = c.doc_id "
+        f"WHERE v.model_key = ?{extra} ORDER BY c.doc_id, c.seq",
+        [cfg.model_key, *params]).fetchall()
+    if not rows:
+        info["reason"] = "向量候选为空"
+        return [], info
+
+    dims = {int(row[8]) for row in rows}
+    if len(dims) != 1 or 0 in dims:
+        info["reason"] = f"向量维度不一致（{sorted(dims)}），索引可能损坏：请执行 kb.reindex_vectors(force=True)"
+        return [], info
+
+    import numpy as np
+
+    dim = dims.pop()
+    if any(len(row[7]) != dim * 4 for row in rows):
+        info["reason"] = "向量字节数与维度不符，索引已损坏：请执行 kb.reindex_vectors(force=True)"
+        return [], info
+    if len(rows) != count:  # 过滤条件与计数 SQL 不一致时宁可不动
+        info["reason"] = "向量候选计数不一致，跳过向量召回以保证权限过滤正确"
+        return [], info
+    matrix = np.frombuffer(b"".join(row[7] for row in rows), dtype="float32").reshape(len(rows), dim)
+    query_vector = embedding.embed_query(query, cfg)[0]
+    if query_vector.shape[0] != dim:
+        info["reason"] = f"查询向量维度 {query_vector.shape[0]} 与库内 {dim} 不一致：请重建向量索引"
+        return [], info
+    scores = matrix @ np.asarray(query_vector, dtype="float32")
+    ranking = np.argsort(-scores, kind="stable")  # 稳定排序：同分保持 doc_id/seq 次序
+    info["best_score"] = round(float(scores[ranking[0]]), 4)
+    if min_score > 0:
+        ranking = np.array([i for i in ranking if float(scores[i]) >= min_score], dtype=int)
+        if ranking.size == 0:
+            info["reason"] = (f"最高相似度 {info['best_score']} 低于阈值 "
+                              f"KB_VECTOR_MIN_SCORE={min_score}")
+            return [], info
+    order = ranking[:limit]
+    info.update(used=True, reason="", scanned=len(rows))
+    return [(rows[i], float(scores[i])) for i in order], info
+
+
+def _fuse_rrf(rankings: dict[str, list], rrf_k: int,
+              weights: Optional[dict] = None) -> tuple[list[tuple], dict]:
+    """RRF（倒数排名融合）：score = Σ 1/(k + rank)，排名从 1 开始。
+
+    不做「BM25 分值 + 余弦相似度」的直接相加（量纲不一致）。
+    ``weights`` 可对某一路加权（默认都是 1.0；精确匹配明显吃亏时才调，且要有对照数据）。
+    """
+
+    weights = weights or {}
+    scores: dict[int, float] = {}
+    for name, rank_list in rankings.items():
+        weight = float(weights.get(name, 1.0))
+        if weight <= 0:
+            continue
+        for rank, key in enumerate(rank_list, start=1):
+            scores[key] = scores.get(key, 0.0) + weight / (rrf_k + rank)
+    return sorted(scores.items(), key=lambda item: -item[1]), scores
+
+
+def search(query: str, kb_dir: Path = DEFAULT_KB_DIR, top_k: int = 6,
+           level: Optional[str] = None, project: Optional[str] = None,
+           kind: Optional[str] = None, snippet_chars: int = 240,
+           retrieval: Optional[str] = None, bm25_top_k: Optional[int] = None,
+           vector_top_k: Optional[int] = None, rrf_k: Optional[int] = None) -> dict:
+    """知识库检索：BM25（FTS5）+ 本地向量 + RRF 融合。
+
+    ``retrieval``：``auto``（默认，按配置自动）｜``bm25``｜``vector``｜``hybrid``，
+    便于做「单独 BM25 / 单独向量 / 混合」的对照实验。
+
+    返回字段在原有 ``{query, mode, tokens, hits, kb_dir}`` 上新增
+    ``retrieval`` / ``vector`` / ``warnings``；命中项新增 ``chunk_id`` /
+    ``bm25_rank`` / ``vector_rank`` / ``bm25_score`` / ``vector_score``。
+    ``score`` 在混合/向量模式下是 RRF（或余弦）分值，BM25 模式下仍是 BM25 分值。
+    """
+
+    seg = _seg_for_query(query)
+    if not seg.strip():
+        return {"query": query, "hits": [], "mode": "empty",
+                "retrieval": "none", "warnings": ["查询为空"], "kb_dir": str(kb_dir)}
+
+    cfg = retrieval_config()
+    emb_cfg = cfg["embedding"]
+    limit_bm25 = int(bm25_top_k or cfg["bm25_top_k"])
+    limit_vector = int(vector_top_k or cfg["vector_top_k"])
+    fusion_k = int(rrf_k or cfg["rrf_k"])
+    want = (retrieval or "auto").strip().lower()
+    if want not in ("auto", "bm25", "vector", "hybrid"):
+        want = "auto"
+
+    warnings: list[str] = []
+    vector_info: dict = {"used": False, "reason": "", "ready": False, "coverage": 0.0,
+                         "model": emb_cfg.model}
+    hits: list[dict] = []
+    mode = "and"
+
+    con = _connect(Path(kb_dir))
+    try:
+        extra, params = _filter_clause(level, project, kind)
+
+        bm25_rows: list[tuple] = []
+        if want in ("auto", "bm25", "hybrid", "vector"):
+            # BM25 总是算：混合模式下它是融合的一路；bm25/auto 降级时它就是全部。
+            bm25_rows, mode = _bm25_candidates(con, seg, extra, params, limit_bm25)
+
+        vector_rows: list[tuple] = []
+        use_vector = want in ("auto", "hybrid", "vector")
+        if not use_vector:
+            vector_info["reason"] = f"本次显式只用 BM25（retrieval='{want}'）"
+        if use_vector:
+            total, current, _stored = _vector_counts(con, emb_cfg.model_key)
+            vector_info["coverage"] = round(current / total, 4) if total else 0.0
+            vector_info["chunks"] = total
+            vector_info["vectors"] = current
+            try:
+                vector_rows, info = _vector_candidates(con, query, extra, params,
+                                                       limit_vector, emb_cfg,
+                                                       float(cfg["min_score"]))
+                vector_info.update(info)
+            except Exception as exc:  # noqa: BLE001 - 向量路径失败要显式记录
+                vector_info["reason"] = f"向量召回异常：{type(exc).__name__}: {exc}"
+                vector_rows = []
+            vector_info["ready"] = bool(vector_rows)
+            if not vector_rows:
+                if want == "vector":
+                    # 调用方显式只要向量召回：不悄悄换成 BM25，直接报可读错误。
+                    raise embedding.EmbeddingUnavailable(
+                        f"向量检索不可用：{vector_info['reason']}")
+                if emb_cfg.fallback_to_bm25:
+                    warnings.append(f"向量召回未生效：{vector_info['reason']}（已降级 BM25）")
+                else:
+                    warnings.append(f"向量召回未生效：{vector_info['reason']}"
+                                    "（KB_VECTOR_FALLBACK_TO_BM25=0，结果仅含 BM25 召回）")
+            elif current < total:
+                warnings.append(
+                    f"向量索引不完整：{current}/{total} 块有向量，向量召回只覆盖已入库部分"
+                    "（可执行重建：kb.reindex_vectors）")
+
+        # 真实采用的检索模式：显式指定的模式必须被尊重（否则"仅向量"的对照实验会被
+        # BM25 悄悄污染），auto/hybrid 才做融合。
+        if want == "vector":
+            actual = "vector"
+        elif want == "bm25":
+            actual = "bm25"
+        elif bm25_rows and vector_rows:
+            actual = "hybrid"
+        elif vector_rows:
+            actual = "vector"
+            warnings.append("关键词（BM25）本次没有命中，只用了向量召回")
+        else:
+            actual = "bm25"
+
+        def _make_hit(text: str, section: str, chunk_kind: str, path: str, title: str,
+                      chunk_id: str, *, score: float, bm25_rank: int | None,
+                      vector_rank: int | None, bm25_score: float | None,
+                      vector_score: float | None) -> dict:
+            if bm25_rank and vector_rank:
+                matched = "bm25+vector"
+            else:
+                matched = "bm25" if bm25_rank else ("vector" if vector_rank else "")
+            return {
+                "text": text[:snippet_chars] + ("…" if len(text) > snippet_chars else ""),
+                "section": section or "",
+                "kind": chunk_kind,
+                "source": title or Path(path).name,
+                "path": path,
+                "chunk_id": chunk_id or "",
+                "score": round(float(score), 6),
+                "bm25_rank": bm25_rank,
+                "vector_rank": vector_rank,
+                "bm25_score": bm25_score,
+                "vector_score": vector_score,
+                "matched": matched,
+            }
+
+        bm25_rank = {row[0]: index for index, row in enumerate(bm25_rows, start=1)}
+        vector_rank = {row[0][0]: index for index, row in enumerate(vector_rows, start=1)}
+        bm25_record = {row[0]: row for row in bm25_rows}
+        vector_record = {row[0][0]: row[0] for row in vector_rows}
+
+        if actual == "vector":
+            for row, cosine in vector_rows[:top_k]:
+                hits.append(_make_hit(
+                    row[2], row[3], row[4], row[5], row[6], row[1],
+                    score=cosine, bm25_rank=None, vector_rank=vector_rank.get(row[0]),
+                    bm25_score=None, vector_score=round(float(cosine), 4)))
+        elif actual == "hybrid":
+            vector_score = {row[0][0]: row[1] for row in vector_rows}
+            rankings = {"bm25": [row[0] for row in bm25_rows],
+                        "vector": [row[0][0] for row in vector_rows]}
+            bm25_weight = float(cfg["bm25_weight"])
+            if mode == "or":        # 放宽匹配：这一路降权（默认系数见 KB_RRF_BM25_OR_WEIGHT）
+                bm25_weight *= float(cfg["bm25_or_weight"])
+            fused, _scores = _fuse_rrf(rankings, fusion_k,
+                                       {"bm25": bm25_weight, "vector": 1.0})
+            bonus = float(cfg["exact_bonus"])
+            needle = re.sub(r"\s+", "", (query or "")).casefold()
+            fused_hits = []
+            for key, score in fused:
+                row = bm25_record.get(key) or vector_record.get(key)
+                if row is None:
+                    continue
+                _cid, chunk_id, text, section, chunk_kind, path, title = row[:7]
+                exact = bool(bonus and len(needle) >= 2
+                             and needle in re.sub(r"\s+", "", text or "").casefold())
+                fused_hits.append((
+                    score + (bonus if exact else 0.0),
+                    _make_hit(
+                        text, section, chunk_kind, path, title, chunk_id,
+                        score=score, bm25_rank=bm25_rank.get(key),
+                        vector_rank=vector_rank.get(key),
+                        bm25_score=(round(float(bm25_record[key][7]), 3)
+                                    if key in bm25_record else None),
+                        vector_score=(round(vector_score[key], 4)
+                                      if key in vector_rank else None)),
+                ))
+            fused_hits.sort(key=lambda item: -item[0])
+            hits = [item[1] for item in fused_hits[:top_k]]
+        else:
+            for index, row in enumerate(bm25_rows[:top_k], start=1):
+                _cid, chunk_id, text, section, chunk_kind, path, title, score = row[:8]
+                hits.append(_make_hit(
+                    text, section, chunk_kind, path, title, chunk_id,
+                    score=score, bm25_rank=index, vector_rank=None,
+                    bm25_score=round(float(score), 3), vector_score=None))
+    finally:
+        con.close()
+
+    return {
+        "query": query,
+        "mode": mode,
+        "tokens": seg.split()[:12],
+        "hits": hits,
+        "retrieval": actual,
+        "bm25_mode": mode,
+        "vector": vector_info,
+        "warnings": warnings,
+        "kb_dir": str(kb_dir),
+    }
+
+
+def stats(kb_dir: Path = DEFAULT_KB_DIR) -> dict:
+    """知识库概览：文档数 / 块数 / 各类型分布 / 向量索引状态。"""
+
+    con = _connect(Path(kb_dir))
+    try:
+        docs = con.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
+        chunks = con.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+        kinds = dict(con.execute("SELECT kind, COUNT(*) FROM chunks GROUP BY kind").fetchall())
+        files = [
+            {"title": row[0], "path": row[1], "kind": row[2], "level": row[3],
+             "indexed_at": row[4], "note": row[5]}
+            for row in con.execute(
+                "SELECT title, path, kind, level, indexed_at, note FROM documents ORDER BY title")
+        ]
+    finally:
+        con.close()
+    return {"documents": docs, "chunks": chunks, "by_kind": kinds, "files": files,
+            "vector": vector_status(kb_dir), "kb_dir": str(kb_dir)}
+
+
+def _main(argv: Optional[list[str]] = None) -> int:
+    """运维入口：查看状态 / 重建向量索引（不索引新文件）。
+
+        python -m comps_agent.kb --status            # 知识库 + 向量索引状态
+        python -m comps_agent.kb --rebuild-vectors   # 只补缺失/过期的向量
+        python -m comps_agent.kb --rebuild-vectors --force   # 全部重算
+    """
+
+    import argparse
+
+    parser = argparse.ArgumentParser(description="本地知识库（BM25 + 向量）运维")
+    parser.add_argument("--kb-dir", default=str(DEFAULT_KB_DIR))
+    parser.add_argument("--status", action="store_true", help="打印知识库与向量索引状态")
+    parser.add_argument("--rebuild-vectors", action="store_true", help="重建向量索引")
+    parser.add_argument("--force", action="store_true", help="与 --rebuild-vectors 同用：全部重算")
+    parser.add_argument("--probe", action="store_true", help="状态检查时真正加载一次模型")
+    parser.add_argument("--index", nargs="*", default=None,
+                        help="先索引这些文件/目录，再打印状态")
+    parser.add_argument("--level", default="internal", help="配合 --index 的密级标记")
+    parser.add_argument("--project", default="", help="配合 --index 的项目标记")
+    args = parser.parse_args(argv)
+
+    kb_dir = Path(args.kb_dir).expanduser()
+    if args.index:
+        outcome = index(args.index, kb_dir=kb_dir, level=args.level,
+                        project=args.project, log=print)
+        print(f"索引完成：{outcome}")
+    if args.rebuild_vectors:
+        outcome = reindex_vectors(kb_dir, force=args.force, log=print)
+        print(f"重建完成：{outcome['stats']}")
+    if args.status or not (args.index or args.rebuild_vectors):
+        overview = stats(kb_dir)
+        vector = overview["vector"]
+        print(f"知识库：{overview['kb_dir']}")
+        print(f"  文档 {overview['documents']} 个｜chunk {overview['chunks']} 块｜类型 {overview['by_kind']}")
+        print(f"  向量：enabled={vector['enabled']} ready={vector['ready']} "
+              f"coverage={vector['coverage']} 已算 {vector['vectors']}/{vector['chunks']} "
+              f"（dim={vector['dim']}, model={vector['model']}）")
+        if vector["reason"]:
+            print(f"  提示：{vector['reason']}")
+        if vector["last_error"]:
+            print(f"  上次错误：{vector['last_error']}")
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover - 手工运维入口
+    raise SystemExit(_main())

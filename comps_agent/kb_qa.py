@@ -1,0 +1,158 @@
+"""知识库问答：本地检索（BM25 + 向量）→ 带引用的回答。
+
+分层很薄，但三件事必须分清：
+
+1. **检索**用 :func:`comps_agent.kb.search`（内部已做权限过滤与 RRF 融合）；
+2. **生成**只允许用检索到的资料，且走 ``scope="internal"``，受数据边界开关约束；
+3. **降级**要如实：模型不可用/被拦截时，直接把原文片段当答案返回，并说明原因，
+   不编造答案、不假装是模型结论。
+
+回答里统一带 ``citations``（编号、来源文件、章节、片段），便于人工复核。
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Optional
+
+from . import documents, kb, llm
+
+DEFAULT_TOP_K = 5
+CONTEXT_CHARS = 600          # 送进模型的单个片段长度
+MAX_CONTEXT_CHUNKS = 8       # 即使 top_k 更大，也不无限膨胀上下文
+
+
+def _snippet(hit: dict, limit: int = 240) -> str:
+    text = (hit.get("text") or "").strip()
+    if len(text) <= limit:
+        return text
+    return text[:limit] + "…"
+
+
+def build_context(hits: list[dict]) -> tuple[str, list[dict]]:
+    """把命中片段编号成 [1][2]…，返回 (给模型的上下文, 引用列表)。"""
+
+    blocks: list[str] = []
+    citations: list[dict] = []
+    for index, hit in enumerate(hits[:MAX_CONTEXT_CHUNKS], start=1):
+        source = hit.get("source") or Path(hit.get("path", "")).name
+        section = hit.get("section") or ""
+        label = f"{source}（{section}）" if section else source
+        blocks.append(f"[{index}] 来源：{label}\n{hit.get('text', '')}")
+        citations.append({
+            "index": index,
+            "source": source,
+            "section": section,
+            "kind": hit.get("kind", ""),
+            "path": hit.get("path", ""),
+            "chunk_id": hit.get("chunk_id", ""),
+            "text": hit.get("text", ""),
+            "snippet": _snippet(hit),
+            "score": hit.get("score"),
+            "bm25_rank": hit.get("bm25_rank"),
+            "vector_rank": hit.get("vector_rank"),
+        })
+    return "\n\n".join(blocks), citations
+
+
+def _fallback_answer(citations: list[dict], reason: str) -> str:
+    """模型不可用时的兜底：只列原文，不生成结论。"""
+
+    if not citations:
+        return "知识库中没有找到相关内容。可以换一种说法，或先把相关文件上传到知识库。"
+    lines = [f"（{reason}）没有生成结论，以下是知识库中检索到的原文片段，请人工判读：", ""]
+    for cite in citations:
+        label = f"{cite['source']}（{cite['section']}）" if cite["section"] else cite["source"]
+        lines.append(f"[{cite['index']}] {label}")
+        lines.append(cite["snippet"])
+        lines.append("")
+    return "\n".join(lines).strip()
+
+
+def ask(question: str, kb_dir: Path = kb.DEFAULT_KB_DIR, *, top_k: int = DEFAULT_TOP_K,
+        project: Optional[str] = None, level: Optional[str] = None,
+        retrieval: Optional[str] = None, use_llm: bool = True) -> dict:
+    """检索 + 生成。返回结构直接给前端渲染。"""
+
+    question = (question or "").strip()
+    if not question:
+        return {"question": "", "answer": "请输入问题。", "answer_source": "none",
+                "citations": [], "hits": 0, "retrieval": "none", "warnings": ["问题为空"],
+                "vector": {}, "llm": {"used": False, "error": "问题为空"}}
+
+    result = kb.search(question, kb_dir=Path(kb_dir), top_k=max(1, int(top_k)),
+                       level=level or None, project=project or None,
+                       retrieval=retrieval, snippet_chars=CONTEXT_CHARS)
+    hits = result.get("hits") or []
+    context, citations = build_context(hits)
+    warnings = list(result.get("warnings") or [])
+
+    answer = ""
+    answer_source = "none"
+    llm_info: dict = {"used": False, "model": "", "error": ""}
+    quality = documents.text_quality("\n".join(hit.get("text", "") for hit in hits)) if hits else None
+    if not hits:
+        answer = ("知识库中没有检索到相关内容。可能原因：文件还没入库、问题里的说法与资料差别较大，"
+                  "或该项目/密级的过滤条件把资料排除了。")
+        answer_source = "none"
+    elif quality and not quality["readable"]:
+        # 命中的是乱码（典型原因：PDF 子集字体/CID 编码没解出来、扫描件、编码不对）。
+        # 交给模型只会得到"无法辨识"，所以这里直接给出可操作结论，且不把乱码发出去。
+        answer = (
+            f"命中的片段文本无法正常识别（{quality['reason']}），不是有效原文，因此没有生成结论。\n"
+            "这类文本通常来自：扫描件/图片型 PDF、使用子集字体或 CID 编码的 PDF、文件编码不对。\n"
+            "建议：①重新上传文字版或已 OCR 的文件；②如果是 PDF，确认服务端已装解析库 "
+            "（.venv/bin/python -m pip install pypdf）后重新入库；③也可以换关键词再试，"
+            "确认问题是否确实存在于资料里。"
+        )
+        answer_source = "unreadable"
+        warnings.append(f"命中片段可读性过低（{quality['reason']}），已跳过模型生成")
+    elif not use_llm:
+        answer = _fallback_answer(citations, "已按设置关闭模型生成")
+        answer_source = "excerpts"
+    else:
+        try:
+            from .llm import _config
+
+            llm_info["model"] = _config()["model"]
+            answer = llm.answer_from_context(question, context)
+            if answer.strip():
+                answer_source = "llm"
+            else:
+                answer = _fallback_answer(citations, "未配置模型 API Key")
+                answer_source = "excerpts"
+        except Exception as exc:  # noqa: BLE001 - 边界拦截/网络失败都要降级而不是报错
+            llm_info["error"] = f"{type(exc).__name__}: {exc}"
+            blocked = "数据边界" in str(exc)
+            answer = _fallback_answer(
+                citations,
+                "模型调用被数据边界策略拦截" if blocked else "模型调用失败")
+            answer_source = "excerpts"
+            warnings.append(llm_info["error"][:200])
+
+    # 标注"哪几条引用真的被回答用到"：引用清单是**召回结果**，不等于答案依据。
+    # 模型按提示词要求用 [n] 标注依据，所以从答案里反解；只给原文片段时全部算用到。
+    used: set[int] = set()
+    if answer_source == "llm":
+        used = {int(n) for n in re.findall(r"\[(\d+)\]", answer) if n.isdigit()}
+    elif answer_source == "excerpts":
+        used = {cite["index"] for cite in citations}
+    for cite in citations:
+        cite["used"] = cite["index"] in used
+
+    return {
+        "question": question,
+        "answer": answer,
+        "answer_source": answer_source,     # llm / excerpts / none
+        "citations": citations,
+        "used_count": sum(1 for cite in citations if cite["used"]),
+        "hits": len(hits),
+        "retrieval": result.get("retrieval", ""),
+        "bm25_mode": result.get("mode", ""),
+        "vector": result.get("vector") or {},
+        "quality": quality,
+        "warnings": warnings,
+        "llm": llm_info,
+        "kb_dir": str(kb_dir),
+    }

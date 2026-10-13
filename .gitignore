@@ -1,0 +1,14 @@
+.env
+output/
+.cache/
+output_live/
+output_ths/
+output_yiyan/
+__pycache__/
+*.pyc
+.DS_Store
+*.log
+kb/
+.venv/
+models/
+.hf_cache/
