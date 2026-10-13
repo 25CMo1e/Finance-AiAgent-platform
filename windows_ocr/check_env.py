@@ -17,9 +17,11 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 
 def _run(cmd: list[str], timeout: int = 25) -> tuple[int, str]:
@@ -126,6 +128,61 @@ def probe_paddlex_extra() -> dict:
     return info
 
 
+def _dir_size_mb(path: Path, limit_files: int = 40000) -> float:
+    total = 0
+    count = 0
+    try:
+        for root, _dirs, files in os.walk(path):
+            for name in files:
+                try:
+                    total += os.path.getsize(os.path.join(root, name))
+                except OSError:
+                    pass
+                count += 1
+                if count >= limit_files:
+                    return round(total / 1024 ** 2, 1)
+    except OSError:
+        pass
+    return round(total / 1024 ** 2, 1)
+
+
+def probe_storage() -> dict:
+    """Python 环境与各类缓存目录实际落在哪个盘。
+
+    pip 装的依赖进虚拟环境（``sys.prefix``），但**模型权重默认不在项目目录里**，
+    而是落在用户目录的缓存中。这里把候选位置和占用都列出来，便于决定要不要搬到别的盘。
+    """
+
+    home = Path.home()
+    known_env = ("PADDLE_PDX_CACHE_HOME", "PADDLE_PDX_MODELS_HOME", "PADDLEOCR_HOME",
+                 "PADDLE_HOME", "HF_HOME", "HUGGINGFACE_HUB_CACHE")
+    env_set = {k: os.environ[k] for k in known_env if os.environ.get(k)}
+    env_set.update({k: v for k, v in os.environ.items()
+                    if k.upper().startswith("PADDLE") and k not in env_set})
+
+    candidates = [
+        home / ".paddlex",                      # PaddleX 3.x / PaddleOCR 3.x 默认位置
+        home / ".paddleocr",                    # PaddleOCR 2.x 时代的位置
+        home / ".cache" / "paddle",
+        home / ".cache" / "huggingface",
+        Path(os.environ.get("LOCALAPPDATA") or home) / "pip" / "Cache",
+    ]
+    temp_dir = os.environ.get("TEMP") or os.environ.get("TMP")
+    if temp_dir:
+        candidates.append(Path(temp_dir))
+    # 注意：不要在这里回退到 home——那会把整个用户目录遍历一遍，既慢又没意义。
+    dirs, seen = [], set()
+    for path in candidates:
+        key = str(path).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        exists = path.exists()
+        dirs.append({"path": str(path), "exists": exists,
+                     "size_mb": _dir_size_mb(path) if exists else 0.0})
+    return {"python_env": sys.prefix, "env": env_set, "dirs": dirs}
+
+
 def verdict(report: dict) -> list[str]:
     tips: list[str] = []
     nv, torch_info, paddle_info, engines, paddlex_info = (
@@ -162,6 +219,19 @@ def verdict(report: dict) -> list[str]:
     if not engines["paddleocr"].get("installed") and not engines["rapidocr"].get("installed"):
         tips.append("→ 兜底路线：pip install rapidocr-onnxruntime（CPU 也能跑，"
                     "CUDA 装不动时用它保证服务可用）。")
+
+    storage = report["storage"]
+    tips.append(f"Python 环境：{storage['python_env']}（pip 依赖装在这里）")
+    used = [d for d in storage["dirs"] if d["exists"] and d["size_mb"] > 0]
+    if used:
+        tips.append("已占用缓存目录：" + "; ".join(
+            f"{d['path']} ({d['size_mb']}MB)" for d in used))
+    if storage["env"]:
+        tips.append("已设置的模型缓存变量：" + ", ".join(
+            f"{k}={v}" for k, v in storage["env"].items()))
+    else:
+        tips.append("未设置模型缓存变量：权重默认落在 C 盘用户目录（见上面 dirs），"
+                    "要搬去 E 盘就设 PADDLE_PDX_CACHE_HOME / PADDLE_PDX_MODELS_HOME。")
     return tips
 
 
@@ -173,6 +243,7 @@ def main() -> int:
         "paddle": probe_paddle(),
         "paddlex": probe_paddlex_extra(),
         "engines": probe_engines(),
+        "storage": probe_storage(),
     }
     print(json.dumps(report, ensure_ascii=False, indent=2))
     print("\n=== 结论 ===")

@@ -99,3 +99,42 @@ powercfg /change hibernate-timeout-ac 0
   与项目「内部数据不出网」的立场一致；不要改用会在边缘终止 TLS 的公网隧道方案。
 - Mac 侧的 `comps_agent/documents.py` 数据边界判断（`_is_private_endpoint`）
   目前不认 `100.64.0.0/10`，接入时要把 Tailscale 网段补进去。
+
+## 7. 磁盘占用：依赖在项目盘，权重默认在 C 盘
+
+分三类，落点不一样：
+
+| 东西 | 默认落点 | 说明 |
+|---|---|---|
+| pip 装的依赖 | `.venv\Lib\site-packages`（项目所在盘，即 E 盘） | 已经在 E 盘，不用管 |
+| **PaddleX/PaddleOCR 模型权重** | `C:\Users\<你>\.paddlex` | **默认在 C 盘**，PP-StructureV3 首次运行会下几百 MB |
+| pip 下载缓存 / HF 缓存 / 临时文件 | `C:\Users\<你>\AppData\Local\pip\Cache`、`.cache\huggingface`、`%TEMP%` | 安装期和运行期各占一点 |
+
+服务（`app/engines.py`）在 import paddleocr **之前**会把这几个变量默认指到仓库目录，
+用 `setdefault` 写，所以你显式设过的值优先：
+
+```
+PADDLE_PDX_CACHE_HOME = <仓库>\.paddlex
+HF_HOME               = <仓库>\.hf_cache
+```
+
+要让**手动命令**（`check_env.py`、`inspect_paddle.py`）也落到 E 盘，先在 PowerShell 里设一次：
+
+```
+$env:PADDLE_PDX_CACHE_HOME="E:\ai-platform-demo-main\.paddlex"
+$env:HF_HOME="E:\ai-platform-demo-main\.hf_cache"
+python check_env.py
+```
+
+想让 pip 的下载缓存也离开 C 盘：`python -m pip config set global.cache-dir E:\ai-platform-demo-main\.pip-cache`。
+
+用 NSSM 把服务注册成 Windows 服务时，这两个变量**也要写进服务**，否则服务进程会退回
+C 盘默认位置：
+
+```
+nssm set CompsOCR AppEnvironmentExtra PADDLE_PDX_CACHE_HOME=E:\ai-platform-demo-main\.paddlex HF_HOME=E:\ai-platform-demo-main\.hf_cache
+nssm restart CompsOCR
+```
+
+`check_env.py` 的「storage」段会列出这些目录的实际路径和占用，装完模型后跑一次就知道
+权重最后落在哪个盘。

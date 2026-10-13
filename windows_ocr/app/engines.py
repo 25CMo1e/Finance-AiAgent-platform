@@ -24,6 +24,22 @@ IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"}
 PDF_EXTS = {".pdf"}
 
 
+def _default_cache_dirs() -> None:
+    """把模型权重默认落到项目目录，而不是 C 盘的用户目录。
+
+    PaddleX 默认写在 ``~/.paddlex``（Windows 即 ``C:\\Users\\<你>\\.paddlex``），
+    HuggingFace 系走 ``~/.cache/huggingface``。用 ``setdefault`` 让你显式设过的环境变量
+    优先；必须在 import paddlex / paddleocr **之前**执行才生效，所以放在模块顶层。
+    """
+
+    project = Path(__file__).resolve().parents[2]      # 仓库根目录
+    os.environ.setdefault("PADDLE_PDX_CACHE_HOME", str(project / ".paddlex"))
+    os.environ.setdefault("HF_HOME", str(project / ".hf_cache"))
+
+
+_default_cache_dirs()
+
+
 class EngineError(RuntimeError):
     """引擎不可用或推理失败；消息会原样回给调用方，所以要写人话。"""
 

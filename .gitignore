@@ -12,3 +12,4 @@ kb/
 .venv/
 models/
 .hf_cache/
+.paddlex/
