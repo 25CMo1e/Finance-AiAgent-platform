@@ -11,3 +11,6 @@ uvicorn[standard]>=0.30
 pydantic>=2.7
 pymupdf>=1.24
 paddleocr>=3.0
+# PP-StructureV3 的真正依赖在这里（只装 paddleocr 会在构造流水线时抛 DependencyError）。
+# 版本要和已装的 paddlex 对齐：python -m pip install "paddlex[ocr]==$(上一步打印的版本)"
+paddlex[ocr]

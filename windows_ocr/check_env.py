@@ -100,10 +100,37 @@ def probe_engines() -> dict:
     return out
 
 
+def probe_paddlex_extra() -> dict:
+    """PP-StructureV3 的真正的依赖在 ``paddlex[ocr]`` 这个 extra 里。
+
+    只装 ``paddleocr`` 时能 import，但构造流水线会抛 DependencyError。这里直接借用
+    paddlex 自己的依赖检查做一次廉价探测（不下载模型、不建流水线）。
+    """
+
+    try:
+        paddlex = importlib.import_module("paddlex")
+    except ImportError:
+        return {"installed": False}
+    info = {"installed": True, "version": getattr(paddlex, "__version__", "?")}
+    try:
+        from paddlex.utils.deps import require_extra  # noqa: PLC0415
+    except ImportError:
+        info["extra_check"] = "unknown（paddlex 版本过新/过旧，探测不到）"
+        return info
+    try:
+        require_extra("ocr", obj_name="PP-StructureV3")
+        info["ocr_extra_ok"] = True
+    except Exception as exc:  # noqa: BLE001 - 缺依赖就是这里抛
+        info["ocr_extra_ok"] = False
+        info["ocr_extra_error"] = str(exc).splitlines()[0][:200]
+    return info
+
+
 def verdict(report: dict) -> list[str]:
     tips: list[str] = []
-    nv, torch_info, paddle_info, engines = (
-        report["nvidia"], report["torch"], report["paddle"], report["engines"])
+    nv, torch_info, paddle_info, engines, paddlex_info = (
+        report["nvidia"], report["torch"], report["paddle"], report["engines"],
+        report["paddlex"])
 
     if not nv.get("ok"):
         tips.append("显卡驱动没就绪：先去 nvidia.com 装驱动，否则谈不上 GPU 加速。")
@@ -114,7 +141,12 @@ def verdict(report: dict) -> list[str]:
     paddle_gpu = (paddle_info.get("installed")
                   and (paddle_info.get("cuda_compiled") or paddle_info.get("device_count", 0) > 0))
     if paddle_gpu and engines["paddleocr"].get("installed"):
-        tips.append("✅ 已满足 PP-StructureV3 的 GPU 条件，可以直接写服务。")
+        if paddlex_info.get("installed") and paddlex_info.get("ocr_extra_ok") is False:
+            tips.append(f"⚠️ 装了 paddleocr {engines['paddleocr'].get('version')}，但缺 paddlex 的 "
+                        f"ocr 依赖（否则构造 PP-StructureV3 会抛 DependencyError）。"
+                        f"补装：python -m pip install \"paddlex[ocr]=={paddlex_info.get('version')}\"")
+        else:
+            tips.append("✅ 已满足 PP-StructureV3 的 GPU 条件，可以直接起服务。")
     elif paddle_info.get("installed") and not paddle_gpu:
         tips.append("⚠️ 装了 PaddlePaddle 但是 CPU 版：需卸载后装 paddlepaddle-gpu"
                     "（注意 wheel 的 CUDA 版本要和本机 CUDA/cuDNN 对齐）。")
@@ -139,6 +171,7 @@ def main() -> int:
         "nvidia": probe_nvidia(),
         "torch": probe_torch(),
         "paddle": probe_paddle(),
+        "paddlex": probe_paddlex_extra(),
         "engines": probe_engines(),
     }
     print(json.dumps(report, ensure_ascii=False, indent=2))

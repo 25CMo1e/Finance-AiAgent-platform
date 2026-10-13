@@ -113,7 +113,11 @@ class PaddleStructureEngine(Engine):
         try:
             self._pipeline = paddleocr.PPStructureV3()
         except Exception as exc:  # noqa: BLE001 - 模型下载 / 显存 / CUDA 都可能在这里炸
-            self._init_error = f"PPStructureV3 初始化失败：{type(exc).__name__}: {exc}"
+            hint = ""
+            if "additional dependencies" in str(exc) or "DependencyError" in type(exc).__name__:
+                hint = ("；缺 paddlex 的 ocr 依赖，补装："
+                        'python -m pip install "paddlex[ocr]"')
+            self._init_error = (f"PPStructureV3 初始化失败：{type(exc).__name__}: {exc}{hint}")
             raise EngineError(self._init_error) from exc
         return self._pipeline
 
