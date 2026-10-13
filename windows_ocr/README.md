@@ -6,7 +6,7 @@ Mac 只有在本地解析失败 / 解析质量不合格时才来调用。
 
 ## 0. 先探测环境
 
-在 Windows 上（装了 Python 3.10+ 后）直接跑，零依赖：
+在 Windows 上（已装 Python 3.10+）直接跑，零依赖：
 
 ```
 python check_env.py
@@ -14,7 +14,39 @@ python check_env.py
 
 按输出的「结论」决定走哪条引擎路线，再往下走。
 
-## 1. 引擎路线
+> 本机实测：Python 3.12.7 / RTX 3060 Laptop 6144 MiB / 驱动 560.76（对应 CUDA 12.6）。
+> 也就是说 GPU 索引要用 **cu126**。
+
+## 1. 安装（在 `windows_ocr/` 目录下）
+
+先建独立虚拟环境，别装进 conda base（base 里混 paddle-gpu 很容易把依赖搅乱）：
+
+```
+python -m venv .venv
+.venv\Scripts\activate
+python -m pip install --upgrade pip
+```
+
+**路线 A（首选，GPU）：**
+
+```
+python -m pip install paddlepaddle-gpu -i https://www.paddlepaddle.org.cn/packages/stable/cu126/
+python -m pip install -r requirements-gpu.txt
+python check_env.py
+```
+
+`check_env.py` 里 `paddle.device.cuda.device_count()` 大于 0 才算成功。
+如果报 cuDNN DLL 缺失，单独装匹配 cu126 的 cuDNN 并把它的 `bin` 加进 PATH。
+
+**路线 C（兜底，CPU）：**
+
+```
+python -m pip install -r requirements-cpu.txt
+```
+
+首次运行会联网下载模型权重（一次性）。
+
+## 2. 引擎路线
 
 | 路线 | 装什么 | 适合 | 6GB 显存 |
 |---|---|---|---|
@@ -25,7 +57,7 @@ python check_env.py
 路线 A 的 CUDA/cuDNN 版本匹配是主要坑点；装完务必再跑一次 `check_env.py` 确认
 `paddle.device.cuda.device_count()` 大于 0。
 
-## 2. 起服务
+## 3. 起服务
 
 服务本身（FastAPI，`/health`、`/version`、`/jobs` 提交、`/jobs/{id}` 取结果，
 `Authorization: Bearer <token>` 鉴权）由本仓库配套代码提供，接口设计见下：
@@ -41,7 +73,7 @@ GET  /health -> {"ok":true,"engine":"...","gpu":"...","vram_gb":6}
 
 做成异步任务是刻意的：跨网络 + 扫描件 PDF 往往几十秒起，阻塞式请求容易被断。
 
-## 3. 开机自启 + 防休眠（无人现场值守）
+## 4. 开机自启 + 防休眠（无人现场值守）
 
 ```
 :: 用 NSSM 把 uvicorn 注册成 Windows 服务（开机自启、崩溃自拉起）
@@ -53,14 +85,14 @@ powercfg /change standby-timeout-ac 0
 powercfg /change hibernate-timeout-ac 0
 ```
 
-## 4. 组网（Tailscale）
+## 5. 组网（Tailscale）
 
 1. Windows 装 Tailscale 并登录，记下设备名（如 `ocr-win`）。
 2. Mac 装 Tailscale，登同一账号。
 3. 用 Tailscale ACL 把 8766 **只授权给 Mac 这台设备**，不要放开给整个 tailnet。
 4. 验收：Mac 上 `curl http://ocr-win:8766/health`。
 
-## 5. 安全与数据边界
+## 6. 安全与数据边界
 
 - 端口对 Tailscale 网内可见，务必保留 Bearer token，别裸奔。
 - 这些是内部尽调材料：Tailscale 是设备间端到端加密、协调服务器看不到明文，

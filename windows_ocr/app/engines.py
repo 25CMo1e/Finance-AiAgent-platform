@@ -1,0 +1,341 @@
+"""OCR 引擎适配层：把「文件字节 → 文本 / Markdown」抽象成可插拔实现。
+
+服务只依赖 ``Engine`` 这一个接口，换引擎不动 API、也不动 Mac 侧代码。目前两个实现：
+
+* ``PaddleStructureEngine`` —— PaddleOCR 3.x 的 PP-StructureV3，GPU 跑，中文 + 表格 +
+  版面还原最强，输出 Markdown，是这个项目的首选；
+* ``RapidOCREngine`` —— ``rapidocr-onnxruntime``，CPU 兜底，CUDA 装不动时保证服务可用。
+
+选择顺序由环境变量 ``COMPS_OCR_ENGINE`` 决定（``paddle`` / ``rapid`` / ``auto``）。
+``auto`` 会优先用 Paddle（能初始化成功就用），否则退回 Rapid。
+"""
+
+from __future__ import annotations
+
+import io
+import os
+import re
+import shutil
+import tempfile
+import zipfile
+from pathlib import Path
+
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"}
+PDF_EXTS = {".pdf"}
+
+
+class EngineError(RuntimeError):
+    """引擎不可用或推理失败；消息会原样回给调用方，所以要写人话。"""
+
+
+class Engine:
+    """引擎接口。``run`` 收到原始字节，返回 (文本, 元信息)。"""
+
+    name = "base"
+    version = "?"
+
+    def available(self) -> tuple[bool, str]:
+        """能否用：(True, "") 或 (False, 原因)。用于 /health 与自动降级判断。"""
+
+        raise NotImplementedError
+
+    def run(self, filename: str, data: bytes, dpi: int, max_pages: int) -> tuple[str, dict]:
+        raise NotImplementedError
+
+
+# --------------------------------------------------------------------------- #
+# 共用小工具
+# --------------------------------------------------------------------------- #
+
+
+def _write_temp(filename: str, data: bytes) -> str:
+    """把上传的字节落到临时文件——两个引擎都要真实路径而不是内存流。"""
+
+    suffix = Path(filename).suffix.lower()
+    fd, path = tempfile.mkstemp(suffix=suffix or ".bin")
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
+    return path
+
+
+def _render_pdf_pages(path: str, dpi: int, max_pages: int) -> list[bytes]:
+    """把 PDF 逐页渲染成 PNG 字节；需要 PyMuPDF。"""
+
+    try:
+        import fitz  # PyMuPDF
+    except ImportError as exc:  # pragma: no cover - 取决于运行环境
+        raise EngineError("需要 PyMuPDF 才能渲染 PDF（pip install pymupdf）") from exc
+
+    out: list[bytes] = []
+    doc = fitz.open(path)
+    try:
+        zoom = dpi / 72.0
+        matrix = fitz.Matrix(zoom, zoom)
+        for page in doc:
+            if len(out) >= max_pages:
+                break
+            pix = page.get_pixmap(matrix=matrix, alpha=False)
+            out.append(pix.tobytes("png"))
+    finally:
+        doc.close()
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# PaddleOCR 3.x / PP-StructureV3
+# --------------------------------------------------------------------------- #
+
+
+class PaddleStructureEngine(Engine):
+    """PaddleOCR 3.x 的 PP-StructureV3 版面解析流水线（GPU）。"""
+
+    name = "pp-structure-v3"
+
+    def __init__(self) -> None:
+        self._pipeline = None
+        self._init_error = ""
+
+    def _ensure(self):
+        if self._pipeline is not None:
+            return self._pipeline
+        if self._init_error:
+            raise EngineError(self._init_error)
+        try:
+            import paddleocr
+        except ImportError as exc:
+            self._init_error = "未安装 paddleocr（pip install paddleocr）"
+            raise EngineError(self._init_error) from exc
+        self.version = getattr(paddleocr, "__version__", "?")
+        if not hasattr(paddleocr, "PPStructureV3"):
+            self._init_error = (f"paddleocr {self.version} 里没有 PPStructureV3，"
+                                "需要 3.x；请确认安装的是 3.x 版本")
+            raise EngineError(self._init_error)
+        try:
+            self._pipeline = paddleocr.PPStructureV3()
+        except Exception as exc:  # noqa: BLE001 - 模型下载 / 显存 / CUDA 都可能在这里炸
+            self._init_error = f"PPStructureV3 初始化失败：{type(exc).__name__}: {exc}"
+            raise EngineError(self._init_error) from exc
+        return self._pipeline
+
+    def available(self) -> tuple[bool, str]:
+        try:
+            self._ensure()
+            return True, ""
+        except EngineError as exc:
+            return False, str(exc)
+
+    def run(self, filename: str, data: bytes, dpi: int, max_pages: int) -> tuple[str, dict]:
+        pipeline = self._ensure()
+        src = _write_temp(filename, data)
+        out_dir = tempfile.mkdtemp(prefix="ppstructure_")
+        try:
+            result = pipeline.predict(input=src)
+            markdown = _collect_paddle_markdown(result, out_dir)
+            pages = _count_paddle_pages(result, markdown)
+            return markdown, {"pages": pages, "dpi": dpi, "max_pages": max_pages}
+        finally:
+            _safe_unlink(src)
+            shutil.rmtree(out_dir, ignore_errors=True)
+
+
+def _collect_paddle_markdown(result, out_dir: str) -> str:
+    """从 PP-StructureV3 的结果对象里取 Markdown。
+
+    PaddleOCR 3.x 各小版本的结果对象属性略有差异，这里按「先直接读、再落盘读」的顺序
+    多路尝试，避免绑死某一个版本的 API。装好引擎后第一次跑通时，控制台会打印实际走到的
+    分支，便于按真实版本收敛。
+    """
+
+    chunks: list[str] = []
+    items = result if isinstance(result, (list, tuple)) else [result]
+    for item in items:
+        text = _paddle_item_markdown(item)
+        if text:
+            chunks.append(text)
+    joined = "\n\n".join(c.strip() for c in chunks if c and c.strip())
+    if joined:
+        print(f"[engine] 结果对象直读成功，共 {len(chunks)} 段")
+        return joined
+
+    # 直读失败：让流水线把 Markdown 落盘，再把 .md 读回来。
+    for item in items:
+        saver = getattr(item, "save_to_markdown", None)
+        if callable(saver):
+            try:
+                saver(save_path=out_dir)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[engine] save_to_markdown 失败：{type(exc).__name__}: {exc}")
+    md_files = sorted(Path(out_dir).rglob("*.md"))
+    joined = "\n\n".join(p.read_text(encoding="utf-8", errors="ignore")
+                         for p in md_files)
+    if joined.strip():
+        print(f"[engine] 落盘读取成功，共 {len(md_files)} 个 .md")
+    return joined.strip()
+
+
+def _paddle_item_markdown(item) -> str:
+    for attr in ("markdown", "md", "text"):
+        value = getattr(item, attr, None)
+        if isinstance(value, str) and value.strip():
+            return value
+    for method in ("to_markdown", "get_markdown"):
+        func = getattr(item, method, None)
+        if callable(func):
+            try:
+                value = func()
+            except Exception:  # noqa: BLE001
+                continue
+            if isinstance(value, str) and value.strip():
+                return value
+    data = getattr(item, "json", None)
+    if isinstance(data, dict):
+        return _markdown_from_layout_json(data)
+    return ""
+
+
+def _markdown_from_layout_json(data: dict) -> str:
+    """兜底：从版面 JSON 里按阅读顺序拼纯文本（丢版面，但至少不空手而归）。"""
+
+    lines: list[str] = []
+
+    def walk(node) -> None:
+        if isinstance(node, dict):
+            content = node.get("content") or node.get("text")
+            if isinstance(content, str) and content.strip():
+                lines.append(content.strip())
+            for key in ("layout_det_res", "overall_ocr_res", "parsing_res_list",
+                        "table_res_list", "res", "boxes"):
+                if key in node:
+                    walk(node[key])
+        elif isinstance(node, (list, tuple)):
+            for child in node:
+                walk(child)
+
+    walk(data)
+    return "\n".join(lines)
+
+
+def _count_paddle_pages(result, markdown: str) -> int:
+    items = result if isinstance(result, (list, tuple)) else [result]
+    return len(items) if items else (1 if markdown.strip() else 0)
+
+
+# --------------------------------------------------------------------------- #
+# RapidOCR（CPU 兜底）
+# --------------------------------------------------------------------------- #
+
+
+class RapidOCREngine(Engine):
+    """rapidocr-onnxruntime：CPU 也能跑，用来兜 CUDA 装不动的局面。"""
+
+    name = "rapidocr"
+
+    def __init__(self) -> None:
+        self._engine = None
+        self._init_error = ""
+
+    def _ensure(self):
+        if self._engine is not None:
+            return self._engine
+        if self._init_error:
+            raise EngineError(self._init_error)
+        module = None
+        for candidate in ("rapidocr_onnxruntime", "rapidocr"):
+            try:
+                module = __import__(candidate, fromlist=["RapidOCR"])
+                break
+            except ImportError:
+                continue
+        if module is None:
+            self._init_error = ("未安装 RapidOCR"
+                                "（pip install rapidocr-onnxruntime）")
+            raise EngineError(self._init_error)
+        self.version = getattr(module, "__version__", "?")
+        try:
+            self._engine = module.RapidOCR()
+        except Exception as exc:  # noqa: BLE001
+            self._init_error = f"RapidOCR 初始化失败：{type(exc).__name__}: {exc}"
+            raise EngineError(self._init_error) from exc
+        return self._engine
+
+    def available(self) -> tuple[bool, str]:
+        try:
+            self._ensure()
+            return True, ""
+        except EngineError as exc:
+            return False, str(exc)
+
+    def run(self, filename: str, data: bytes, dpi: int, max_pages: int) -> tuple[str, dict]:
+        engine = self._ensure()
+        ext = Path(filename).suffix.lower()
+        pages: list[bytes] = []
+        if ext in PDF_EXTS:
+            src = _write_temp(filename, data)
+            try:
+                pages = _render_pdf_pages(src, dpi, max_pages)
+            finally:
+                _safe_unlink(src)
+        else:
+            pages = [data]
+
+        texts: list[str] = []
+        for index, blob in enumerate(pages, start=1):
+            img = _write_temp(f"page{index}.png", blob)
+            try:
+                result, _elapsed = engine(img)
+            finally:
+                _safe_unlink(img)
+            lines = [row[1] for row in (result or []) if len(row) > 1 and row[1]]
+            if lines:
+                texts.append(f"<!-- page {index} -->\n" + "\n".join(lines))
+        return "\n\n".join(texts).strip(), {"pages": len(pages), "dpi": dpi,
+                                            "max_pages": max_pages}
+
+
+# --------------------------------------------------------------------------- #
+# 选择与自检
+# --------------------------------------------------------------------------- #
+
+
+def _looks_like_pdf(name: str) -> bool:
+    return Path(name).suffix.lower() in PDF_EXTS
+
+
+def build_engine(preferred: str | None = None) -> Engine:
+    """按配置挑一个引擎；``auto`` 优先 Paddle，装不上就退 Rapid。"""
+
+    choice = (preferred or os.environ.get("COMPS_OCR_ENGINE", "auto")).strip().lower()
+    if choice == "paddle":
+        return PaddleStructureEngine()
+    if choice in ("rapid", "rapidocr", "cpu"):
+        return RapidOCREngine()
+    return PaddleStructureEngine() if _paddle_importable() else RapidOCREngine()
+
+
+def _paddle_importable() -> bool:
+    try:
+        import paddleocr  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def sniff_kind(filename: str, data: bytes) -> str:
+    """粗略判断上传内容类型，供上层做前置校验。"""
+
+    ext = Path(filename).suffix.lower()
+    if ext in PDF_EXTS or data[:4] == b"%PDF":
+        return "pdf"
+    if ext in IMAGE_EXTS:
+        return "image"
+    if zipfile.is_zipfile(io.BytesIO(data[:4096])) or re.match(
+            rb"^PK\x03\x04", data[:4]):
+        return "office-zip"
+    return ext.lstrip(".") or "unknown"
+
+
+def _safe_unlink(path: str) -> None:
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
