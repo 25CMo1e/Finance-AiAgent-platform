@@ -1,0 +1,69 @@
+# Windows 侧 OCR 服务（给 Mac 上的 comps agent 远程调用）
+
+拓扑：**Windows 固定在一处当对端，Mac 随身移动当调用方**。
+两台机器用 Tailscale 组成私有虚拟局域网，Mac 通过 Tailscale 地址访问本服务；
+Mac 只有在本地解析失败 / 解析质量不合格时才来调用。
+
+## 0. 先探测环境
+
+在 Windows 上（装了 Python 3.10+ 后）直接跑，零依赖：
+
+```
+python check_env.py
+```
+
+按输出的「结论」决定走哪条引擎路线，再往下走。
+
+## 1. 引擎路线
+
+| 路线 | 装什么 | 适合 | 6GB 显存 |
+|---|---|---|---|
+| **A. PP-StructureV3（GPU，首选）** | `paddlepaddle-gpu` + `paddleocr` | 中文 + 表格 + 版面还原，输出 Markdown | 够用，batch=1 |
+| B. PaddleOCR-VL（torch） | `torch`(cu121) + `transformers` | 精度更高、版面更复杂 | 0.9B 模型，够用 |
+| C. RapidOCR（CPU，兜底） | `rapidocr-onnxruntime` | CUDA 装不动时保证服务可用 | 不占显存 |
+
+路线 A 的 CUDA/cuDNN 版本匹配是主要坑点；装完务必再跑一次 `check_env.py` 确认
+`paddle.device.cuda.device_count()` 大于 0。
+
+## 2. 起服务
+
+服务本身（FastAPI，`/health`、`/version`、`/jobs` 提交、`/jobs/{id}` 取结果，
+`Authorization: Bearer <token>` 鉴权）由本仓库配套代码提供，接口设计见下：
+
+```
+POST /jobs   {"name":"x.pdf","data":"<base64>","dpi":200,"max_pages":50}
+             -> 202 {"job_id":"...","status":"queued"}
+GET  /jobs/{id}
+             -> {"status":"queued|running|done|error","text":"...","pages":n,
+                 "engine":"...","elapsed":1.2,"error":""}
+GET  /health -> {"ok":true,"engine":"...","gpu":"...","vram_gb":6}
+```
+
+做成异步任务是刻意的：跨网络 + 扫描件 PDF 往往几十秒起，阻塞式请求容易被断。
+
+## 3. 开机自启 + 防休眠（无人现场值守）
+
+```
+:: 用 NSSM 把 uvicorn 注册成 Windows 服务（开机自启、崩溃自拉起）
+nssm install CompsOCR "C:\path\to\windows_ocr\.venv\Scripts\python.exe" "-m uvicorn app.main:app --host 0.0.0.0 --port 8766"
+nssm start CompsOCR
+
+:: 禁止睡眠 / 休眠（笔记本还要保持电源插着）
+powercfg /change standby-timeout-ac 0
+powercfg /change hibernate-timeout-ac 0
+```
+
+## 4. 组网（Tailscale）
+
+1. Windows 装 Tailscale 并登录，记下设备名（如 `ocr-win`）。
+2. Mac 装 Tailscale，登同一账号。
+3. 用 Tailscale ACL 把 8766 **只授权给 Mac 这台设备**，不要放开给整个 tailnet。
+4. 验收：Mac 上 `curl http://ocr-win:8766/health`。
+
+## 5. 安全与数据边界
+
+- 端口对 Tailscale 网内可见，务必保留 Bearer token，别裸奔。
+- 这些是内部尽调材料：Tailscale 是设备间端到端加密、协调服务器看不到明文，
+  与项目「内部数据不出网」的立场一致；不要改用会在边缘终止 TLS 的公网隧道方案。
+- Mac 侧的 `comps_agent/documents.py` 数据边界判断（`_is_private_endpoint`）
+  目前不认 `100.64.0.0/10`，接入时要把 Tailscale 网段补进去。

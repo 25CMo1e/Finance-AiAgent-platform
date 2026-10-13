@@ -1,0 +1,152 @@
+"""Windows OCR 环境探测（纯标准库，无需先装任何第三方包）。
+
+在 Windows 那台机器上先跑这个，确认 GPU / CUDA 栈到底能不能用，再决定装哪个引擎：
+
+    python check_env.py
+
+检查内容：
+  1. NVIDIA 驱动与显卡型号（nvidia-smi）——顺便确认显存够不够；
+  2. PyTorch 是否已装、能否看到 GPU（PaddleOCR-VL 这类 torch 路线要先过这关）；
+  3. PaddlePaddle 是否已装、能否看到 GPU（PP-StructureV3 路线要先过这关）；
+  4. PaddleOCR / RapidOCR 两个候选引擎的可用性与版本。
+
+最后给出一句「下一步该装什么」的结论。脚本不上传、不写盘、不发网络请求。
+"""
+
+from __future__ import annotations
+
+import importlib
+import json
+import shutil
+import subprocess
+import sys
+
+
+def _run(cmd: list[str], timeout: int = 25) -> tuple[int, str]:
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 1, f"{type(exc).__name__}: {exc}"
+
+
+def probe_nvidia() -> dict:
+    exe = shutil.which("nvidia-smi")
+    if not exe:
+        return {"ok": False, "note": "PATH 里找不到 nvidia-smi（驱动没装或没进 PATH）"}
+    code, out = _run([exe, "--query-gpu=name,memory.total,driver_version",
+                      "--format=csv,noheader"])
+    if code != 0:
+        return {"ok": False, "note": out.strip()[:200] or "nvidia-smi 执行失败"}
+    gpus = [line.strip() for line in out.strip().splitlines() if line.strip()]
+    return {"ok": bool(gpus), "gpus": gpus}
+
+
+def probe_torch() -> dict:
+    try:
+        torch = importlib.import_module("torch")
+    except ImportError:
+        return {"installed": False}
+    info = {"installed": True, "version": getattr(torch, "__version__", "?"),
+            "cuda_built": bool(getattr(torch.version, "cuda", None)),
+            "cuda_version": getattr(torch.version, "cuda", None)}
+    try:
+        info["cuda_available"] = bool(torch.cuda.is_available())
+        if info["cuda_available"]:
+            info["device"] = torch.cuda.get_device_name(0)
+            props = torch.cuda.get_device_properties(0)
+            info["vram_gb"] = round(props.total_memory / 1024 ** 3, 1)
+    except Exception as exc:  # noqa: BLE001 - 探测脚本，任何异常都只报告
+        info["cuda_available"] = False
+        info["error"] = f"{type(exc).__name__}: {exc}"
+    return info
+
+
+def probe_paddle() -> dict:
+    try:
+        paddle = importlib.import_module("paddle")
+    except ImportError:
+        return {"installed": False}
+    info = {"installed": True, "version": getattr(paddle, "__version__", "?")}
+    try:
+        import paddle.device as paddle_device  # noqa: PLC0415
+
+        info["cuda_compiled"] = bool(
+            getattr(paddle.device, "is_compiled_with_cuda", lambda: False)())
+        info["device_count"] = int(paddle_device.cuda.device_count())
+        info["current_device"] = str(getattr(paddle.device, "get_device", lambda: "?")())
+    except Exception as exc:  # noqa: BLE001
+        info["error"] = f"{type(exc).__name__}: {exc}"
+    return info
+
+
+def probe_engines() -> dict:
+    out: dict = {}
+    try:
+        mod = importlib.import_module("paddleocr")
+        out["paddleocr"] = {"installed": True, "version": getattr(mod, "__version__", "?")}
+        out["paddleocr"]["has_structure_v3"] = hasattr(mod, "PPStructureV3")
+    except ImportError:
+        out["paddleocr"] = {"installed": False}
+    try:
+        mod = importlib.import_module("rapidocr_onnxruntime")
+        out["rapidocr"] = {"installed": True, "version": getattr(mod, "__version__", "?")}
+    except ImportError:
+        try:
+            mod = importlib.import_module("rapidocr")
+            out["rapidocr"] = {"installed": True, "version": getattr(mod, "__version__", "?")}
+        except ImportError:
+            out["rapidocr"] = {"installed": False}
+    return out
+
+
+def verdict(report: dict) -> list[str]:
+    tips: list[str] = []
+    nv, torch_info, paddle_info, engines = (
+        report["nvidia"], report["torch"], report["paddle"], report["engines"])
+
+    if not nv.get("ok"):
+        tips.append("显卡驱动没就绪：先去 nvidia.com 装驱动，否则谈不上 GPU 加速。")
+    else:
+        tips.append(f"显卡识别正常：{'; '.join(nv.get('gpus', []))}（3060 Laptop 为 6GB 显存，"
+                    "版面+表格模型要用 batch=1、渲染 200 DPI 左右）。")
+
+    paddle_gpu = (paddle_info.get("installed")
+                  and (paddle_info.get("cuda_compiled") or paddle_info.get("device_count", 0) > 0))
+    if paddle_gpu and engines["paddleocr"].get("installed"):
+        tips.append("✅ 已满足 PP-StructureV3 的 GPU 条件，可以直接写服务。")
+    elif paddle_info.get("installed") and not paddle_gpu:
+        tips.append("⚠️ 装了 PaddlePaddle 但是 CPU 版：需卸载后装 paddlepaddle-gpu"
+                    "（注意 wheel 的 CUDA 版本要和本机 CUDA/cuDNN 对齐）。")
+    else:
+        tips.append("→ 首选路线：装 paddlepaddle-gpu + paddleocr，走 PP-StructureV3（GPU）。")
+
+    if torch_info.get("installed") and torch_info.get("cuda_available"):
+        tips.append(f"✅ torch 也能看到 GPU（{torch_info.get('device')}），"
+                    "PaddleOCR-VL 这类 torch 路线同样可行。")
+    elif torch_info.get("installed"):
+        tips.append("torch 装了但看不到 GPU（多半是装成了 CPU 版 wheel）。")
+
+    if not engines["paddleocr"].get("installed") and not engines["rapidocr"].get("installed"):
+        tips.append("→ 兜底路线：pip install rapidocr-onnxruntime（CPU 也能跑，"
+                    "CUDA 装不动时用它保证服务可用）。")
+    return tips
+
+
+def main() -> int:
+    report = {
+        "python": sys.version.split()[0],
+        "nvidia": probe_nvidia(),
+        "torch": probe_torch(),
+        "paddle": probe_paddle(),
+        "engines": probe_engines(),
+    }
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    print("\n=== 结论 ===")
+    for line in verdict(report):
+        print(" -", line)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
