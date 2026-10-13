@@ -70,6 +70,14 @@ def _is_private_endpoint(base_url: str) -> bool:
         return True
     if host.endswith((".internal", ".corp", ".lan", ".localdomain")):
         return True
+    if host.startswith("100."):
+        # 100.64.0.0/10：运营商 CGNAT 段，Tailscale / ZeroTier 这类组网也用这段。
+        # 它「非全局」但 Python 的 is_private 不认，所以这里显式放行。
+        try:
+            second = int(host.split(".")[1])
+        except (IndexError, ValueError):
+            return False
+        return 64 <= second <= 127
     if host.startswith("10.") or host.startswith("192.168.") or host.startswith("172."):
         if host.startswith("172."):
             try:

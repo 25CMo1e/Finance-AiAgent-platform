@@ -438,19 +438,67 @@ def read_document(path: str | Path, data: bytes | None = None) -> DocText:
     抽出来的文本如果是乱码（PDF 子集字体/CID 编码、扫描件、编码猜错），就标记为
     ``ok=False`` 并给出可操作的原因。这样乱码既不会进知识库被当成"原文引用"，
     也不会被塞给模型当上下文。文本本身仍挂在 ``text`` 上，便于排查。
+
+    本地拿不到可用文字时，如果配了 Windows 上的 OCR 服务（``COMPS_OCR_URL``），就把它
+    当兜底再试一次；OCR 结果同样要过一遍 ``text_quality``。服务没配或连不上时，
+    行为与改造前完全一致。
     """
 
     doc = _read_document_raw(path, data)
-    if doc.ok and doc.text:
-        quality = text_quality(doc.text)
-        if not quality["readable"]:
-            return DocText(
-                name=doc.name, kind=doc.kind, text=doc.text, ok=False,
-                note=(f"解析质量过低（{quality['reason']}），已跳过：疑似扫描件 / 特殊字体 PDF "
-                      "或文件编码不对。请改用文字版、OCR 版，或 PDF 装上 pypdf 后重新入库"
-                      "（uv pip install --python .venv/bin/python pypdf）"),
-            )
-    return doc
+    quality = text_quality(doc.text) if (doc.ok and doc.text) else None
+    if quality is not None and quality["readable"]:
+        return doc
+
+    # 走到这里说明本地没读出可用文字：要么解析失败，要么抽出来的是乱码
+    # （扫描件 / 子集字体 PDF）。试试远程 OCR。
+    fallback, suffix = _try_ocr(path, data)
+    if fallback is not None:
+        return fallback
+
+    if quality is None:
+        return DocText(name=doc.name, kind=doc.kind, text=doc.text, ok=doc.ok,
+                       note=(doc.note or "解析失败") + suffix)
+    return DocText(
+        name=doc.name, kind=doc.kind, text=doc.text, ok=False,
+        note=(f"解析质量过低（{quality['reason']}），已跳过：疑似扫描件 / 特殊字体 PDF "
+              "或文件编码不对。请改用文字版、OCR 版，或 PDF 装上 pypdf 后重新入库"
+              "（uv pip install --python .venv/bin/python pypdf）") + suffix,
+    )
+
+
+def _try_ocr(path: str | Path, data: bytes | None) -> tuple[DocText | None, str]:
+    """本地解析没拿下时，把原始字节交给 Windows 上的 OCR 服务再试一次。
+
+    返回 ``(可用的 DocText 或 None, 追加到 note 的说明)``。任何失败都只是说明文字，
+    绝不让兜底本身把主流程带崩。
+    """
+
+    from . import ocr
+
+    if not ocr.enabled():
+        return None, ""
+
+    name = Path(path).name
+    raw = data
+    if raw is None:
+        try:
+            raw = Path(path).read_bytes()
+        except OSError as exc:
+            return None, f"；OCR 兜底跳过（读取失败：{exc}）"
+    if not ocr.supports(name, raw):
+        return None, ""
+
+    result = ocr.ocr_bytes(name, raw)
+    if not result.ok:
+        return None, f"；OCR 兜底不可用（{result.error}）"
+
+    quality = text_quality(result.text)
+    if not quality["readable"]:
+        return None, f"；OCR 结果仍不合格（{quality['reason']}）"
+
+    cost = "缓存命中" if result.cached else f"{result.elapsed:.1f}s"
+    note = f"OCR 兜底（{result.engine or '远程 OCR'}，{result.pages} 页，{cost}）"
+    return DocText(name=name, kind="ocr", text=result.text, ok=True, note=note), ""
 
 
 def read_documents(paths: list[str | Path], log=None) -> list[DocText]:

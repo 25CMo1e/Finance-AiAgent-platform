@@ -75,6 +75,11 @@ class TestTextQuality(unittest.TestCase):
 class TestParseGate(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="kb-quality-"))
+        # 这组用例断言的是「本地解析失败」时的行为；本机 .env 里若配了远程 OCR，
+        # 会把乱码样本救回来，让断言失去意义。这里显式关掉兜底。
+        env = mock.patch.dict(os.environ, {"COMPS_OCR_URL": ""})
+        env.start()
+        self.addCleanup(env.stop)
 
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp, ignore_errors=True)

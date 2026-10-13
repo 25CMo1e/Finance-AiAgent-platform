@@ -397,13 +397,19 @@ def parser_signature() -> str:
 
     为什么要它：文件哈希只看字节，装了 pypdf 之后"文件没变"但抽取能力变了，
     只用哈希判断会永远跳过，老的乱码文本就留在库里了。
+
+    也把远程 OCR 的引擎版本算进来：接上 OCR 之后，之前判为"扫描件/乱码"而没入库的文件
+    必须重新解析一次，否则它们会永远停在 ``ok=False`` 的状态。
     """
 
     import importlib.util
 
+    from . import ocr
+
     libraries = [name for name in ("pypdf", "PyPDF2", "pdfminer")   # 与 documents._extract_pdf 顺序一致
                  if importlib.util.find_spec(name) is not None]
-    return "parse-v2+" + ("+".join(libraries) if libraries else "naive")
+    return ("parse-v2+" + ("+".join(libraries) if libraries else "naive")
+            + "+" + ocr.signature())
 
 
 def iter_files(paths: Iterable[str | Path]) -> list[Path]:

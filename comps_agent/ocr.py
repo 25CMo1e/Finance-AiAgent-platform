@@ -1,0 +1,347 @@
+"""Windows 侧 OCR 服务（PP-StructureV3）的调用层：本地解析失败时的兜底。
+
+分工
+----
+``documents.read_document`` 先做本地解析（pypdf / pdfminer / 内置兜底）；只有在
+「解析失败」或「抽出来的文本可读性不合格」时，才把**原始字节**发给 Windows 上的
+OCR 服务，拿回来的 Markdown 再走一遍 ``documents.text_quality`` 体检，通过才算数。
+
+OCR 服务不可用时行为与改造前完全一致——不会因为远程服务没开就把主流程卡住。
+
+配置（``.env``，前缀 ``COMPS_``，由 ``llm._load_dotenv`` 统一加载）
+------------------------------------------------------------------
+COMPS_OCR_URL           服务地址，如 ``http://ocr-win:8766``；留空 = 关闭兜底
+COMPS_OCR_TOKEN         Bearer 口令，与服务端 ``COMPS_OCR_TOKEN`` 一致
+COMPS_OCR_TIMEOUT       单文件总预算（秒，默认 300）
+COMPS_OCR_DPI           渲染 DPI（默认 200；6GB 显存下别再往上加）
+COMPS_OCR_MAX_PAGES     单文件页数上限（默认 50）
+COMPS_OCR_CACHE         结果缓存目录（默认 ``<仓库>/.cache/ocr``）
+COMPS_OCR_ALLOW_PUBLIC  1 = 允许把内部材料发往公网端点（默认 0，只允许内网/组网地址）
+
+协议见 ``windows_ocr/README.md``。只用标准库。
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import ipaddress
+import json
+import os
+import socket
+import sys
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlparse
+
+from . import llm
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_CACHE = ROOT / ".cache" / "ocr"
+
+PDF_EXTS = {".pdf"}
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"}
+
+# Tailscale/组网的 100.64.0.0/10 是「非全局」但**不是** is_private，必须单独列。
+MESH_NETWORK = ipaddress.ip_network("100.64.0.0/10")
+_PRIVATE_SUFFIXES = (".local", ".ts.net", ".lan", ".internal", ".corp", ".localdomain")
+
+
+@dataclass
+class OcrResult:
+    """一次 OCR 调用的结果；失败时 ``error`` 一定有值。"""
+
+    text: str = ""
+    pages: int = 0
+    engine: str = ""
+    elapsed: float = 0.0
+    cached: bool = False
+    error: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return bool(self.text.strip()) and not self.error
+
+
+# --------------------------------------------------------------------------- #
+# 配置
+# --------------------------------------------------------------------------- #
+
+
+def _num(name: str, default: float) -> float:
+    raw = (os.environ.get(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
+
+
+def _config() -> dict:
+    llm._load_dotenv()  # noqa: SLF001 - 与项目其它模块共用一份 .env 加载
+    return {
+        "url": (os.environ.get("COMPS_OCR_URL") or "").strip().rstrip("/"),
+        "token": (os.environ.get("COMPS_OCR_TOKEN") or "").strip(),
+        "timeout": _num("COMPS_OCR_TIMEOUT", 300.0),
+        "dpi": int(_num("COMPS_OCR_DPI", 200)),
+        "max_pages": int(_num("COMPS_OCR_MAX_PAGES", 50)),
+        "cache": Path(os.environ.get("COMPS_OCR_CACHE") or DEFAULT_CACHE),
+        "allow_public": llm._flag("COMPS_OCR_ALLOW_PUBLIC"),  # noqa: SLF001
+    }
+
+
+def enabled() -> bool:
+    """是否配置了 OCR 兜底（只看配置，不发网络请求）。"""
+
+    return bool(_config()["url"])
+
+
+def supports(name: str, data: bytes) -> bool:
+    """这个文件值不值得发过去——服务只做 PDF 和图片。"""
+
+    ext = Path(name).suffix.lower()
+    if ext in PDF_EXTS or data[:4] == b"%PDF":
+        return True
+    if ext in IMAGE_EXTS:
+        return True
+    return (data[:8] == b"\x89PNG\r\n\x1a\n"
+            or data[:3] == b"\xff\xd8\xff"
+            or data[:2] == b"BM")
+
+
+# --------------------------------------------------------------------------- #
+# 数据边界：内部材料只允许发往内网 / 组网地址
+# --------------------------------------------------------------------------- #
+
+
+def _ip_is_private(host: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if ip.version == 4 and ip in MESH_NETWORK:
+        return True
+    return ip.is_private or ip.is_loopback or ip.is_link_local
+
+
+def endpoint_is_private(url: str) -> tuple[bool, str]:
+    """把 OCR 地址判定为「内网/组网」还是「公网」。
+
+    主机名会先解析再判断，这样 Tailscale 的 MagicDNS 名字（``xxx.ts.net``）也能正确识别。
+    """
+
+    host = (urlparse(url).hostname or "").lower()
+    if not host:
+        return False, "地址里没有主机名"
+    if host == "localhost" or host.endswith(_PRIVATE_SUFFIXES):
+        return True, "内网/组网域名"
+    try:
+        addrs = sorted({info[4][0] for info in socket.getaddrinfo(host, None)})
+    except OSError:
+        return False, f"无法解析主机名 {host}"
+    if addrs and all(_ip_is_private(a) for a in addrs):
+        return True, f"内网/组网地址（{', '.join(addrs)}）"
+    return False, f"公网地址（{', '.join(addrs)}）"
+
+
+# --------------------------------------------------------------------------- #
+# HTTP
+# --------------------------------------------------------------------------- #
+
+
+def _request(cfg: dict, path: str, method: str = "GET", payload: dict | None = None,
+             timeout: float = 10.0) -> dict:
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers: dict[str, str] = {}
+    if cfg["token"]:
+        headers["Authorization"] = f"Bearer {cfg['token']}"
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(cfg["url"] + path, data=data, headers=headers,
+                                 method=method)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def health(timeout: float = 5.0) -> dict:
+    """探一次服务；任何失败都返回 ``{"ok": False, "note": ...}``，不抛异常。"""
+
+    cfg = _config()
+    if not cfg["url"]:
+        return {"ok": False, "note": "未配置 COMPS_OCR_URL"}
+    try:
+        return _request(cfg, "/health", timeout=timeout)
+    except urllib.error.HTTPError as exc:
+        return {"ok": False, "note": f"HTTP {exc.code}"}
+    except Exception as exc:  # noqa: BLE001 - 探测不该把调用方拖下水
+        return {"ok": False, "note": f"{type(exc).__name__}: {exc}"}
+
+
+_SIG: dict = {"at": 0.0, "value": ""}
+
+
+def signature(max_age: float = 900.0) -> str:
+    """解析器指纹的一部分：OCR 引擎版本变了 → 已入库文件要重新解析。
+
+    结果在进程内缓存 ``max_age`` 秒，避免每个文件都去探一次服务。
+    """
+
+    cfg = _config()
+    if not cfg["url"]:
+        return "ocr:off"
+    now = time.time()
+    if _SIG["value"] and now - _SIG["at"] < max_age:
+        return str(_SIG["value"])
+    info = health(timeout=3.0)
+    if info.get("ok"):
+        value = f"ocr:{info.get('engine', '?')}@{info.get('engine_version', '?')}"
+    else:
+        value = "ocr:unreachable"
+    _SIG.update(at=now, value=value)
+    return value
+
+
+# --------------------------------------------------------------------------- #
+# 结果缓存（键：文件哈希 + dpi + 页数上限；命中还要求引擎指纹一致）
+# --------------------------------------------------------------------------- #
+
+
+def _cache_path(cfg: dict, data: bytes) -> Path:
+    digest = hashlib.sha1(data).hexdigest()
+    return cfg["cache"] / f"{digest}-{cfg['dpi']}-{cfg['max_pages']}.json"
+
+
+def _read_cache(path: Path, sig: str) -> OcrResult | None:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if payload.get("sig") != sig or not payload.get("text"):
+        return None
+    return OcrResult(text=payload["text"], pages=int(payload.get("pages") or 0),
+                     engine=str(payload.get("engine") or ""),
+                     elapsed=float(payload.get("elapsed") or 0.0), cached=True)
+
+
+def _write_cache(path: Path, sig: str, result: OcrResult) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({
+            "sig": sig, "engine": result.engine, "pages": result.pages,
+            "elapsed": result.elapsed, "text": result.text,
+        }, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass  # 缓存写不进去不影响本次结果
+
+
+# --------------------------------------------------------------------------- #
+# 主入口
+# --------------------------------------------------------------------------- #
+
+
+def _short(value, limit: int = 200) -> str:
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    return text.strip().replace("\n", " ")[:limit]
+
+
+def ocr_bytes(name: str, data: bytes, *, use_cache: bool = True) -> OcrResult:
+    """把一份文件交给 Windows OCR 服务，返回文本或失败原因。永不抛异常。"""
+
+    cfg = _config()
+    if not cfg["url"]:
+        return OcrResult(error="未配置 COMPS_OCR_URL")
+    if not supports(name, data):
+        return OcrResult(error=f"OCR 只处理 PDF / 图片，跳过 {Path(name).suffix or '无扩展名'}")
+
+    allowed, why = endpoint_is_private(cfg["url"])
+    if not allowed and not cfg["allow_public"]:
+        return OcrResult(error=(f"数据边界：拒绝把内部材料发往{why}（{cfg['url']}）；"
+                                "确需外发请显式设置 COMPS_OCR_ALLOW_PUBLIC=1"))
+
+    sig = signature()
+    cache_path = _cache_path(cfg, data)
+    if use_cache:
+        hit = _read_cache(cache_path, sig)
+        if hit is not None:
+            return hit
+
+    started = time.time()
+    try:
+        job = _request(cfg, "/jobs", "POST", {
+            "name": name,
+            "data": base64.b64encode(data).decode("ascii"),
+            "dpi": cfg["dpi"],
+            "max_pages": cfg["max_pages"],
+        }, timeout=30.0)
+    except urllib.error.HTTPError as exc:
+        return OcrResult(error=f"提交失败 HTTP {exc.code}：{_short(exc.read().decode('utf-8', 'ignore'))}")
+    except Exception as exc:  # noqa: BLE001
+        return OcrResult(error=f"提交失败 {type(exc).__name__}: {exc}")
+
+    job_id = job.get("job_id")
+    if not job_id:
+        return OcrResult(error=f"服务未返回 job_id：{_short(job)}")
+
+    deadline = started + cfg["timeout"]
+    delay, misses = 1.0, 0
+    while time.time() < deadline:
+        time.sleep(delay)
+        delay = min(delay * 1.5, 5.0)
+        try:
+            view = _request(cfg, f"/jobs/{job_id}", timeout=15.0)
+        except Exception:  # noqa: BLE001 - 轮询失败不算致命，继续等
+            misses += 1
+            if misses >= 5:
+                return OcrResult(error="连续 5 次取结果失败，放弃")
+            continue
+        misses = 0
+        status = view.get("status")
+        if status == "done":
+            result = OcrResult(text=view.get("text") or "",
+                               pages=int(view.get("pages") or 0),
+                               engine=str(view.get("engine") or ""),
+                               elapsed=float(view.get("elapsed") or 0.0))
+            if use_cache:
+                _write_cache(cache_path, sig, result)
+            return result
+        if status == "error":
+            return OcrResult(error=f"服务端报错：{_short(view.get('error') or '未知')}")
+    return OcrResult(error=f"等待超时（>{cfg['timeout']:.0f}s）")
+
+
+def ocr_file(path: str | Path, *, use_cache: bool = True) -> OcrResult:
+    path = Path(path)
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        return OcrResult(error=f"无法读取文件：{exc}")
+    return ocr_bytes(path.name, data, use_cache=use_cache)
+
+
+def _main(argv: list[str]) -> int:
+    """手工排查用：``python -m comps_agent.ocr <文件> [--no-cache]``。"""
+
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 2
+    args = [a for a in argv if not a.startswith("--")]
+    result = ocr_file(args[0], use_cache="--no-cache" not in argv)
+    print("health :", json.dumps(health(), ensure_ascii=False))
+    print("签名   :", signature())
+    if not result.ok:
+        print("失败   :", result.error)
+        return 1
+    print(f"完成   : {result.pages} 页 / {len(result.text)} 字符 / "
+          f"{result.elapsed:.1f}s / {result.engine}"
+          + ("（缓存命中）" if result.cached else ""))
+    print("---- 正文前 500 字 ----")
+    print(result.text[:500])
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main(sys.argv[1:]))
