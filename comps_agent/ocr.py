@@ -184,10 +184,40 @@ def health(timeout: float = 5.0) -> dict:
 _SIG: dict = {"at": 0.0, "url": "", "value": ""}
 
 
+def _engine_memo_path(cfg: dict) -> Path:
+    return cfg["cache"] / "engine.json"
+
+
+def _remember_engine(cfg: dict, value: str) -> None:
+    """把最近一次探测到的引擎标识落盘，供服务不可达时沿用。"""
+
+    try:
+        path = _engine_memo_path(cfg)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"signature": value}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _last_engine(cfg: dict) -> str:
+    try:
+        payload = json.loads(_engine_memo_path(cfg).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    value = payload.get("signature")
+    return value if isinstance(value, str) else ""
+
+
 def signature(max_age: float = 900.0) -> str:
     """解析器指纹的一部分：OCR 引擎版本变了 → 已入库文件要重新解析。
 
-    结果在进程内缓存 ``max_age`` 秒，避免每个文件都去探一次服务。
+    **服务在不在线不能影响这个值。** 这一点很要紧：``kb.index`` 判定"要重新解析"时会
+    先删掉旧的分块再写新的，如果 Windows 关机就让指纹变化，整库会被重解析一遍，
+    那些靠 OCR 才入库的文件会被删掉、又因服务不可达而写回 0 块——内容就丢了。
+    所以探测失败时沿用上次记录的引擎标识（落盘在 ``<缓存目录>/engine.json``），
+    实在没有记录才退化成稳定的 ``ocr:on``。
+
+    结果另在进程内缓存 ``max_age`` 秒，避免每个文件都去探一次服务。
     """
 
     cfg = _config()
@@ -200,8 +230,10 @@ def signature(max_age: float = 900.0) -> str:
     info = health(timeout=3.0)
     if info.get("ok"):
         value = f"ocr:{info.get('engine', '?')}@{info.get('engine_version', '?')}"
+        _remember_engine(cfg, value)
     else:
-        value = "ocr:unreachable"
+        # 不可达是暂时的状态，不能进指纹；沿用上次记下的引擎标识。
+        value = _last_engine(cfg) or "ocr:on"
     _SIG.update(at=now, url=cfg["url"], value=value)
     return value
 

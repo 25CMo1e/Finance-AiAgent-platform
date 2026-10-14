@@ -40,6 +40,32 @@ def _default_cache_dirs() -> None:
 _default_cache_dirs()
 
 
+# --------------------------------------------------------------------------- #
+# 子模块开关
+# --------------------------------------------------------------------------- #
+
+# PP-StructureV3 默认把版面、表格、公式、图表、印章全跑一遍。财务 / 尽调材料里公式和
+# 曲线图基本用不上，而它们既占显存又拖慢推理（6GB 卡上尤其明显）。
+# 用 ``COMPS_OCR_DISABLE=formula,chart,seal`` 按需关掉。
+_MODULE_KWARGS = {
+    "orientation": "use_doc_orientation_classify",
+    "unwarping": "use_doc_unwarping",
+    "textline": "use_textline_orientation",
+    "table": "use_table_recognition",
+    "formula": "use_formula_recognition",
+    "chart": "use_chart_recognition",
+    "seal": "use_seal_recognition",
+}
+
+
+def disabled_modules() -> list[str]:
+    """读 ``COMPS_OCR_DISABLE``，只保留认识的模块名（容忍中文逗号与多余空格）。"""
+
+    raw = (os.environ.get("COMPS_OCR_DISABLE") or "").replace("，", ",")
+    wanted = {part.strip().lower() for part in raw.split(",") if part.strip()}
+    return sorted(name for name in wanted if name in _MODULE_KWARGS)
+
+
 class EngineError(RuntimeError):
     """引擎不可用或推理失败；消息会原样回给调用方，所以要写人话。"""
 
@@ -110,6 +136,7 @@ class PaddleStructureEngine(Engine):
     def __init__(self) -> None:
         self._pipeline = None
         self._init_error = ""
+        self.disabled: list[str] = []
 
     def _ensure(self):
         if self._pipeline is not None:
@@ -127,7 +154,10 @@ class PaddleStructureEngine(Engine):
                                 "需要 3.x；请确认安装的是 3.x 版本")
             raise EngineError(self._init_error)
         try:
-            self._pipeline = paddleocr.PPStructureV3()
+            pipeline, error = self._construct(paddleocr)
+            if pipeline is None:
+                raise error
+            self._pipeline = pipeline
         except Exception as exc:  # noqa: BLE001 - 模型下载 / 显存 / CUDA 都可能在这里炸
             hint = ""
             if "additional dependencies" in str(exc) or "DependencyError" in type(exc).__name__:
@@ -136,6 +166,27 @@ class PaddleStructureEngine(Engine):
             self._init_error = (f"PPStructureV3 初始化失败：{type(exc).__name__}: {exc}{hint}")
             raise EngineError(self._init_error) from exc
         return self._pipeline
+
+    def _construct(self, paddleocr) -> tuple[object | None, Exception | None]:
+        """带子模块开关构造流水线；参数名对不上就退回默认，绝不让引擎起不来。"""
+
+        wanted = disabled_modules()
+        if wanted:
+            kwargs = {_MODULE_KWARGS[name]: False for name in wanted}
+            try:
+                self.disabled = wanted
+                return paddleocr.PPStructureV3(**kwargs), None
+            except TypeError as exc:
+                # 不同小版本的开关名可能有出入：宁可全开，也不能起不来。
+                print(f"[engine] PPStructureV3 不认识 {sorted(kwargs)}，改用默认配置：{exc}")
+                self.disabled = []
+            except Exception as exc:  # noqa: BLE001 - OOM / 模型下载失败等
+                self.disabled = []
+                return None, exc
+        try:
+            return paddleocr.PPStructureV3(), None
+        except Exception as exc:  # noqa: BLE001
+            return None, exc
 
     def available(self) -> tuple[bool, str]:
         try:

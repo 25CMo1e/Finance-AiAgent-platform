@@ -108,7 +108,7 @@ def _run_job(job_id: str) -> None:
         return
 
     _update(job_id, status="done", text=text, pages=meta.get("pages", 0),
-            elapsed=round(time.time() - started, 2))
+            engine=_ENGINE.name, elapsed=round(time.time() - started, 2))
 
 
 def _update(job_id: str, **fields) -> None:
@@ -141,6 +141,7 @@ def health() -> dict:
     return {"ok": ok, "service": SERVICE_VERSION, "engine": _ENGINE.name,
             "engine_version": _ENGINE.version, "note": why,
             "warming": not _ENGINE_STATE["warmed"],
+            "disabled_modules": getattr(_ENGINE, "disabled", []),
             "supported": ["pdf", "image"], "max_pages": MAX_PAGES,
             "default_dpi": DEFAULT_DPI}
 

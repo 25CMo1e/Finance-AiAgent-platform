@@ -103,6 +103,54 @@ class TestOcrFallback(unittest.TestCase):
         call.assert_not_called()
 
 
+class TestSignatureStability(unittest.TestCase):
+    """解析器指纹不能随「Windows 在不在线」抖动。
+
+    真实风险：Windows 关机 → 指纹变化 → kb.index 把整库判为需重解析 → 重解析会先删
+    旧分块，而此刻服务不可达 → 那些靠 OCR 才入库的文件被写成 0 块，内容就丢了。
+    """
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="ocr-sig-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.cfg = {
+            "url": "http://100.64.0.7:8766", "token": "t", "timeout": 5.0,
+            "dpi": 200, "max_pages": 10, "cache": self.tmp / "cache",
+            "allow_public": False,
+        }
+
+    def _sig(self, health_result: dict) -> str:
+        with mock.patch.object(ocr, "_config", return_value=self.cfg), \
+                mock.patch.object(ocr, "health", return_value=health_result):
+            return ocr.signature(max_age=0.0)
+
+    def test_reachable_records_the_engine(self) -> None:
+        value = self._sig({"ok": True, "engine": "pp-structure-v3",
+                           "engine_version": "3.7.0"})
+        self.assertEqual(value, "ocr:pp-structure-v3@3.7.0")
+
+    def test_outage_keeps_the_previous_value(self) -> None:
+        first = self._sig({"ok": True, "engine": "pp-structure-v3",
+                           "engine_version": "3.7.0"})
+        down = self._sig({"ok": False, "note": "connection refused"})
+        self.assertEqual(down, first, "关机不该让指纹发生变化")
+
+    def test_outage_without_history_is_stable(self) -> None:
+        value = self._sig({"ok": False, "note": "connection refused"})
+        self.assertEqual(value, "ocr:on")
+        self.assertNotIn("unreachable", value)
+
+    def test_engine_upgrade_does_change_the_value(self) -> None:
+        self._sig({"ok": True, "engine": "pp-structure-v3", "engine_version": "3.7.0"})
+        upgraded = self._sig({"ok": True, "engine": "pp-structure-v3",
+                              "engine_version": "3.9.0"})
+        self.assertEqual(upgraded, "ocr:pp-structure-v3@3.9.0")
+
+    def test_disabled_is_off(self) -> None:
+        with mock.patch.object(ocr, "_config", return_value=dict(self.cfg, url="")):
+            self.assertEqual(ocr.signature(max_age=0.0), "ocr:off")
+
+
 class TestEndpointBoundary(unittest.TestCase):
     """内部材料只允许发往内网 / 组网地址。"""
 
