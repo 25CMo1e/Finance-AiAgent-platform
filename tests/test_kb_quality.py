@@ -36,6 +36,16 @@ def garbage_text(chars: int = 400) -> str:
             + "abc" + body[: chars // 4])
 
 
+def repeat_line_pdf(line: str, times: int = 40) -> bytes:
+    """文字层里只有一行重复文本的 PDF（模拟扫描全能王那种纯水印文字层）。"""
+
+    raw = (line * times).encode("latin-1", "replace")
+    stream = b"BT /F1 12 Tf 50 700 Td (" + raw + b") Tj ET"
+    return (b"%PDF-1.4\n1 0 obj\n<< /Type /Page >>\nendobj\n"
+            b"4 0 obj\n<< /Length " + str(len(stream)).encode() + b" >>\nstream\n"
+            + stream + b"\nendstream\nendobj\n%%EOF\n")
+
+
 def fake_glyph_pdf(payload: str) -> bytes:
     """一个能让内置兜底解析器抽出（乱码）文本的最小 PDF。"""
 
@@ -141,6 +151,62 @@ class TestParseGate(unittest.TestCase):
         self.assertFalse(payload["ok"])
         self.assertEqual(payload["text"], "")
         self.assertTrue("质量" in payload["note"] or "解码" in payload["note"], payload["note"])
+
+
+class TestWatermarkOnlyText(unittest.TestCase):
+    """回归：文字层里只有「扫描全能王」这类水印时，不得被判成"解析成功"。
+
+    真实事故：43 页的增资协议，pypdf 只抽出 428 个字符、全是水印。字符干净得很，
+    质检满分通过，于是真正的报表内容一个字都没进来，而 OCR 永远不会被触发。
+    """
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="kb-watermark-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        env = mock.patch.dict(os.environ, {"COMPS_OCR_URL": ""})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_density_rule_catches_watermark_pages(self) -> None:
+        watermark = "扫描全能王 创建\n" * 40
+        ok, why = documents.text_plausibility(watermark, 43)
+        self.assertFalse(ok, why)
+        self.assertIn("每页平均", why)
+
+    def test_repetition_rule_works_without_page_count(self) -> None:
+        """连页数都拿不到（没装 pypdf 时走兜底解析）也要能识别出来。"""
+
+        watermark = "扫描全能王 创建\n" * 40
+        ok, why = documents.text_plausibility(watermark, 0)
+        self.assertFalse(ok, why)
+        self.assertIn("重复", why)
+
+    def test_normal_documents_still_pass(self) -> None:
+        body = ("意言科技 2025 年营业收入 12,480 万元，毛利率 42.6%，"
+                "下游客户付款周期由 45 天延长至 92 天。") * 20
+        self.assertTrue(documents.text_plausibility(body, 8)[0])
+
+    def test_mostly_dash_table_is_not_a_false_positive(self) -> None:
+        """表格里大量重复的「无」不能把正常文档误判掉——用字种类多就不算水印。"""
+
+        body = ("表=资产负债表 | 公司=意言科技 | 指标=商誉 | 期间=2025A | 数值=无\n" * 30
+                + "意言科技 2025 年营业收入 12,480 万元，毛利率 42.6%，应收账款周转天数 92 天。\n" * 5)
+        self.assertTrue(documents.text_plausibility(body, 6)[0])
+
+    def test_empty_text_is_not_judged(self) -> None:
+        self.assertTrue(documents.text_plausibility("", 43)[0])
+
+    def test_watermark_pdf_is_not_accepted_as_text(self) -> None:
+        """端到端：水印型 PDF 不能静默通过，必须留下明确的说明。"""
+
+        from comps_agent import ocr
+
+        path = self.tmp / "watermark.pdf"
+        path.write_bytes(repeat_line_pdf("CamScanner "))
+        with mock.patch.object(ocr, "enabled", return_value=False):
+            doc = documents.read_document(path)
+        self.assertFalse(doc.ok)
+        self.assertIn("存疑", doc.note)
 
 
 @unittest.skipIf(np is None, "需要 numpy（向量检索路径）")

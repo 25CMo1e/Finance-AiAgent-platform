@@ -26,6 +26,7 @@ import re
 import unicodedata
 import zlib
 import zipfile
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -106,6 +107,7 @@ class DocText:
     text: str = ""
     ok: bool = False
     note: str = ""
+    pages: int = 0          # PDF 才有的页数；用来判断文字层是不是"每页只有几个字"
 
     @property
     def chars(self) -> int:
@@ -118,6 +120,7 @@ class DocText:
             "chars": self.chars,
             "ok": self.ok,
             "note": self.note,
+            "pages": self.pages,
         }
 
 
@@ -350,7 +353,10 @@ def _extract_pdf_naive(data: bytes) -> str:
     return joined.strip()
 
 
-def _extract_pdf(path_name: str, data: bytes) -> tuple[str, str]:
+def _extract_pdf(path_name: str, data: bytes) -> tuple[str, str, int]:
+    """返回 (文本, 解析器说明, 页数)。页数拿不到时为 0。"""
+
+    pages = 0
     for module in ("pypdf", "PyPDF2"):
         try:
             mod = __import__(module)
@@ -358,9 +364,10 @@ def _extract_pdf(path_name: str, data: bytes) -> tuple[str, str]:
             continue
         try:
             reader = mod.PdfReader(io.BytesIO(data))
+            pages = len(reader.pages)
             text = "\n".join((page.extract_text() or "") for page in reader.pages)
             if text.strip():
-                return text.strip(), f"由 {module} 提取"
+                return text.strip(), f"由 {module} 提取", pages
         except Exception:  # noqa: BLE001 - any parser failure -> fallback
             pass
     try:
@@ -368,7 +375,7 @@ def _extract_pdf(path_name: str, data: bytes) -> tuple[str, str]:
 
         text = _pm_extract(io.BytesIO(data))
         if text.strip():
-            return text.strip(), "由 pdfminer 提取"
+            return text.strip(), "由 pdfminer 提取", pages
     except Exception:  # noqa: BLE001
         pass
 
@@ -376,13 +383,55 @@ def _extract_pdf(path_name: str, data: bytes) -> tuple[str, str]:
     if text.strip():
         quality = text_quality(text)
         if quality["readable"]:
-            return text, "内置兜底解析（排版可能不完整；装 pypdf 可显著提升质量）"
+            return text, "内置兜底解析（排版可能不完整；装 pypdf 可显著提升质量）", pages
         return "", (
             f"PDF 文字层无法正确解码（{quality['reason']}），疑似子集字体/CID 编码或扫描件："
             "建议装 pypdf 后重新入库（uv pip install --python .venv/bin/python pypdf），"
             "或改用文字版 / OCR 版 PDF"
-        )
-    return "", "PDF 无文字层（可能是扫描件）；请提供文字版或已 OCR 的 PDF"
+        ), pages
+    return "", "PDF 无文字层（可能是扫描件）；请提供文字版或已 OCR 的 PDF", pages
+
+
+# 抽出文本「像不像正文」的两条判据。阈值来自真实样本实测：
+#   正常报表 PDF：201 ~ 2656 字/页，最频繁 6 字片段占比 ≤ 0.15
+#   扫描全能王生成的 PDF：43 页只有 428 字符（10 字/页），片段占比 0.86
+PDF_MIN_CHARS_PER_PAGE = 50
+PDF_MAX_REPEAT_SHARE = 0.5
+PDF_MAX_REPEAT_DISTINCT = 60          # 重复判据只对「用字极单调」的文本生效
+
+
+def text_plausibility(text: str, pages: int = 0) -> tuple[bool, str]:
+    """抽出来的文本「像不像正文」——补 ``text_quality`` 看不见的那一环。
+
+    ``text_quality`` 只看字符干不干净，看不出内容是不是正文。典型反例是扫描全能王
+    导出的 PDF：文字层里只有一行水印「扫描全能王 创建」，字符完全干净、质检满分通过，
+    于是被当成原文用，真正的报表内容一个字都没进来。这里加两条判据：
+
+    * **每页字符数**（需要页数）：正文页总得有几百字；
+    * **重复度**：最频繁的 6 字片段占全文比例，且全文字符种类极少
+      （防止把「表格里大量重复的『无』」这类正常文档误判掉）。
+
+    拿不到页数且文本不长时一律放行——判不准的时候不妄下结论。
+    """
+
+    text = text or ""
+    if not text.strip():
+        return True, ""
+
+    if pages > 0:
+        per_page = len(text) / pages
+        if per_page < PDF_MIN_CHARS_PER_PAGE:
+            return False, f"每页平均只有 {per_page:.0f} 个字符，而正文页通常数百字"
+
+    stripped = re.sub(r"\s+", "", text)
+    if len(stripped) >= 120 and len(set(stripped)) <= PDF_MAX_REPEAT_DISTINCT:
+        counts = Counter(stripped[i:i + 6] for i in range(len(stripped) - 5))
+        gram, count = counts.most_common(1)[0]
+        share = count * 6 / len(stripped)
+        if share > PDF_MAX_REPEAT_SHARE:
+            return False, (f"高度重复：最频繁片段「{gram}」占 {share:.0%}，"
+                           f"全篇仅 {len(set(stripped))} 种字符")
+    return True, ""
 
 
 def _read_document_raw(path: str | Path, data: bytes | None = None) -> DocText:
@@ -413,8 +462,9 @@ def _read_document_raw(path: str | Path, data: bytes | None = None) -> DocText:
             text, note = _extract_ooxml(name, data)
             return DocText(name=name, kind=kind, text=text, ok=bool(text), note=note)
         if ext in PDF_EXTS:
-            text, note = _extract_pdf(name, data)
-            return DocText(name=name, kind="pdf", text=text, ok=bool(text), note=note)
+            text, note, pages = _extract_pdf(name, data)
+            return DocText(name=name, kind="pdf", text=text, ok=bool(text),
+                           note=note, pages=pages)
         if ext == ".doc":
             return DocText(name=name, kind="doc", ok=False,
                            note="旧版 .doc 二进制格式不支持，请另存为 .docx 或 PDF")
@@ -446,22 +496,32 @@ def read_document(path: str | Path, data: bytes | None = None) -> DocText:
 
     doc = _read_document_raw(path, data)
     quality = text_quality(doc.text) if (doc.ok and doc.text) else None
-    if quality is not None and quality["readable"]:
-        return doc
 
-    # 走到这里说明本地没读出可用文字：要么解析失败，要么抽出来的是乱码
-    # （扫描件 / 子集字体 PDF）。试试远程 OCR。
+    # 本地结果能不能用，两道关：字符要干净，内容还得像正文。
+    # 第二道是后补的——扫描全能王那种 PDF 文字层里只有一行水印，字符干净得很，
+    # 只查字符的话会判"可用"，真正的报表内容一个字都进不来。
+    reject = ""
+    if quality is not None and quality["readable"]:
+        plausible, why = text_plausibility(doc.text, doc.pages)
+        if plausible:
+            return doc
+        # 措辞用"存疑"而不是"没有"：判据是启发式的，极短的正文也可能被命中。
+        reject = f"文字层内容存疑（{why}）"
+    elif quality is not None:
+        reject = f"解析质量过低（{quality['reason']}）"
+
+    # 本地没拿下：解析失败、乱码，或文字层里只有水印。交给远程 OCR。
     fallback, suffix = _try_ocr(path, data)
     if fallback is not None:
         return fallback
 
     if quality is None:
         return DocText(name=doc.name, kind=doc.kind, text=doc.text, ok=doc.ok,
-                       note=(doc.note or "解析失败") + suffix)
+                       pages=doc.pages, note=(doc.note or "解析失败") + suffix)
     return DocText(
-        name=doc.name, kind=doc.kind, text=doc.text, ok=False,
-        note=(f"解析质量过低（{quality['reason']}），已跳过：疑似扫描件 / 特殊字体 PDF "
-              "或文件编码不对。请改用文字版、OCR 版，或 PDF 装上 pypdf 后重新入库"
+        name=doc.name, kind=doc.kind, text=doc.text, ok=False, pages=doc.pages,
+        note=(f"{reject}，已跳过：疑似扫描件、只有水印的扫描 PDF，或文件编码不对。"
+              "请改用文字版 / OCR 版，或 PDF 装上 pypdf 后重新入库"
               "（uv pip install --python .venv/bin/python pypdf）") + suffix,
     )
 
@@ -516,6 +576,7 @@ def read_documents(paths: list[str | Path], log=None) -> list[DocText]:
                 text=str(payload.get("text") or ""),
                 ok=bool(payload.get("ok")),
                 note=str(payload.get("note") or ""),
+                pages=int(payload.get("pages") or 0),
             )
         else:
             doc = DocText(name=Path(path).name, note="读取工具调用失败")
