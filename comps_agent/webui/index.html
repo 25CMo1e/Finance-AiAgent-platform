@@ -582,11 +582,20 @@
 
       <section class="panel">
         <h2 style="display:flex;align-items:center;gap:8px">
+          <span>本地解析正文</span>
+          <span class="muted" id="ocr-local-chars" style="font-weight:400;font-size:11.5px"></span>
+          <button id="ocr-local-copy" style="margin-left:auto;padding:5px 10px;font-size:12px">复制</button>
+        </h2>
+        <pre id="ocr-local-text" style="max-height:38vh;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:12.5px;line-height:1.65;margin:0"><span class="muted">（暂无）</span></pre>
+      </section>
+
+      <section class="panel">
+        <h2 style="display:flex;align-items:center;gap:8px">
           <span>OCR 输出正文</span>
           <span class="muted" id="ocr-chars" style="font-weight:400;font-size:11.5px"></span>
           <button id="ocr-copy" style="margin-left:auto;padding:5px 10px;font-size:12px">复制</button>
         </h2>
-        <pre id="ocr-text" style="max-height:62vh;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:12.5px;line-height:1.65;margin:0"><span class="muted">（暂无）</span></pre>
+        <pre id="ocr-text" style="max-height:38vh;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:12.5px;line-height:1.65;margin:0"><span class="muted">（暂无）</span></pre>
       </section>
     </div>
   </div>
@@ -880,7 +889,8 @@ function ocrInit(){
   $("ocr-run").onclick = ocrRun;
   $("ocr-clear").onclick = ()=>{ ocrSetFile(null); ocrLog([]); };
   $("ocr-refresh").onclick = ()=> refreshOcrStatus();
-  $("ocr-copy").onclick = copyOcrText;
+  $("ocr-copy").onclick = ()=> copyPre("ocr-text", "ocr-copy");
+  $("ocr-local-copy").onclick = ()=> copyPre("ocr-local-text", "ocr-local-copy");
 }
 
 function ocrSetFile(f){
@@ -976,9 +986,12 @@ function qualityLine(q){
 
 function renderOcrResult(res){
   const box = $("ocr-compare"), pre = $("ocr-text"), chars = $("ocr-chars");
+  const localPre = $("ocr-local-text"), localChars = $("ocr-local-chars");
   if(!res){
     box.innerHTML = '<span class="muted">提交后这里会显示本地解析与远程 OCR 两边的结果。</span>';
+    localPre.innerHTML = '<span class="muted">（暂无）</span>';
     pre.innerHTML = '<span class="muted">（暂无）</span>';
+    localChars.textContent = "";
     chars.textContent = "";
     return;
   }
@@ -1008,13 +1021,19 @@ function renderOcrResult(res){
     + `<span class="muted" style="font-weight:400;font-size:11.5px"> · ${escapeHtml(res.name || "")}`
     + ` ${fmtSize(res.bytes || 0)}</span><div class="lines">${ocrLines.join("<br>")}</div></div>`;
 
+  const localText = local.text || "";
+  localPre.innerHTML = localText.trim()
+    ? escapeHtml(localText)
+    : '<span class="muted">（本地解析没有产出任何文本 —— 扫描件、纯图片 PDF 或编码完全对不上的文件都是这样）</span>';
+  localChars.textContent = localText ? `${localText.length} 字符` : "";
+
   pre.textContent = (ocr.ok && ocr.text) ? ocr.text : "（没有 OCR 正文）";
   chars.textContent = (ocr.ok && ocr.chars) ? `${ocr.chars} 字符` : "";
 }
 
-async function copyOcrText(){
-  const btn = $("ocr-copy");
-  const text = $("ocr-text").textContent || "";
+async function copyPre(preId, btnId){
+  const btn = $(btnId);
+  const text = $(preId).textContent || "";
   if(!text || text.startsWith("（")){ return; }
   try{
     await navigator.clipboard.writeText(text);

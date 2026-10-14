@@ -310,6 +310,16 @@ def _save_kb_upload(name: str, data: bytes) -> Path:
     return path
 
 
+_TEST_TEXT_CAP = 200_000      # 诊断页回传正文的上限，避免超大文件把响应撑爆
+
+
+def _clip_text(text: str, cap: int = _TEST_TEXT_CAP) -> str:
+    text = text or ""
+    if len(text) <= cap:
+        return text
+    return text[:cap] + f"\n\n…（已截断，全文共 {len(text)} 字符）"
+
+
 def _ocr_status() -> dict:
     """OCR 测试页要显示的状态：本机配置 + 实测服务健康度。"""
 
@@ -358,7 +368,8 @@ def _ocr_test(payload: dict) -> dict:
         "force": force,
         "use_cache": use_cache,
         "local": {"ok": local_ok, "kind": raw.kind, "chars": raw.chars,
-                  "note": raw.note, "quality": quality},
+                  "note": raw.note, "quality": quality,
+                  "text": _clip_text(raw.text)},
         "ocr": None,
     }
 
