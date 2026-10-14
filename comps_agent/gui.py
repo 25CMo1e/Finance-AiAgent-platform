@@ -310,6 +310,89 @@ def _save_kb_upload(name: str, data: bytes) -> Path:
     return path
 
 
+def _ocr_status() -> dict:
+    """OCR 测试页要显示的状态：本机配置 + 实测服务健康度。"""
+
+    from . import ocr
+
+    cfg = ocr._config()          # noqa: SLF001 - 与 ocr 模块共用同一份配置读取
+    info = ocr.health() if cfg["url"] else {"ok": False, "note": "未配置 COMPS_OCR_URL"}
+    return {
+        "configured": bool(cfg["url"]),
+        "url": cfg["url"],
+        "token_set": bool(cfg["token"]),
+        "dpi": cfg["dpi"],
+        "max_pages": cfg["max_pages"],
+        "timeout": cfg["timeout"],
+        "allow_public": cfg["allow_public"],
+        "cache_dir": str(cfg["cache"]),
+        "signature": ocr.signature(),
+        "health": info,
+    }
+
+
+def _ocr_test(payload: dict) -> dict:
+    """把一份文件走一遍「本地解析 → 远程 OCR」，两边结果并排返回给测试页。
+
+    这是诊断页，不是生产链路：生产链路（``documents.read_document``）只在本地失败时
+    才动用 OCR；这里默认也尊重这个判断，只有勾了「强制走 OCR」才会对本地能读的文件
+    也发一次请求。
+    """
+
+    from . import documents, ocr
+
+    uploads = _decode_uploads(payload.get("files"))
+    if not uploads:
+        return {"error": "没有收到文件。"}
+    name, data = uploads[0]                       # 单文件：诊断页不做批量
+    force = bool(payload.get("force"))
+    use_cache = bool(payload.get("use_cache", True))
+
+    raw = documents._read_document_raw(name, data)   # noqa: SLF001
+    quality = documents.text_quality(raw.text) if (raw.ok and raw.text) else None
+    local_ok = bool(quality and quality["readable"])
+
+    out: dict = {
+        "name": name,
+        "bytes": len(data),
+        "force": force,
+        "use_cache": use_cache,
+        "local": {"ok": local_ok, "kind": raw.kind, "chars": raw.chars,
+                  "note": raw.note, "quality": quality},
+        "ocr": None,
+    }
+
+    if not ocr.enabled():
+        out["ocr"] = {"ok": False, "error": "未配置 COMPS_OCR_URL，OCR 兜底处于关闭状态。"}
+        return out
+    if not ocr.supports(name, data):
+        suffix = Path(name).suffix or "无扩展名"
+        out["ocr"] = {"ok": False,
+                      "error": f"OCR 服务只处理 PDF 与图片，这个文件被判为「{suffix}」。"}
+        return out
+    if local_ok and not force:
+        out["ocr"] = {"skipped": True,
+                      "reason": "本地解析已经通过，真实流程不会把文件送去 OCR。"
+                                "想看 OCR 效果请勾选「强制走 OCR」。"}
+        return out
+
+    result = ocr.ocr_bytes(name, data, use_cache=use_cache)
+    if not result.ok:
+        out["ocr"] = {"ok": False, "error": result.error}
+        return out
+    out["ocr"] = {
+        "ok": True,
+        "chars": len(result.text),
+        "pages": result.pages,
+        "engine": result.engine,
+        "elapsed": round(result.elapsed, 2),
+        "cached": result.cached,
+        "quality": documents.text_quality(result.text),
+        "text": result.text,
+    }
+    return out
+
+
 def _kb_info() -> dict:
     """知识库状态 + 可选项（给前端渲染知识库页面用）。"""
 
@@ -806,6 +889,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json(_kb_info())
             return
 
+        if path == "/api/ocr/status":
+            self._json(_ocr_status())
+            return
+
         if path == "/api/jobs":
             self._json([j.snapshot(with_html=False, current_sid=self.sid)
                         for j in self.store.all()])
@@ -913,6 +1000,15 @@ class Handler(BaseHTTPRequestHandler):
                 uploads=uploads,
             )
             self._json({"id": job.id, "out_dir": str(job.out_dir)}, code=202)
+            return
+
+        # ---- OCR 测试页：本地解析 vs 远程 OCR 对照 -------------------------
+        if path == "/api/ocr/test":
+            result = _ocr_test(payload)
+            if result.get("error"):
+                self._error(400, str(result["error"]))
+                return
+            self._json(result)
             return
 
         # ---- 知识库：上传入库 / 删除 / 问答 / 重建向量 ----------------------

@@ -244,6 +244,12 @@
 
   /* ---- 知识库问答 ---- */
   main#view-kb{display:block}   /* 不要继承 <> 的两列网格，列布局交给 .kb-cols */
+  main#view-ocr{display:block}
+  /* ---- OCR 测试页 ---- */
+  .ocr-card{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:10px}
+  .ocr-card .lines{font-size:12.5px;line-height:1.8;margin-top:4px}
+  .ocr-opts{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-top:12px}
+  .ocr-opts label{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
   .kb-cols{display:grid;grid-template-columns:388px minmax(0,1fr);gap:18px;align-items:start}
   @media (max-width:1080px){ .kb-cols{grid-template-columns:1fr} }
   .stack{display:flex;flex-direction:column;gap:14px;min-width:0}
@@ -328,6 +334,7 @@
   <nav class="tabs" id="tabs" aria-label="模块切换">
     <button type="button" class="tab active" data-view="comps">同行比较</button>
     <button type="button" class="tab" data-view="kb">知识库问答</button>
+    <button type="button" class="tab" data-view="ocr">OCR 测试</button>
   </nav>
   <div class="badges" id="badges"></div>
 </header>
@@ -527,6 +534,64 @@
   </div>
 </main>
 
+<main id="view-ocr" hidden>
+  <div class="kb-cols">
+    <div class="stack">
+      <section class="panel">
+        <h2 style="display:flex;align-items:center;gap:8px">
+          <span>OCR 服务状态</span>
+          <button id="ocr-refresh" style="margin-left:auto;padding:5px 10px;font-size:12px">刷新</button>
+        </h2>
+        <div class="kv" id="ocr-stats"><span class="muted">正在读取…</span></div>
+      </section>
+
+      <section class="panel">
+        <h2>上传一份文件</h2>
+        <div class="mat-head">
+          <span>PDF / 图片（只有这两类会走远程 OCR）</span>
+        </div>
+        <label class="dropzone" id="ocr-dropzone" for="ocr-files">
+          <input type="file" id="ocr-files"
+                 accept=".pdf,.png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp">
+          <span class="dz-title">点击或拖拽文件到此处</span>
+          <span class="dz-sub">单文件；结果只显示在右侧，不会写入知识库</span>
+        </label>
+        <ul class="mat-list" id="ocr-file-list"></ul>
+
+        <div class="ocr-opts">
+          <label title="本地能读的文件，真实流程不会送 OCR；勾上则强制发一次">
+            <input type="checkbox" id="ocr-force"> 强制走 OCR
+          </label>
+          <label title="同一文件重复测试时直接复用上次结果，不占用 GPU">
+            <input type="checkbox" id="ocr-cache" checked> 使用缓存
+          </label>
+        </div>
+        <div class="actions" style="margin-top:12px">
+          <button class="primary" id="ocr-run">开始解析</button>
+          <button id="ocr-clear">清空</button>
+        </div>
+        <div class="log" id="ocr-log" style="margin-top:12px"><span class="muted">尚未提交。</span></div>
+      </section>
+    </div>
+
+    <div class="stack">
+      <section class="panel">
+        <h2>对照结果</h2>
+        <div id="ocr-compare" class="muted">提交后这里会显示本地解析与远程 OCR 两边的结果。</div>
+      </section>
+
+      <section class="panel">
+        <h2 style="display:flex;align-items:center;gap:8px">
+          <span>OCR 输出正文</span>
+          <span class="muted" id="ocr-chars" style="font-weight:400;font-size:11.5px"></span>
+          <button id="ocr-copy" style="margin-left:auto;padding:5px 10px;font-size:12px">复制</button>
+        </h2>
+        <pre id="ocr-text" style="max-height:62vh;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:12.5px;line-height:1.65;margin:0"><span class="muted">（暂无）</span></pre>
+      </section>
+    </div>
+  </div>
+</main>
+
 <script>
 // 通用提示词模板：把【】里的内容替换成目标公司与赛道即可，不绑定任何行业。
 const PRESETS = [
@@ -542,6 +607,10 @@ let selectedFiles = [];   // File objects queued as target-company material
 let kbFiles = [];         // 待入库的知识库文件
 let kbState = null;       // /api/kb/status 的最新结果
 let kbLoaded = false;     // 知识库页面是否已拉过状态
+let ocrFile = null;       // OCR 测试页选中的文件
+let ocrState = null;      // /api/ocr/status 的最新结果
+let ocrResult = null;     // 最近一次 /api/ocr/test 的结果
+let ocrBusy = false;      // 解析进行中（防重复提交）
 
 async function api(path, opts){
   const res = await fetch(path, opts);
@@ -760,24 +829,31 @@ async function init(){
   if(deepLink) loadJob(deepLink);
   tabsInit();
   kbInit();
+  ocrInit();
 }
 
 // ---- 顶层模块切换：同行比较 / 知识库问答 -------------------------------
 function switchView(view){
-  const target = view === "kb" ? "kb" : "comps";
+  const target = (view === "kb" || view === "ocr") ? view : "comps";
   $("view-comps").hidden = target !== "comps";
   $("view-kb").hidden = target !== "kb";
+  $("view-ocr").hidden = target !== "ocr";
   document.querySelectorAll("#tabs .tab").forEach(b=>{
     b.classList.toggle("active", b.dataset.view === target);
   });
-  $("brand-sub").textContent = target === "kb"
-    ? "当前场景：知识库问答 · 本地检索 + 引用追溯"
-    : "当前场景：可比公司分析 · 网页工作台（零依赖）";
+  const SUBTITLE = {
+    comps: "当前场景：可比公司分析 · 网页工作台（零依赖）",
+    kb: "当前场景：知识库问答 · 本地检索 + 引用追溯",
+    ocr: "当前场景：OCR 解析对照 · 远程 PP-StructureV3"
+  };
+  $("brand-sub").textContent = SUBTITLE[target];
   try { localStorage.setItem("comps_view", target); } catch(e){}
   try {
-    history.replaceState(null, "", target === "kb" ? "#kb" : (location.pathname + location.search));
+    history.replaceState(null, "", target === "comps"
+      ? (location.pathname + location.search) : ("#" + target));
   } catch(e){}
   if(target === "kb" && !kbLoaded) refreshKbStatus();
+  if(target === "ocr") refreshOcrStatus();
 }
 
 function tabsInit(){
@@ -787,7 +863,166 @@ function tabsInit(){
   let saved = "";
   try { saved = localStorage.getItem("comps_view") || ""; } catch(e){}
   if(location.hash === "#kb") saved = "kb";
-  switchView(saved === "kb" ? "kb" : "comps");
+  if(location.hash === "#ocr") saved = "ocr";
+  switchView((saved === "kb" || saved === "ocr") ? saved : "comps");
+}
+
+// ---- OCR 测试页：本地解析 vs 远程 OCR ---------------------------------
+function ocrInit(){
+  const dz = $("ocr-dropzone");
+  $("ocr-files").onchange = (e)=>{ ocrSetFile(e.target.files && e.target.files[0]); e.target.value = ""; };
+  ["dragenter","dragover"].forEach(ev=>dz.addEventListener(ev, (e)=>{ e.preventDefault(); dz.classList.add("over"); }));
+  ["dragleave","drop"].forEach(ev=>dz.addEventListener(ev, (e)=>{ e.preventDefault(); dz.classList.remove("over"); }));
+  dz.addEventListener("drop", (e)=>{
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if(f) ocrSetFile(f);
+  });
+  $("ocr-run").onclick = ocrRun;
+  $("ocr-clear").onclick = ()=>{ ocrSetFile(null); ocrLog([]); };
+  $("ocr-refresh").onclick = ()=> refreshOcrStatus();
+  $("ocr-copy").onclick = copyOcrText;
+}
+
+function ocrSetFile(f){
+  ocrFile = f || null;
+  ocrResult = null;
+  $("ocr-file-list").innerHTML = ocrFile
+    ? `<li><span class="nm" title="${escapeHtml(ocrFile.name)}">${escapeHtml(ocrFile.name)}</span>
+         <span class="sz">${fmtSize(ocrFile.size)}</span></li>`
+    : "";
+  renderOcrResult(null);
+}
+
+function ocrLog(lines){
+  const box = $("ocr-log");
+  if(!lines || !lines.length){ box.innerHTML = '<span class="muted">尚未提交。</span>'; return; }
+  box.innerHTML = lines.map(l=>{
+    const cls = /失败|出错|不可用/.test(l) ? "l-err" : (/完成|成功/.test(l) ? "l-ok" : "");
+    return `<div class="${cls}">${escapeHtml(l)}</div>`;
+  }).join("");
+  box.scrollTop = box.scrollHeight;
+}
+
+async function refreshOcrStatus(){
+  try{
+    ocrState = await api("/api/ocr/status");
+    renderOcrStatus();
+  }catch(err){
+    $("ocr-stats").innerHTML = pill(false, "读取状态失败：" + err.message, "warn");
+  }
+}
+
+function renderOcrStatus(){
+  const s = ocrState || {}, h = s.health || {}, on = !!h.ok;
+  const head = [
+    pill(on, on ? "服务在线" : "服务不可用", on ? "ok" : "warn"),
+    pill(!!s.configured, s.configured ? "已配置地址" : "未配置 COMPS_OCR_URL", s.configured ? "ok" : "warn"),
+    pill(!!s.token_set, s.token_set ? "已设访问口令" : "未设口令（不校验）", s.token_set ? "ok" : "warn")
+  ].join(" ");
+  const rows = [
+    ["地址", s.url || "（空）"],
+    ["引擎", `${h.engine || "?"} ${h.engine_version || ""}`.trim()],
+    ["已关闭子模块", (h.disabled_modules || []).join("、") || "无（全部启用）"],
+    ["渲染参数", `${s.dpi} DPI · 单文件最多 ${s.max_pages} 页 · 客户端超时 ${s.timeout}s`],
+    ["解析器指纹", s.signature || ""]
+  ].map(([k,v])=>`<div style="flex-basis:100%"><span class="muted">${k}</span> ${escapeHtml(String(v))}</div>`).join("");
+  const note = h.note ? `<div style="flex-basis:100%" class="muted">说明：${escapeHtml(h.note)}</div>` : "";
+  $("ocr-stats").innerHTML = `${head}<div style="flex-basis:100%;font-size:12.5px;line-height:1.9;margin-top:8px">${rows}${note}</div>`;
+}
+
+async function ocrRun(){
+  if(ocrBusy) return;
+  if(!ocrFile){ alert("请先选择一个文件。"); return; }
+  const btn = $("ocr-run");
+  ocrBusy = true; btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span>解析中…';
+  ocrLog([`读取 ${ocrFile.name}（${fmtSize(ocrFile.size)}）…`]);
+  const ctrl = new AbortController();
+  const guard = setTimeout(()=> ctrl.abort(), 20 * 60 * 1000);
+  try{
+    const data = await fileToB64(ocrFile);
+    ocrLog(["已提交，等待本地解析与远程 OCR（扫描件每页都要跑一次，可能数十秒到几分钟）…"]);
+    const res = await api("/api/ocr/test", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        files: [{name: ocrFile.name, data}],
+        force: $("ocr-force").checked,
+        use_cache: $("ocr-cache").checked
+      }),
+      signal: ctrl.signal
+    });
+    ocrResult = res;
+    renderOcrResult(res);
+    const local = res.local || {}, ocr = res.ocr || {};
+    const verdict = ocr.skipped ? "已跳过（本地解析已通过）"
+      : (!ocr.ok ? `不可用：${ocr.error || "未知"}`
+        : `成功，${ocr.pages} 页 / ${ocr.chars} 字符 / ${ocr.elapsed}s${ocr.cached ? " / 命中缓存" : ""}`);
+    ocrLog([`本地解析：${local.ok ? "可用" : "不可用"}（${local.chars ?? 0} 字符）`,
+            `远程 OCR：${verdict}`]);
+  }catch(err){
+    ocrLog([`失败：${err.name === "AbortError" ? "等待超过 20 分钟，已放弃" : err.message}`]);
+  }finally{
+    clearTimeout(guard);
+    ocrBusy = false; btn.disabled = false; btn.textContent = "开始解析";
+  }
+}
+
+function qualityLine(q){
+  if(!q) return "（没有产出文本）";
+  return `坏字符 ${(q.bad_ratio*100).toFixed(2)}% · 有效字符 ${(q.word_ratio*100).toFixed(1)}% · `
+    + `中文 ${(q.cjk_ratio*100).toFixed(1)}% · ${q.readable ? "通过可读性门槛" : "未通过（" + q.reason + "）"}`;
+}
+
+function renderOcrResult(res){
+  const box = $("ocr-compare"), pre = $("ocr-text"), chars = $("ocr-chars");
+  if(!res){
+    box.innerHTML = '<span class="muted">提交后这里会显示本地解析与远程 OCR 两边的结果。</span>';
+    pre.innerHTML = '<span class="muted">（暂无）</span>';
+    chars.textContent = "";
+    return;
+  }
+  const local = res.local || {}, ocr = res.ocr || {};
+  const localLines = [
+    `判定：<b>${local.ok ? "本地解析可用" : "本地解析不可用"}</b>（类型 ${escapeHtml(local.kind || "?")}，${local.chars ?? 0} 字符）`,
+    `<span class="muted">质量：${escapeHtml(qualityLine(local.quality))}</span>`
+  ];
+  if(local.note) localLines.push(`<span class="muted">说明：${escapeHtml(local.note)}</span>`);
+
+  let ocrLines;
+  if(ocr.skipped){
+    ocrLines = [`<span class="muted">已跳过 —— ${escapeHtml(ocr.reason || "")}</span>`];
+  }else if(!ocr.ok){
+    ocrLines = [`<b>不可用</b>：${escapeHtml(ocr.error || "未知原因")}`];
+  }else{
+    ocrLines = [
+      `<b>成功</b>：${ocr.pages} 页 · ${ocr.chars} 字符 · ${ocr.elapsed}s`
+        + `${ocr.cached ? " · 命中缓存" : ""} · 引擎 ${escapeHtml(ocr.engine || "?")}`,
+      `<span class="muted">质量：${escapeHtml(qualityLine(ocr.quality))}</span>`
+    ];
+  }
+
+  box.innerHTML =
+    `<div class="ocr-card"><b>① 本地解析</b><div class="lines">${localLines.join("<br>")}</div></div>`
+    + `<div class="ocr-card" style="margin-bottom:0"><b>② 远程 OCR</b>`
+    + `<span class="muted" style="font-weight:400;font-size:11.5px"> · ${escapeHtml(res.name || "")}`
+    + ` ${fmtSize(res.bytes || 0)}</span><div class="lines">${ocrLines.join("<br>")}</div></div>`;
+
+  pre.textContent = (ocr.ok && ocr.text) ? ocr.text : "（没有 OCR 正文）";
+  chars.textContent = (ocr.ok && ocr.chars) ? `${ocr.chars} 字符` : "";
+}
+
+async function copyOcrText(){
+  const btn = $("ocr-copy");
+  const text = $("ocr-text").textContent || "";
+  if(!text || text.startsWith("（")){ return; }
+  try{
+    await navigator.clipboard.writeText(text);
+    btn.textContent = "已复制 ✓";
+  }catch(e){
+    btn.textContent = "复制失败";
+  }
+  setTimeout(()=>{ btn.textContent = "复制"; }, 1500);
 }
 
 // ---- 知识库问答 ------------------------------------------------------
