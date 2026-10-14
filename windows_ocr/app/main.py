@@ -27,6 +27,7 @@ import queue
 import threading
 import time
 import uuid
+from typing import Optional
 
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
@@ -41,6 +42,7 @@ JOB_KEEP = 500
 
 _TOKEN = os.environ.get("COMPS_OCR_TOKEN", "").strip()
 _ENGINE = build_engine()
+_ENGINE_STATE: dict = {"warmed": False}     # 模型是否已加载进显存（见 _warmup）
 
 _JOBS: dict[str, dict] = {}
 _JOBS_LOCK = threading.Lock()
@@ -52,11 +54,13 @@ app = FastAPI(title="comps-ocr", version=SERVICE_VERSION)
 class JobRequest(BaseModel):
     name: str
     data: str                      # base64
-    dpi: int | None = None
-    max_pages: int | None = None
+    # 用 Optional[...] 而不是 ``int | None``：Pydantic 会在运行时求值注解，
+    # 而 ``X | None`` 这种写法在 Python 3.9 上求值会直接抛 TypeError。
+    dpi: Optional[int] = None
+    max_pages: Optional[int] = None
 
 
-def _check_token(authorization: str | None) -> None:
+def _check_token(authorization: Optional[str]) -> None:
     if not _TOKEN:
         return                     # 未配置 token：仅限本机/可信网络调试
     expected = f"Bearer {_TOKEN}"
@@ -136,6 +140,7 @@ def health() -> dict:
     ok, why = _ENGINE.available()
     return {"ok": ok, "service": SERVICE_VERSION, "engine": _ENGINE.name,
             "engine_version": _ENGINE.version, "note": why,
+            "warming": not _ENGINE_STATE["warmed"],
             "supported": ["pdf", "image"], "max_pages": MAX_PAGES,
             "default_dpi": DEFAULT_DPI}
 
@@ -147,7 +152,7 @@ def version() -> dict:
 
 
 @app.post("/jobs", status_code=202)
-def submit(req: JobRequest, authorization: str | None = Header(default=None)) -> dict:
+def submit(req: JobRequest, authorization: Optional[str] = Header(default=None)) -> dict:
     _check_token(authorization)
 
     try:
@@ -178,7 +183,7 @@ def submit(req: JobRequest, authorization: str | None = Header(default=None)) ->
 
 
 @app.get("/jobs/{job_id}")
-def get_job(job_id: str, authorization: str | None = Header(default=None)) -> dict:
+def get_job(job_id: str, authorization: Optional[str] = Header(default=None)) -> dict:
     _check_token(authorization)
     with _JOBS_LOCK:
         job = _JOBS.get(job_id)
@@ -190,4 +195,21 @@ def get_job(job_id: str, authorization: str | None = Header(default=None)) -> di
     return view
 
 
+def _warmup() -> None:
+    """提前把模型权重加载进显存。
+
+    不做这一步，第一次 ``/health`` 或第一个任务要等模型初始化完（几十秒），
+    容易让调用方误判成"服务没起来"。
+    """
+
+    try:
+        ok, why = _ENGINE.available()
+        print(f"[warmup] engine={_ENGINE.name} ok={ok} {why}".rstrip())
+    except Exception as exc:  # noqa: BLE001 - 预热失败不能让服务起不来
+        print(f"[warmup] 失败：{type(exc).__name__}: {exc}")
+    finally:
+        _ENGINE_STATE["warmed"] = True
+
+
+threading.Thread(target=_warmup, name="ocr-warmup", daemon=True).start()
 threading.Thread(target=_worker, name="ocr-worker", daemon=True).start()

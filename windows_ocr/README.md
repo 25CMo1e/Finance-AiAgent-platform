@@ -59,6 +59,39 @@ python -m pip install -r requirements-cpu.txt
 
 ## 3. 起服务
 
+**PowerShell**（注意 PowerShell 里设环境变量是 `$env:名="值"`，`set 名=值` 是 cmd 的写法，
+在 PowerShell 里不会生效）：
+
+```powershell
+cd E:\ai-platform-demo-main\windows_ocr
+.\.venv\Scripts\Activate.ps1
+$env:COMPS_OCR_TOKEN="换成一个你自己的口令"
+python -m uvicorn app.main:app --host 0.0.0.0 --port 8766
+```
+
+cmd.exe 下则是：
+
+```bat
+cd /d E:\ai-platform-demo-main\windows_ocr
+call .venv\Scripts\activate.bat
+set COMPS_OCR_TOKEN=换成一个你自己的口令
+python -m uvicorn app.main:app --host 0.0.0.0 --port 8766
+```
+
+**`--host 0.0.0.0` 不能省**：省掉它 uvicorn 默认只绑 `127.0.0.1`，本机 curl 通、
+从 Mac 一律连不上（现象是 Mac 那边 curl 直接 "Couldn't connect"）。
+
+服务一旦起来：找台机器 `curl http://<Tailscale IP>:8766/health` 应返回 `ok: true`。
+首次启动会把模型加载进显存（几十秒），所以第一次 `/health` 可能慢，是正常的。
+
+自检三连（发现连不上时按这个顺序查）：
+
+```powershell
+netstat -ano | findstr :8766                  # 有没有在监听？期望 0.0.0.0:8766 LISTENING
+curl http://127.0.0.1:8766/health             # 服务本身好不好？（绕开网络）
+curl http://<本机 Tailscale IP>:8766/health   # 绑定范围对不对？（绕开防火墙）
+```
+
 服务本身（FastAPI，`/health`、`/version`、`/jobs` 提交、`/jobs/{id}` 取结果，
 `Authorization: Bearer <token>` 鉴权）由本仓库配套代码提供，接口设计见下：
 
