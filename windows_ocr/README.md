@@ -59,6 +59,22 @@ python -m pip install -r requirements-cpu.txt
 
 ## 3. 起服务
 
+**最省事的办法**：直接跑仓库里带的脚本，它会自动切到正确的目录、用虚拟环境里的
+Python，并设好子模块裁剪：
+
+```powershell
+cd E:\ai-platform-demo-main\windows_ocr
+.\start-service.ps1
+```
+
+或者在资源管理器里双击 `start-service.cmd`。口令按「环境变量 → 同目录 `.env` → 不校验」
+的顺序取，所以把 `COMPS_OCR_TOKEN=...` 写进 `windows_ocr\.env` 就不用每次设了
+（`.env` 已被 `.gitignore` 忽略）。
+
+> 脚本里的提示信息是英文的，这是故意的：**Windows PowerShell 5.1 读取没有 BOM 的
+> UTF-8 脚本时会按系统 ANSI 码页解码**，中文会变成乱码。脚本本身能跑，但输出没法看，
+> 所以干脆保持纯 ASCII，中文说明放在这份 README 里。
+
 **PowerShell**（注意 PowerShell 里设环境变量是 `$env:名="值"`，`set 名=值` 是 cmd 的写法，
 在 PowerShell 里不会生效）：
 
