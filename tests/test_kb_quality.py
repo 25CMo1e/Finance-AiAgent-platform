@@ -208,6 +208,25 @@ class TestWatermarkOnlyText(unittest.TestCase):
         self.assertFalse(doc.ok)
         self.assertIn("存疑", doc.note)
 
+    def test_gui_diagnostic_uses_the_same_gate(self) -> None:
+        """诊断页（OCR 测试页）必须和生产链路用同一把尺子。
+
+        真实事故：诊断页自己抄了一份判定，只查字符不查内容，于是水印件在页面上
+        显示"本地解析可用、已跳过 OCR"，和真实行为完全对不上。
+        """
+
+        import base64
+
+        from comps_agent import gui, ocr
+
+        payload = {"files": [{"name": "watermark.pdf",
+                              "data": base64.b64encode(repeat_line_pdf("CamScanner ")).decode()}]}
+        with mock.patch.object(ocr, "enabled", return_value=False):
+            res = gui._ocr_test(payload)  # noqa: SLF001
+        self.assertFalse(res["local"]["ok"])
+        self.assertIn("存疑", res["local"]["reason"])
+        self.assertIn("pages", res["local"])
+
 
 @unittest.skipIf(np is None, "需要 numpy（向量检索路径）")
 class TestOrFallbackNoise(unittest.TestCase):

@@ -997,9 +997,11 @@ function renderOcrResult(res){
   }
   const local = res.local || {}, ocr = res.ocr || {};
   const localLines = [
-    `判定：<b>${local.ok ? "本地解析可用" : "本地解析不可用"}</b>（类型 ${escapeHtml(local.kind || "?")}，${local.chars ?? 0} 字符）`,
+    `判定：<b>${local.ok ? "本地解析可用" : "本地解析不可用"}</b>（类型 ${escapeHtml(local.kind || "?")}，`
+      + `${local.pages ? local.pages + " 页，" : ""}${local.chars ?? 0} 字符）`,
     `<span class="muted">质量：${escapeHtml(qualityLine(local.quality))}</span>`
   ];
+  if(!local.ok && local.reason) localLines.push(`<b>未通过原因</b>：${escapeHtml(local.reason)}`);
   if(local.note) localLines.push(`<span class="muted">说明：${escapeHtml(local.note)}</span>`);
 
   let ocrLines;

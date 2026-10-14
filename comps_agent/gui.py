@@ -359,17 +359,17 @@ def _ocr_test(payload: dict) -> dict:
     use_cache = bool(payload.get("use_cache", True))
 
     raw = documents._read_document_raw(name, data)   # noqa: SLF001
+    local_ok, reason = documents.local_verdict(raw)
     quality = documents.text_quality(raw.text) if (raw.ok and raw.text) else None
-    local_ok = bool(quality and quality["readable"])
 
     out: dict = {
         "name": name,
         "bytes": len(data),
         "force": force,
         "use_cache": use_cache,
-        "local": {"ok": local_ok, "kind": raw.kind, "chars": raw.chars,
-                  "note": raw.note, "quality": quality,
-                  "text": _clip_text(raw.text)},
+        "local": {"ok": local_ok, "reason": reason, "kind": raw.kind,
+                  "chars": raw.chars, "pages": raw.pages, "note": raw.note,
+                  "quality": quality, "text": _clip_text(raw.text)},
         "ocr": None,
     }
 

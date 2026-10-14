@@ -482,6 +482,25 @@ def _read_document_raw(path: str | Path, data: bytes | None = None) -> DocText:
                        note=f"解析失败：{type(exc).__name__}: {exc}")
 
 
+def local_verdict(doc: DocText) -> tuple[bool, str]:
+    """本地解析结果能不能直接用 → ``(可用?, 不可用时的原因)``。
+
+    **判断只此一处**：生产链路（``read_document``）和诊断页面（GUI 的 OCR 测试页）
+    都调它。之前诊断页自己抄了一遍判定，结果只查字符不查内容，水印件照样被判"可用"，
+    和真实行为对不上——那种"两把尺子"的坑不能再踩。
+    """
+
+    if not doc.ok or not doc.text:
+        return False, doc.note or "解析失败"
+    quality = text_quality(doc.text)
+    if not quality["readable"]:
+        return False, f"解析质量过低（{quality['reason']}）"
+    plausible, why = text_plausibility(doc.text, doc.pages)
+    if not plausible:
+        return False, f"文字层内容存疑（{why}）"
+    return True, ""
+
+
 def read_document(path: str | Path, data: bytes | None = None) -> DocText:
     """读一个文件 → 纯文本；**解析结果先过可读性门槛**。
 
@@ -495,32 +514,22 @@ def read_document(path: str | Path, data: bytes | None = None) -> DocText:
     """
 
     doc = _read_document_raw(path, data)
-    quality = text_quality(doc.text) if (doc.ok and doc.text) else None
+    usable, reason = local_verdict(doc)
+    if usable:
+        return doc
 
-    # 本地结果能不能用，两道关：字符要干净，内容还得像正文。
-    # 第二道是后补的——扫描全能王那种 PDF 文字层里只有一行水印，字符干净得很，
-    # 只查字符的话会判"可用"，真正的报表内容一个字都进不来。
-    reject = ""
-    if quality is not None and quality["readable"]:
-        plausible, why = text_plausibility(doc.text, doc.pages)
-        if plausible:
-            return doc
-        # 措辞用"存疑"而不是"没有"：判据是启发式的，极短的正文也可能被命中。
-        reject = f"文字层内容存疑（{why}）"
-    elif quality is not None:
-        reject = f"解析质量过低（{quality['reason']}）"
-
-    # 本地没拿下：解析失败、乱码，或文字层里只有水印。交给远程 OCR。
+    # 本地没拿下：解析失败、乱码，或文字层里只有水印（扫描全能王那类）。交给远程 OCR。
     fallback, suffix = _try_ocr(path, data)
     if fallback is not None:
         return fallback
 
-    if quality is None:
+    if not doc.ok or not doc.text:
+        # 解析失败：原样保留抽取器给出的可操作说明（含"装 pypdf"那类建议）
         return DocText(name=doc.name, kind=doc.kind, text=doc.text, ok=doc.ok,
                        pages=doc.pages, note=(doc.note or "解析失败") + suffix)
     return DocText(
         name=doc.name, kind=doc.kind, text=doc.text, ok=False, pages=doc.pages,
-        note=(f"{reject}，已跳过：疑似扫描件、只有水印的扫描 PDF，或文件编码不对。"
+        note=(f"{reason}，已跳过：疑似扫描件、只有水印的扫描 PDF，或文件编码不对。"
               "请改用文字版 / OCR 版，或 PDF 装上 pypdf 后重新入库"
               "（uv pip install --python .venv/bin/python pypdf）") + suffix,
     )
