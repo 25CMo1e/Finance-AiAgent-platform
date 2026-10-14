@@ -181,7 +181,7 @@ def health(timeout: float = 5.0) -> dict:
         return {"ok": False, "note": f"{type(exc).__name__}: {exc}"}
 
 
-_SIG: dict = {"at": 0.0, "value": ""}
+_SIG: dict = {"at": 0.0, "url": "", "value": ""}
 
 
 def signature(max_age: float = 900.0) -> str:
@@ -194,14 +194,15 @@ def signature(max_age: float = 900.0) -> str:
     if not cfg["url"]:
         return "ocr:off"
     now = time.time()
-    if _SIG["value"] and now - _SIG["at"] < max_age:
+    # 缓存要按地址区分：同一个进程里换服务端（换端口 / 换机器）不能沿用上一个的签名。
+    if _SIG["value"] and _SIG["url"] == cfg["url"] and now - _SIG["at"] < max_age:
         return str(_SIG["value"])
     info = health(timeout=3.0)
     if info.get("ok"):
         value = f"ocr:{info.get('engine', '?')}@{info.get('engine_version', '?')}"
     else:
         value = "ocr:unreachable"
-    _SIG.update(at=now, value=value)
+    _SIG.update(at=now, url=cfg["url"], value=value)
     return value
 
 
