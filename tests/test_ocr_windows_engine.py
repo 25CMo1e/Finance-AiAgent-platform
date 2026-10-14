@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import types
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from windows_ocr.app import engines
@@ -46,6 +48,73 @@ class TestDisabledModulesParsing(unittest.TestCase):
     def test_empty_when_unset(self) -> None:
         with mock.patch.dict(os.environ, {"COMPS_OCR_DISABLE": ""}):
             self.assertEqual(engines.disabled_modules(), [])
+
+
+class _FakeDoc:
+    """假的 PyMuPDF 文档，只够验证裁剪逻辑。"""
+
+    def __init__(self, page_count: int) -> None:
+        self.page_count = page_count
+        self.closed = False
+
+    def insert_pdf(self, doc, from_page: int = 0, to_page: int = 0) -> None:
+        self.copied = (from_page, to_page)
+
+    def save(self, path: str) -> None:
+        Path(path).write_bytes(b"%PDF-1.4 clipped")
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _fake_fitz(page_count: int) -> types.ModuleType:
+    module = types.ModuleType("fitz")
+    module.open = lambda path=None: _FakeDoc(page_count)
+    return module
+
+
+class TestPageLimit(unittest.TestCase):
+    """页数上限必须真的执行。
+
+    真实漏洞：Paddle 引擎收了 max_pages 却没用，PaddleOCR 的 predict 会处理整份 PDF，
+    于是 100 页的文件会一路跑到底——既超出客户端的时间预算，也白占显存。
+    """
+
+    def _src(self, name: str = "doc.pdf") -> str:
+        path = Path(tempfile.mkdtemp(prefix="pagelimit-")) / name
+        path.write_bytes(b"%PDF-1.4 original")
+        return str(path)
+
+    def test_slices_when_over_the_cap(self) -> None:
+        src = self._src()
+        with mock.patch.dict(sys.modules, {"fitz": _fake_fitz(120)}):
+            path, truncated = engines._limit_pdf_pages(src, 50)  # noqa: SLF001
+        self.assertTrue(truncated)
+        self.assertNotEqual(path, src)
+        self.assertTrue(Path(path).exists(), "裁剪结果应当落盘")
+        Path(path).unlink()
+
+    def test_keeps_original_when_within_the_cap(self) -> None:
+        src = self._src()
+        with mock.patch.dict(sys.modules, {"fitz": _fake_fitz(10)}):
+            path, truncated = engines._limit_pdf_pages(src, 50)  # noqa: SLF001
+        self.assertFalse(truncated)
+        self.assertEqual(path, src)
+
+    def test_without_pymupdf_it_warns_and_keeps_the_original(self) -> None:
+        """宁可慢，也不要静默截断（用户在服务端日志里能看到告警）。"""
+
+        src = self._src()
+        with mock.patch.dict(sys.modules, {"fitz": None}):
+            path, truncated = engines._limit_pdf_pages(src, 50)  # noqa: SLF001
+        self.assertFalse(truncated)
+        self.assertEqual(path, src)
+
+    def test_non_pdf_is_left_alone(self) -> None:
+        src = self._src("photo.png")
+        path, truncated = engines._limit_pdf_pages(src, 50)  # noqa: SLF001
+        self.assertFalse(truncated)
+        self.assertEqual(path, src)
 
 
 class TestPipelineConstruction(unittest.TestCase):

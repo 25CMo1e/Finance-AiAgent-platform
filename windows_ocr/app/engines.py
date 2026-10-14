@@ -123,6 +123,46 @@ def _render_pdf_pages(path: str, dpi: int, max_pages: int) -> list[bytes]:
     return out
 
 
+def _limit_pdf_pages(path: str, max_pages: int) -> tuple[str, bool]:
+    """按页数上限裁剪 PDF → ``(要处理的路径, 是否发生了截断)``。
+
+    PaddleOCR 的 ``predict`` 会处理**整份** PDF，不受 ``max_pages`` 约束——不裁的话
+    100 页的文件会一路跑到底：既超出客户端的时间预算，也白占显存。裁剪需要 PyMuPDF；
+    没有它时按原文件处理并打印告警（宁可慢，也别静默截断）。
+    """
+
+    if max_pages <= 0 or not path.lower().endswith(".pdf"):
+        return path, False
+    try:
+        import fitz  # PyMuPDF
+    except ImportError:
+        print("[engine] 没有 PyMuPDF，无法按页数上限裁剪")
+        return path, False
+    try:
+        doc = fitz.open(path)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[engine] 打开 PDF 失败，按原文件处理：{type(exc).__name__}: {exc}")
+        return path, False
+    try:
+        if doc.page_count <= max_pages:
+            return path, False
+        out = fitz.open()
+        try:
+            out.insert_pdf(doc, from_page=0, to_page=max_pages - 1)
+            fd, clipped = tempfile.mkstemp(suffix=".pdf")
+            os.close(fd)
+            out.save(clipped)
+            print(f"[engine] 共 {doc.page_count} 页，按上限只解析前 {max_pages} 页")
+            return clipped, True
+        finally:
+            out.close()
+    except Exception as exc:  # noqa: BLE001
+        print(f"[engine] 裁剪页数失败，按原文件处理：{type(exc).__name__}: {exc}")
+        return path, False
+    finally:
+        doc.close()
+
+
 # --------------------------------------------------------------------------- #
 # PaddleOCR 3.x / PP-StructureV3
 # --------------------------------------------------------------------------- #
@@ -197,15 +237,22 @@ class PaddleStructureEngine(Engine):
 
     def run(self, filename: str, data: bytes, dpi: int, max_pages: int) -> tuple[str, dict]:
         pipeline = self._ensure()
-        src = _write_temp(filename, data)
+        original = _write_temp(filename, data)
+        limited = original
         out_dir = tempfile.mkdtemp(prefix="ppstructure_")
         try:
-            result = pipeline.predict(input=src)
+            limited, truncated = _limit_pdf_pages(original, max_pages)
+            result = pipeline.predict(input=limited)
             markdown = _collect_paddle_markdown(result, out_dir)
-            pages = _count_paddle_pages(result, markdown)
-            return markdown, {"pages": pages, "dpi": dpi, "max_pages": max_pages}
+            meta = {"pages": _count_paddle_pages(result, markdown), "dpi": dpi,
+                    "max_pages": max_pages}
+            if truncated:
+                meta["truncated"] = True
+            return markdown, meta
         finally:
-            _safe_unlink(src)
+            _safe_unlink(original)
+            if limited != original:
+                _safe_unlink(limited)
             shutil.rmtree(out_dir, ignore_errors=True)
 
 

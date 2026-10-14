@@ -71,6 +71,16 @@ class OcrResult:
 # --------------------------------------------------------------------------- #
 
 
+# 超时预算：默认值必须跟页数走。固定 300 秒和 50 页的上限自相矛盾——
+# 按实测约 6 秒/页，50 页光推理就要 300 秒，再算上上传必然超时。
+PER_PAGE_BUDGET = 12.0     # 秒/页，给实测值留一倍余量
+UPLOAD_BUDGET = 120.0      # 上传 + 排队
+
+
+def _budget_for(max_pages: int) -> float:
+    return max(300.0, max_pages * PER_PAGE_BUDGET + UPLOAD_BUDGET)
+
+
 def _num(name: str, default: float) -> float:
     raw = (os.environ.get(name) or "").strip()
     if not raw:
@@ -83,12 +93,13 @@ def _num(name: str, default: float) -> float:
 
 def _config() -> dict:
     llm._load_dotenv()  # noqa: SLF001 - 与项目其它模块共用一份 .env 加载
+    max_pages = int(_num("COMPS_OCR_MAX_PAGES", 50))
     return {
         "url": (os.environ.get("COMPS_OCR_URL") or "").strip().rstrip("/"),
         "token": (os.environ.get("COMPS_OCR_TOKEN") or "").strip(),
-        "timeout": _num("COMPS_OCR_TIMEOUT", 300.0),
+        "timeout": _num("COMPS_OCR_TIMEOUT", _budget_for(max_pages)),
         "dpi": int(_num("COMPS_OCR_DPI", 200)),
-        "max_pages": int(_num("COMPS_OCR_MAX_PAGES", 50)),
+        "max_pages": max_pages,
         "cache": Path(os.environ.get("COMPS_OCR_CACHE") or DEFAULT_CACHE),
         "allow_public": llm._flag("COMPS_OCR_ALLOW_PUBLIC"),  # noqa: SLF001
     }

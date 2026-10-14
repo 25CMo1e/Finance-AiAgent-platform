@@ -103,6 +103,25 @@ class TestOcrFallback(unittest.TestCase):
         call.assert_not_called()
 
 
+class TestTimeoutBudget(unittest.TestCase):
+    """默认预算必须跟页数上限走。
+
+    真实事故：固定 300 秒配 50 页的上限，按实测约 6 秒/页，50 页光推理就要 300 秒，
+    再加 23MB 上传必然超时——43 页的增资协议就是这么报"远程 OCR 不可用"的。
+    """
+
+    def test_budget_scales_with_page_cap(self) -> None:
+        self.assertGreater(ocr._budget_for(50), ocr._budget_for(5))
+
+    def test_budget_covers_measured_per_page_cost(self) -> None:
+        for pages in (10, 50, 200):
+            self.assertGreaterEqual(ocr._budget_for(pages), pages * 6.0,
+                                    f"{pages} 页的预算连实测推理耗时都不够")
+
+    def test_has_a_floor_for_tiny_documents(self) -> None:
+        self.assertGreaterEqual(ocr._budget_for(1), 300.0)
+
+
 class TestSignatureStability(unittest.TestCase):
     """解析器指纹不能随「Windows 在不在线」抖动。
 

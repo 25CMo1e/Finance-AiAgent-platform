@@ -949,9 +949,14 @@ async function ocrRun(){
   ocrLog([`读取 ${ocrFile.name}（${fmtSize(ocrFile.size)}）…`]);
   const ctrl = new AbortController();
   const guard = setTimeout(()=> ctrl.abort(), 20 * 60 * 1000);
+  let waited = 0;
+  const ticker = setInterval(()=>{
+    waited += 1;
+    ocrLog([`正在解析…已等待 ${waited} 秒。扫描件每页约 6 秒，几十页的文件要几分钟，请勿关闭页面。`]);
+  }, 1000);
   try{
     const data = await fileToB64(ocrFile);
-    ocrLog(["已提交，等待本地解析与远程 OCR（扫描件每页都要跑一次，可能数十秒到几分钟）…"]);
+    ocrLog(["已提交，等待本地解析与远程 OCR…"]);
     const res = await api("/api/ocr/test", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
@@ -973,6 +978,7 @@ async function ocrRun(){
   }catch(err){
     ocrLog([`失败：${err.name === "AbortError" ? "等待超过 20 分钟，已放弃" : err.message}`]);
   }finally{
+    clearInterval(ticker);
     clearTimeout(guard);
     ocrBusy = false; btn.disabled = false; btn.textContent = "开始解析";
   }
