@@ -172,6 +172,144 @@ def _limit_pdf_pages(path: str, max_pages: int) -> tuple[str, bool]:
 
 
 # --------------------------------------------------------------------------- #
+# 流水线之前：把横躺的页面转正
+# --------------------------------------------------------------------------- #
+
+# 为什么必须在流水线**之前**做：实测 PP-StructureV3 内部的方向模块会工作
+# （180° 倒置的正文页，41 行里只有 3 个标点不同，其余逐字读对），但它纠正后的
+# 坐标系没有传给表格结构那一步——横躺页上的表格表头会整列错位（「序号」跑到第 7 列）。
+# 只要"原始朝向"是正的，表头就是对的。
+# COMPS_OCR_ORIENT=0 可关闭这一层。
+
+
+class _Orient:
+    """用 DocImgOrientationClassification 逐页判角度，把歪的页重建成正的。"""
+
+    PROBE_DPI = 100          # 判角度用的低分辨率，够用且快
+
+    def __init__(self) -> None:
+        self._model = None
+        self._fitz = None
+        self._tmp = None
+        self._tried = False
+
+    def enabled(self) -> bool:
+        raw = (os.environ.get("COMPS_OCR_ORIENT") or "1").strip().lower()
+        return raw not in ("0", "false", "no", "off")
+
+    def _ensure(self) -> bool:
+        """懒加载 PyMuPDF 与方向模型；任何一步失败都只是"这一层不生效"。"""
+
+        if self._tried:
+            return self._model is not None
+        self._tried = True
+        try:
+            import pymupdf
+            self._fitz = pymupdf
+        except ImportError:
+            try:
+                import fitz as pymupdf
+                self._fitz = pymupdf
+            except ImportError:
+                print("[orient] 没有 PyMuPDF，跳过转正")
+                return False
+        try:
+            from paddleocr import DocImgOrientationClassification
+
+            self._model = DocImgOrientationClassification()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[orient] 方向模型不可用（{type(exc).__name__}: {exc}），跳过转正")
+            return False
+        fd, path = tempfile.mkstemp(suffix=".png")
+        os.close(fd)
+        self._tmp = path
+        return True
+
+    def _angle(self, png: bytes) -> int:
+        """这一页当前旋转了多少度（0/90/180/270）；判不出来返回 -1。
+
+        注意必须传**文件路径**：predict 的参数是可迭代的，直接给 bytes 会被当成
+        "一批输入"逐字节跑（实测踩过，输出直接爆掉）。
+        """
+
+        try:
+            with open(self._tmp, "wb") as fh:
+                fh.write(png)
+            results = self._model.predict(self._tmp)
+        except Exception:  # noqa: BLE001
+            return -1
+        if not isinstance(results, (list, tuple)):
+            results = list(results)
+        if not results:
+            return -1
+        data = getattr(results[0], "json", None) or {}
+        names = (data.get("res") or {}).get("label_names") or []
+        try:
+            return int(str(names[0]))
+        except (IndexError, ValueError):
+            return -1
+
+    def _upright(self, page, angle: int, zoom: float):
+        """按角度转正，并自检：转完再判一次，确认模型说的是 0。"""
+
+        fitz = self._fitz
+        for correction in ((360 - angle) % 360, angle):
+            if not correction:
+                continue
+            pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom).prerotate(correction),
+                                  alpha=False)
+            if self._angle(pix.tobytes("png")) == 0:
+                return pix
+        print(f"[orient] 第 {page.number + 1} 页两个方向都试过仍判不出 0，保留原样")
+        return page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
+
+    def apply(self, path: str, dpi: int) -> tuple[str, list[int]]:
+        """把歪的页转正 → ``(要处理的文件路径, 被转正的页码)``。
+
+        没有歪页时**原样返回**，一点开销都不多花。有歪页时重建一份 PDF：正的页原样
+        拷进去（保留原始画质），歪的页用转正后的位图替换。
+        """
+
+        if not self.enabled() or not self._ensure():
+            return path, []
+        fitz = self._fitz
+        src = fitz.open(path)
+        try:
+            probe = fitz.Matrix(self.PROBE_DPI / 72.0, self.PROBE_DPI / 72.0)
+            bad: dict[int, int] = {}
+            for index, page in enumerate(src):
+                angle = self._angle(page.get_pixmap(matrix=probe, alpha=False).tobytes("png"))
+                if angle > 0:
+                    bad[index] = angle
+            if not bad:
+                return path, []
+            pages = [i + 1 for i in bad]
+            print(f"[orient] 第 {pages} 页检测到旋转 {list(bad.values())}°，转正后重建")
+            out = fitz.open()
+            try:
+                zoom = dpi / 72.0
+                for index, page in enumerate(src):
+                    if index not in bad:
+                        out.insert_pdf(src, from_page=index, to_page=index)
+                        continue
+                    pix = self._upright(page, bad[index], zoom)
+                    rect = fitz.Rect(0, 0, pix.width, pix.height)
+                    out.new_page(width=pix.width, height=pix.height).insert_image(
+                        rect, stream=pix.tobytes("png"))
+                fd, dst = tempfile.mkstemp(suffix=".pdf")
+                os.close(fd)
+                out.save(dst)
+            finally:
+                out.close()
+            return dst, pages
+        finally:
+            src.close()
+
+
+_ORIENT = _Orient()
+
+
+# --------------------------------------------------------------------------- #
 # PaddleOCR 3.x / PP-StructureV3
 # --------------------------------------------------------------------------- #
 
@@ -249,20 +387,24 @@ class PaddleStructureEngine(Engine):
         pipeline = self._ensure()
         original = _write_temp(filename, data)
         limited = original
+        oriented = ""
         out_dir = tempfile.mkdtemp(prefix="ppstructure_")
         try:
             limited, truncated = _limit_pdf_pages(original, max_pages)
-            result = pipeline.predict(input=limited)
+            oriented, rotated_pages = _ORIENT.apply(limited, dpi)
+            result = pipeline.predict(input=oriented or limited)
             markdown = _collect_paddle_markdown(result, out_dir)
             meta = {"pages": _count_paddle_pages(result, markdown), "dpi": dpi,
                     "max_pages": max_pages}
             if truncated:
                 meta["truncated"] = True
+            if rotated_pages:
+                meta["rotated_pages"] = rotated_pages
             return markdown, meta
         finally:
+            for extra in {limited, oriented} - {original, ""}:
+                _safe_unlink(extra)
             _safe_unlink(original)
-            if limited != original:
-                _safe_unlink(limited)
             shutil.rmtree(out_dir, ignore_errors=True)
 
 

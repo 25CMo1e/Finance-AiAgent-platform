@@ -42,6 +42,135 @@ def _fake_paddleocr(record: list, fail_on_kwargs: bool = False,
     return module
 
 
+# 注意：这几个名字都带 _O 前缀。文件后半段还有一套给"页数裁剪"用的同名假件
+# （_FakeDoc 等），Python 里后定义的会覆盖先定义的，撞名时的症状是
+# "假模块行为完全不对"，很难看懂。所以两套假件刻意用不同前缀。
+class _OPix:
+    def __init__(self, tag: bytes = b"upright") -> None:
+        self.width, self.height, self.tag = 595, 842, tag
+
+    def tobytes(self, fmt: str) -> bytes:
+        return self.tag
+
+
+class _OMatrix:
+    def __init__(self, a: float = 1, b: float = 1) -> None:
+        self.rot = 0
+
+    def prerotate(self, deg: int):
+        self.rot = deg
+        return self
+
+
+class _OPage:
+    def __init__(self, number: int, angle: int) -> None:
+        self.number, self.angle = number, angle
+
+    def get_pixmap(self, matrix=None, alpha=False) -> _OPix:
+        """把"页面的固有角度 + 本次请求的旋转"合起来算：合起来是 0 就算正。"""
+
+        turned = (self.angle + getattr(matrix, "rot", 0)) % 360
+        return _OPix(b"upright" if turned == 0 else b"tilted")
+
+
+class _ODoc:
+    def __init__(self, angles: tuple[int, ...]) -> None:
+        self._pages = [_OPage(i, a) for i, a in enumerate(angles)]
+
+    def __iter__(self):
+        return iter(self._pages)
+
+    def __getitem__(self, i):
+        return self._pages[i]
+
+    def close(self) -> None:
+        pass
+
+    def insert_pdf(self, src, from_page=0, to_page=0) -> None:
+        self.copied = (from_page, to_page)
+
+    def new_page(self, width=0, height=0):
+        class _NP:
+            def insert_image(self, rect, stream=None):
+                self.stream = stream
+
+        return _NP()
+
+    def save(self, path: str) -> None:
+        Path(path).write_bytes(b"%PDF-1.4 rebuilt")
+
+
+def _fake_pymupdf(angles: tuple[int, ...]) -> types.ModuleType:
+    """假 PyMuPDF（用于方向转正那一层）。见上面 _OPix 处的重名说明。"""
+
+    module = types.ModuleType("pymupdf")
+    module.open = lambda path=None: _ODoc(angles)
+    module.Matrix = _OMatrix
+    module.Rect = lambda *a: None
+    return module
+
+
+def _fake_orientation_classifier() -> type:
+    """假的方向分类模型：读 pixmap 的 tag，upright 判 0，其余判 90。"""
+
+    class _Result:
+        def __init__(self, label: int) -> None:
+            self.json = {"res": {"label_names": [label], "scores": [0.9]}}
+
+    class _Classifier:
+        def predict(self, path):
+            data = Path(path).read_bytes()
+            return [_Result(0 if data == b"upright" else 90)]
+
+    return _Classifier
+
+
+class TestPageOrientation(unittest.TestCase):
+    """送进流水线之前先把横躺的页转正。
+
+    实测病灶：PP-StructureV3 内部的方向模块会工作（180° 倒置的正文页能逐字读对），
+    但它纠正后的坐标系没有传给表格结构那一步——横躺页上的表格表头会整列错位。
+    只要"原始朝向"是正的，表头就是对的。
+    """
+
+    def _apply(self, angles: tuple[int, ...], env: dict | None = None):
+        module = types.ModuleType("paddleocr")
+        module.DocImgOrientationClassification = _fake_orientation_classifier()
+        with mock.patch.dict(sys.modules, {"pymupdf": _fake_pymupdf(angles),
+                                           "paddleocr": module}), \
+                mock.patch.dict(os.environ, env or {"COMPS_OCR_ORIENT": "1"}, clear=False):
+            return engines._Orient().apply("C:/fake.pdf", 200)  # noqa: SLF001
+
+    def test_upright_document_is_left_alone(self) -> None:
+        """没有歪页时原样返回，不多花一点开销。"""
+
+        path, pages = self._apply((0, 0, 0))
+        self.assertEqual(path, "C:/fake.pdf")
+        self.assertEqual(pages, [])
+
+    def test_rotated_page_triggers_a_rebuild(self) -> None:
+        path, pages = self._apply((0, 90, 0))
+        self.assertEqual(pages, [2], "应报出第 2 页（1 起算）")
+        self.assertNotEqual(path, "C:/fake.pdf")
+        self.assertTrue(Path(path).exists())
+        Path(path).unlink()
+
+    def test_can_be_switched_off(self) -> None:
+        path, pages = self._apply((0, 90), {"COMPS_OCR_ORIENT": "0"})
+        self.assertEqual(path, "C:/fake.pdf")
+        self.assertEqual(pages, [])
+
+    def test_missing_model_is_harmless(self) -> None:
+        """方向模型不可用时只是"这一层不生效"，不能影响 OCR 本身。"""
+
+        with mock.patch.dict(sys.modules, {"pymupdf": _fake_pymupdf((0, 90)),
+                                           "paddleocr": None}), \
+                mock.patch.dict(os.environ, {"COMPS_OCR_ORIENT": "1"}, clear=False):
+            path, pages = engines._Orient().apply("C:/fake.pdf", 200)  # noqa: SLF001
+        self.assertEqual(path, "C:/fake.pdf")
+        self.assertEqual(pages, [])
+
+
 class TestDisabledModulesParsing(unittest.TestCase):
     def test_splits_and_drops_unknown_names(self) -> None:
         raw = " formula , chart ，seal, 没这个 "
