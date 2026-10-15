@@ -188,6 +188,12 @@ class _Orient:
 
     PROBE_DPI = 100          # 判角度用的低分辨率，够用且快
 
+    # 流水线渲染 PDF 用的固定 DPI（实测推出来的：2339 点的页 → 4678 像素）。
+    # 重建页时要按它反推页面尺寸，让流水线渲染出来的光栅和我们的像素**1:1**——
+    # 实测渲染比例接近 1:1 时识别正确（1.00x / 1.20x 都对），而 4 倍放大或
+    # 0.54 倍缩小都会让表格列序错位。
+    PIPELINE_PDF_DPI = 144
+
     def __init__(self) -> None:
         self._model = None
         self._fitz = None
@@ -279,17 +285,11 @@ class _Orient:
         try:
             probe = fitz.Matrix(self.PROBE_DPI / 72.0, self.PROBE_DPI / 72.0)
             bad: dict[int, int] = {}
-            angles: list[int] = []
             for index, page in enumerate(src):
                 angle = self._angle(page.get_pixmap(matrix=probe, alpha=False).tobytes("png"))
-                angles.append(angle)
                 if angle > 0:
                     bad[index] = angle
             spent = time.time() - started
-            # 逐页把判定结果打出来——判断得准不准，看这一行就知道。
-            # 位置就是页码（从第 1 页起），? 表示这一页没判出来。
-            shown = " ".join("?" if a < 0 else str(a) for a in angles)
-            print(f"[orient] 逐页角度（按页序，第1页起）: {shown}")
             if not bad:
                 print(f"[orient] 逐页判完 {len(src)} 页，都是正的（耗时 {spent:.1f}s）")
                 return path, []
@@ -304,11 +304,12 @@ class _Orient:
                         out.insert_pdf(src, from_page=index, to_page=index)
                         continue
                     pix = self._upright(page, bad[index], zoom)
-                    # 页面尺寸的单位是**点**（1/72 英寸），不是像素：像素数要除以
-                    # 渲染倍率才是真实物理尺寸。直接拿像素当点会让页面放大 zoom 倍
-                    # （实测 A4 变成 A2），流水线再渲染就超出它的 4000px 上限、
-                    # 被强制降采样，那一页的精度和尺度都跟别的页对不上。
-                    w_pt, h_pt = pix.width / zoom, pix.height / zoom
+                    # 页面尺寸的单位是**点**（1/72 英寸）。这里不是写"真实物理尺寸"，
+                    # 而是刻意按流水线的固定 DPI 反推：让它渲染出来的光栅正好等于
+                    # 我们这一步的像素（1:1，不重采样）。按真实尺寸写会让流水线把
+                    # 页面缩到 0.5 倍左右——那正是原报告那一页出错的比例。
+                    scale = 72.0 / self.PIPELINE_PDF_DPI
+                    w_pt, h_pt = pix.width * scale, pix.height * scale
                     rect = fitz.Rect(0, 0, w_pt, h_pt)
                     out.new_page(width=w_pt, height=h_pt).insert_image(
                         rect, stream=pix.tobytes("png"))
