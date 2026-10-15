@@ -32,7 +32,12 @@ from typing import Optional
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
 
+from . import paddlex_fix
 from .engines import EngineError, build_engine, sniff_kind
+
+# 多表格单元格错配的上游修复（PaddleX PR #4756，未被合并）。
+# 放在所有推理相关的构造之前——补丁必须早于流水线建立。
+print(f"[paddlex-fix] {paddlex_fix.apply()}")
 
 SERVICE_VERSION = "0.1.0"
 MAX_UPLOAD_MB = int(os.environ.get("COMPS_OCR_MAX_UPLOAD_MB", "80"))

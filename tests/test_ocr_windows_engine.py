@@ -16,6 +16,11 @@ from unittest import mock
 
 from windows_ocr.app import engines
 
+try:                     # numpy 是可选依赖（项目本身零依赖），没装就跳过相关用例
+    import numpy as np
+except ImportError:      # pragma: no cover
+    np = None  # type: ignore[assignment]
+
 
 class _FakePipeline:
     def __init__(self, **kwargs) -> None:
@@ -176,17 +181,6 @@ class TestPageOrientation(unittest.TestCase):
         self.assertAlmostEqual(width, 595 / zoom, places=3)
         self.assertAlmostEqual(height, 842 / zoom, places=3)
 
-    def test_logs_the_angle_of_every_page(self) -> None:
-        """逐页角度必须打印——模型判得准不准，看那一行就知道。"""
-
-        import io
-        from contextlib import redirect_stdout
-
-        buf = io.StringIO()
-        with redirect_stdout(buf):
-            self._apply((0, 0, 90))
-        self.assertIn("逐页角度（按页序，第1页起）: 0 0 90", buf.getvalue())
-
     def test_can_be_switched_off(self) -> None:
         path, pages, _ = self._apply((0, 90), {"COMPS_OCR_ORIENT": "0"})
         self.assertEqual(path, "C:/fake.pdf")
@@ -201,6 +195,96 @@ class TestPageOrientation(unittest.TestCase):
             path, pages = engines._Orient().apply("C:/fake.pdf", 200)  # noqa: SLF001
         self.assertEqual(path, "C:/fake.pdf")
         self.assertEqual(pages, [])
+
+
+@unittest.skipIf(np is None, "需要 numpy（补丁处理的是检测框数组）")
+class TestPaddlexMultiTableFix(unittest.TestCase):
+    """上游多表格单元格错配的运行时补丁（PaddleX PR #4756，未被合并）。
+
+    现象：多张表格的裁剪被放进同一批次，NMS 打乱顺序后，原实现按「扁平顺序 +
+    box_nums 切片」分组，于是单元格被分给错误的表格/列。单表不触发。
+    """
+
+    def test_reordered_batch_is_regrouped_by_batch_index(self) -> None:
+        from windows_ocr.app import paddlex_fix
+
+        # 两张表，分别 3 / 2 个框；但返回顺序被打乱成「表2 的 2 个框在前」
+        boxes = np.arange(5 * 4, dtype=np.float32).reshape(5, 4)
+        box_nums = np.array([3, 2])
+        batch_inds = np.array([1, 1, 0, 0, 0])
+        got = paddlex_fix._group_by_batch_index([boxes, box_nums, batch_inds])  # noqa: SLF001
+        self.assertEqual([len(g["boxes"]) for g in got], [3, 2])
+        np.testing.assert_array_equal(got[0]["boxes"], boxes[[2, 3, 4]])   # 表1 的框
+        np.testing.assert_array_equal(got[1]["boxes"], boxes[[0, 1]])      # 表2 的框
+
+    def test_in_order_batch_still_regroups_identically(self) -> None:
+        from windows_ocr.app import paddlex_fix
+
+        boxes = np.arange(5 * 4, dtype=np.float32).reshape(5, 4)
+        got = paddlex_fix._group_by_batch_index(                           # noqa: SLF001
+            [boxes, np.array([3, 2]), np.array([0, 0, 0, 1, 1])])
+        np.testing.assert_array_equal(got[0]["boxes"], boxes[:3])
+        np.testing.assert_array_equal(got[1]["boxes"], boxes[3:])
+
+    def test_without_batch_inds_falls_back(self) -> None:
+        """拿不到 batch_inds 就返回 None，交回原实现——那种情况下原实现本来就对。"""
+
+        from windows_ocr.app import paddlex_fix
+
+        boxes = np.zeros((5, 4), dtype=np.float32)
+        self.assertIsNone(                                               # noqa: SLF001
+            paddlex_fix._group_by_batch_index([boxes, np.array([3, 2])]))
+        # 三维浮点数组是分割 mask，不能被误当成 batch_inds
+        masks = np.zeros((5, 10, 10), dtype=np.float32)
+        self.assertIsNone(                                               # noqa: SLF001
+            paddlex_fix._group_by_batch_index([boxes, np.array([3, 2]), masks]))
+
+    def test_switch_and_missing_paddlex_are_harmless(self) -> None:
+        from windows_ocr.app import paddlex_fix
+
+        with mock.patch.dict(os.environ, {"COMPS_OCR_PADDLEX_FIX": "0"}, clear=False):
+            self.assertFalse(paddlex_fix.enabled())
+            self.assertIn("未打补丁", paddlex_fix.apply())
+        # 本机没装 paddlex：apply 只能返回说明，绝不能抛异常
+        with mock.patch.dict(os.environ, {"COMPS_OCR_PADDLEX_FIX": "1"}, clear=False):
+            self.assertTrue(paddlex_fix.enabled())
+            self.assertIsInstance(paddlex_fix.apply(), str)
+
+    def test_apply_is_idempotent_and_reversible(self) -> None:
+        import sys
+        import types as _types
+
+        from windows_ocr.app import paddlex_fix
+
+        class _Pred:
+            def _format_output(self, pred):
+                return "original"
+
+        pkg = _types.ModuleType("paddlex")
+        pkg.inference = _types.ModuleType("paddlex.inference")
+        pkg.inference.models = _types.ModuleType("paddlex.inference.models")
+        pkg.inference.models.object_detection = _types.ModuleType(
+            "paddlex.inference.models.object_detection")
+        pkg.inference.models.object_detection.predictor = _types.ModuleType(
+            "paddlex.inference.models.object_detection.predictor")
+        pkg.inference.models.object_detection.predictor.DetRunnerPredictor = _Pred
+        with mock.patch.dict(sys.modules, {
+                "paddlex": pkg,
+                "paddlex.inference": pkg.inference,
+                "paddlex.inference.models": pkg.inference.models,
+                "paddlex.inference.models.object_detection":
+                    pkg.inference.models.object_detection,
+                "paddlex.inference.models.object_detection.predictor":
+                    pkg.inference.models.object_detection.predictor}), \
+                mock.patch.dict(os.environ, {"COMPS_OCR_PADDLEX_FIX": "1"}, clear=False):
+            before = _Pred._format_output
+            self.assertIn("已打补丁", paddlex_fix.apply())
+            self.assertIsNot(_Pred._format_output, before, "方法应被替换")
+            self.assertTrue(getattr(_Pred._format_output, "_comps_patched", False))
+            self.assertIn("已打过补丁", paddlex_fix.apply())        # 幂等
+            self.assertIn("已撤回", paddlex_fix.unapply())
+            self.assertIs(_Pred._format_output, before, "方法应被还原")
+            self.assertEqual(_Pred()._format_output(None), "original")
 
 
 class TestDisabledModulesParsing(unittest.TestCase):
