@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -273,6 +274,7 @@ class _Orient:
         if not self.enabled() or not self._ensure():
             return path, []
         fitz = self._fitz
+        started = time.time()
         src = fitz.open(path)
         try:
             probe = fitz.Matrix(self.PROBE_DPI / 72.0, self.PROBE_DPI / 72.0)
@@ -281,10 +283,13 @@ class _Orient:
                 angle = self._angle(page.get_pixmap(matrix=probe, alpha=False).tobytes("png"))
                 if angle > 0:
                     bad[index] = angle
+            spent = time.time() - started
             if not bad:
+                print(f"[orient] 逐页判完 {len(src)} 页，都是正的（耗时 {spent:.1f}s）")
                 return path, []
             pages = [i + 1 for i in bad]
-            print(f"[orient] 第 {pages} 页检测到旋转 {list(bad.values())}°，转正后重建")
+            print(f"[orient] 逐页判完 {len(src)} 页（耗时 {spent:.1f}s）："
+                  f"第 {pages} 页旋转 {list(bad.values())}°，转正后重建")
             out = fitz.open()
             try:
                 zoom = dpi / 72.0
