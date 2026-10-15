@@ -13,6 +13,7 @@ charts directly into the page instead of serving extra requests).
 from __future__ import annotations
 
 import html
+import html.parser
 import re
 from typing import Callable, Optional
 
@@ -254,3 +255,74 @@ def render(markdown_text: str, image_resolver: Optional[Callable[[str, str], str
 
     flush_para()
     return "\n".join(html_parts)
+
+
+# --------------------------------------------------------------------------- #
+# OCR 输出渲染
+# --------------------------------------------------------------------------- #
+
+# PaddleOCR 的 PP-StructureV3 把表格输出成 HTML <table>，而 ``render`` 只认 Markdown
+# 管道表——直接喂进去会把标签当正文转义掉，表格就变成一坨 <td> 文本。这里把 HTML 表格
+# 单独摘出来渲染，其余部分照旧。
+_RAW_TABLE = re.compile(r"<table\b.*?</table>", re.S | re.I)
+_WRAPPER_TAGS = re.compile(r"</?(?:html|body)\b[^>]*>", re.I)
+
+
+class _OcrSanitizer(html.parser.HTMLParser):
+    """只放行白名单标签，且属性只留 rowspan/colspan。
+
+    OCR 文本来自外部文档，里面的内容完全不可信（一份 PDF 里完全可以印着
+    ``<script>``）。这些 HTML 会被前端直接插进页面，所以必须先洗一遍。
+    """
+
+    KEEP = {"table", "thead", "tbody", "tfoot", "tr", "td", "th", "caption",
+            "p", "div", "span", "b", "strong", "i", "em", "u", "br", "hr",
+            "ul", "ol", "li", "sup", "sub", "code", "pre"}
+    KEEP_ATTRS = {"rowspan", "colspan"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs) -> None:
+        if tag not in self.KEEP:
+            return
+        kept = "".join(f' {k}="{html.escape(str(v or ""), quote=True)}"'
+                       for k, v in attrs if k in self.KEEP_ATTRS)
+        self.parts.append(f"<{tag}{kept}>")
+
+    def handle_startendtag(self, tag: str, attrs) -> None:
+        self.handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in self.KEEP:
+            self.parts.append(f"</{tag}>")
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(html.escape(data, quote=False))
+
+    def result(self) -> str:
+        return "".join(self.parts)
+
+
+def _sanitize_table(raw: str) -> str:
+    parser = _OcrSanitizer()
+    parser.feed(raw)
+    parser.close()
+    return parser.result()
+
+
+def render_ocr(text: str, image_resolver: Optional[Callable[[str, str], str]] = None) -> str:
+    """渲染 OCR 输出：Markdown 段落走 ``render``，HTML 表格洗白后原样嵌回。"""
+
+    text = _WRAPPER_TAGS.sub("", text or "")
+    parts: list[str] = []
+    pos = 0
+    for match in _RAW_TABLE.finditer(text):
+        if match.start() > pos:
+            parts.append(render(text[pos:match.start()], image_resolver))
+        parts.append('<div class="table-wrap">' + _sanitize_table(match.group(0)) + "</div>")
+        pos = match.end()
+    if pos < len(text):
+        parts.append(render(text[pos:], image_resolver))
+    return "\n".join(part for part in parts if part.strip())

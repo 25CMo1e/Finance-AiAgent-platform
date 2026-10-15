@@ -250,6 +250,13 @@
   .ocr-card .lines{font-size:12.5px;line-height:1.8;margin-top:4px}
   .ocr-opts{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-top:12px}
   .ocr-opts label{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+  .ocr-rendered{max-height:38vh;overflow:auto;font-size:13px;line-height:1.7}
+  .ocr-rendered table{border-collapse:collapse;width:100%;font-size:12.5px}
+  .ocr-rendered th,.ocr-rendered td{border:1px solid var(--line);padding:6px 9px;vertical-align:top}
+  .ocr-rendered thead th{background:var(--code);font-weight:650;white-space:nowrap}
+  .ocr-rendered tbody tr:nth-child(even){background:color-mix(in srgb,var(--code) 45%,transparent)}
+  .seg{display:flex;gap:4px}
+  .seg button.active{background:var(--accent-soft);color:var(--accent);border-color:var(--accent)}
   .kb-cols{display:grid;grid-template-columns:388px minmax(0,1fr);gap:18px;align-items:start}
   @media (max-width:1080px){ .kb-cols{grid-template-columns:1fr} }
   .stack{display:flex;flex-direction:column;gap:14px;min-width:0}
@@ -593,9 +600,14 @@
         <h2 style="display:flex;align-items:center;gap:8px">
           <span>OCR 输出正文</span>
           <span class="muted" id="ocr-chars" style="font-weight:400;font-size:11.5px"></span>
-          <button id="ocr-copy" style="margin-left:auto;padding:5px 10px;font-size:12px">复制</button>
+          <span class="seg" style="margin-left:auto">
+            <button id="ocr-view-preview" class="active" style="padding:5px 10px;font-size:12px">预览</button>
+            <button id="ocr-view-raw" style="padding:5px 10px;font-size:12px">原文</button>
+            <button id="ocr-copy" style="padding:5px 10px;font-size:12px">复制</button>
+          </span>
         </h2>
-        <pre id="ocr-text" style="max-height:38vh;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:12.5px;line-height:1.65;margin:0"><span class="muted">（暂无）</span></pre>
+        <div id="ocr-rendered" class="ocr-rendered"><span class="muted">（暂无）</span></div>
+        <pre id="ocr-text" style="display:none;max-height:38vh;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:12.5px;line-height:1.65;margin:0"><span class="muted">（暂无）</span></pre>
       </section>
     </div>
   </div>
@@ -620,6 +632,7 @@ let ocrFile = null;       // OCR 测试页选中的文件
 let ocrState = null;      // /api/ocr/status 的最新结果
 let ocrResult = null;     // 最近一次 /api/ocr/test 的结果
 let ocrBusy = false;      // 解析进行中（防重复提交）
+let ocrView = "preview";  // OCR 正文的显示方式：preview（渲染）/ raw（原文）
 
 async function api(path, opts){
   const res = await fetch(path, opts);
@@ -890,7 +903,17 @@ function ocrInit(){
   $("ocr-clear").onclick = ()=>{ ocrSetFile(null); ocrLog([]); };
   $("ocr-refresh").onclick = ()=> refreshOcrStatus();
   $("ocr-copy").onclick = ()=> copyPre("ocr-text", "ocr-copy");
+  $("ocr-view-preview").onclick = ()=> ocrSetView("preview");
+  $("ocr-view-raw").onclick = ()=> ocrSetView("raw");
   $("ocr-local-copy").onclick = ()=> copyPre("ocr-local-text", "ocr-local-copy");
+}
+
+function ocrSetView(mode){
+  ocrView = mode === "raw" ? "raw" : "preview";
+  $("ocr-rendered").style.display = ocrView === "preview" ? "block" : "none";
+  $("ocr-text").style.display = ocrView === "raw" ? "block" : "none";
+  $("ocr-view-preview").classList.toggle("active", ocrView === "preview");
+  $("ocr-view-raw").classList.toggle("active", ocrView === "raw");
 }
 
 function ocrSetFile(f){
@@ -997,6 +1020,7 @@ function renderOcrResult(res){
     box.innerHTML = '<span class="muted">提交后这里会显示本地解析与远程 OCR 两边的结果。</span>';
     localPre.innerHTML = '<span class="muted">（暂无）</span>';
     pre.innerHTML = '<span class="muted">（暂无）</span>';
+    $("ocr-rendered").innerHTML = '<span class="muted">（暂无）</span>';
     localChars.textContent = "";
     chars.textContent = "";
     return;
@@ -1035,8 +1059,12 @@ function renderOcrResult(res){
     : '<span class="muted">（本地解析没有产出任何文本 —— 扫描件、纯图片 PDF 或编码完全对不上的文件都是这样）</span>';
   localChars.textContent = localText ? `${localText.length} 字符` : "";
 
+  $("ocr-rendered").innerHTML = (ocr.ok && ocr.html)
+    ? ocr.html
+    : '<span class="muted">（没有 OCR 正文）</span>';
   pre.textContent = (ocr.ok && ocr.text) ? ocr.text : "（没有 OCR 正文）";
   chars.textContent = (ocr.ok && ocr.chars) ? `${ocr.chars} 字符` : "";
+  ocrSetView(ocrView);
 }
 
 async function copyPre(preId, btnId){

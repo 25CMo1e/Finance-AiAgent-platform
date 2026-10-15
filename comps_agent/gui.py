@@ -400,6 +400,7 @@ def _ocr_test(payload: dict) -> dict:
         "cached": result.cached,
         "quality": documents.text_quality(result.text),
         "text": result.text,
+        "html": mdrender.render_ocr(result.text),
     }
     return out
 
