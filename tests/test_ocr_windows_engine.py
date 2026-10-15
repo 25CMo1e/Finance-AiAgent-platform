@@ -93,6 +93,8 @@ class _ODoc:
         self.copied = (from_page, to_page)
 
     def new_page(self, width=0, height=0):
+        self.page_size = (width, height)      # 记下来，供断言页面尺寸对不对
+
         class _NP:
             def insert_image(self, rect, stream=None):
                 self.stream = stream
@@ -103,11 +105,11 @@ class _ODoc:
         Path(path).write_bytes(b"%PDF-1.4 rebuilt")
 
 
-def _fake_pymupdf(angles: tuple[int, ...]) -> types.ModuleType:
+def _fake_pymupdf(angles: tuple[int, ...], doc=None) -> types.ModuleType:
     """假 PyMuPDF（用于方向转正那一层）。见上面 _OPix 处的重名说明。"""
 
     module = types.ModuleType("pymupdf")
-    module.open = lambda path=None: _ODoc(angles)
+    module.open = lambda path=None: doc if doc is not None else _ODoc(angles)
     module.Matrix = _OMatrix
     module.Rect = lambda *a: None
     return module
@@ -139,27 +141,43 @@ class TestPageOrientation(unittest.TestCase):
     def _apply(self, angles: tuple[int, ...], env: dict | None = None):
         module = types.ModuleType("paddleocr")
         module.DocImgOrientationClassification = _fake_orientation_classifier()
-        with mock.patch.dict(sys.modules, {"pymupdf": _fake_pymupdf(angles),
+        built = _ODoc(angles)
+        with mock.patch.dict(sys.modules, {"pymupdf": _fake_pymupdf(angles, built),
                                            "paddleocr": module}), \
                 mock.patch.dict(os.environ, env or {"COMPS_OCR_ORIENT": "1"}, clear=False):
-            return engines._Orient().apply("C:/fake.pdf", 200)  # noqa: SLF001
+            path, pages = engines._Orient().apply("C:/fake.pdf", 200)  # noqa: SLF001
+        return path, pages, built
 
     def test_upright_document_is_left_alone(self) -> None:
         """没有歪页时原样返回，不多花一点开销。"""
 
-        path, pages = self._apply((0, 0, 0))
+        path, pages, _ = self._apply((0, 0, 0))
         self.assertEqual(path, "C:/fake.pdf")
         self.assertEqual(pages, [])
 
     def test_rotated_page_triggers_a_rebuild(self) -> None:
-        path, pages = self._apply((0, 90, 0))
+        path, pages, _ = self._apply((0, 90, 0))
         self.assertEqual(pages, [2], "应报出第 2 页（1 起算）")
         self.assertNotEqual(path, "C:/fake.pdf")
         self.assertTrue(Path(path).exists())
         Path(path).unlink()
 
+    def test_rebuilt_page_uses_points_not_pixels(self) -> None:
+        """页面尺寸单位是点，不是像素。
+
+        真实事故：拿渲染出来的**像素数**当**点数**建页面，A4 被放大 2.78 倍成 A2，
+        流水线再渲染就超出它的 4000px 上限、被强制降采样（日志里那句
+        "Resized image size (4678x3306) exceeds max_side_limit of 4000"）。
+        """
+
+        _, _, doc = self._apply((0, 90))
+        width, height = doc.page_size
+        zoom = 200 / 72.0                     # 假 pixmap 固定 595x842
+        self.assertAlmostEqual(width, 595 / zoom, places=3)
+        self.assertAlmostEqual(height, 842 / zoom, places=3)
+
     def test_can_be_switched_off(self) -> None:
-        path, pages = self._apply((0, 90), {"COMPS_OCR_ORIENT": "0"})
+        path, pages, _ = self._apply((0, 90), {"COMPS_OCR_ORIENT": "0"})
         self.assertEqual(path, "C:/fake.pdf")
         self.assertEqual(pages, [])
 

@@ -298,8 +298,13 @@ class _Orient:
                         out.insert_pdf(src, from_page=index, to_page=index)
                         continue
                     pix = self._upright(page, bad[index], zoom)
-                    rect = fitz.Rect(0, 0, pix.width, pix.height)
-                    out.new_page(width=pix.width, height=pix.height).insert_image(
+                    # 页面尺寸的单位是**点**（1/72 英寸），不是像素：像素数要除以
+                    # 渲染倍率才是真实物理尺寸。直接拿像素当点会让页面放大 zoom 倍
+                    # （实测 A4 变成 A2），流水线再渲染就超出它的 4000px 上限、
+                    # 被强制降采样，那一页的精度和尺度都跟别的页对不上。
+                    w_pt, h_pt = pix.width / zoom, pix.height / zoom
+                    rect = fitz.Rect(0, 0, w_pt, h_pt)
+                    out.new_page(width=w_pt, height=h_pt).insert_image(
                         rect, stream=pix.tobytes("png"))
                 fd, dst = tempfile.mkstemp(suffix=".pdf")
                 os.close(fd)
