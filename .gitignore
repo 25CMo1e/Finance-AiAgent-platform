@@ -13,3 +13,4 @@ kb/
 models/
 .hf_cache/
 .paddlex/
+windows_ocr/probe_orientation.out.txt
