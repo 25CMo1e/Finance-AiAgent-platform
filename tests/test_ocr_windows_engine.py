@@ -25,12 +25,15 @@ class _FakePipeline:
         return []
 
 
-def _fake_paddleocr(record: list, fail_on_kwargs: bool = False) -> types.ModuleType:
+def _fake_paddleocr(record: list, fail_on_kwargs: bool = False,
+                    fail_error: Exception | None = None) -> types.ModuleType:
     module = types.ModuleType("paddleocr")
     module.__version__ = "3.7.0"
 
     def PPStructureV3(**kwargs):
         record.append(kwargs)
+        if kwargs and fail_error is not None:
+            raise fail_error
         if kwargs and fail_on_kwargs:
             raise TypeError("unexpected keyword argument")
         return _FakePipeline(**kwargs)
@@ -162,7 +165,8 @@ class TestPipelineConstruction(unittest.TestCase):
         record: list = []
         with mock.patch.dict(os.environ, {"COMPS_OCR_DISABLE": "formula,chart"}):
             engine = self._build(record)
-        self.assertEqual(record, [{"use_formula_recognition": False,
+        self.assertEqual(record, [{"use_doc_orientation_classify": True,
+                                   "use_formula_recognition": False,
                                    "use_chart_recognition": False}])
         self.assertEqual(engine.disabled, ["chart", "formula"])
 
@@ -172,15 +176,46 @@ class TestPipelineConstruction(unittest.TestCase):
         record: list = []
         with mock.patch.dict(os.environ, {"COMPS_OCR_DISABLE": "formula"}):
             engine = self._build(record, fail_on_kwargs=True)
-        self.assertEqual(record, [{"use_formula_recognition": False}, {}])
+        self.assertEqual(record, [{"use_doc_orientation_classify": True,
+                                   "use_formula_recognition": False}, {}])
         self.assertEqual(engine.disabled, [])
         self.assertIsInstance(engine._pipeline, _FakePipeline)  # noqa: SLF001
 
-    def test_plain_constructor_when_nothing_disabled(self) -> None:
+    def test_valueerror_is_tolerated_too(self) -> None:
+        """paddlex 对陌生参数抛的是 ValueError（不是 Python 原生的 TypeError）。
+
+        真实事故：只兜了 TypeError，于是 ``Unknown argument`` 直接把引擎带下去，
+        远程 OCR 整个不可用。
+        """
+
+        record: list = []
+        module = _fake_paddleocr(record, fail_error=ValueError(
+            "Unknown argument: use_doc_orientation_classify"))
+        with mock.patch.dict(sys.modules, {"paddleocr": module}), \
+                mock.patch.dict(os.environ, {"COMPS_OCR_DISABLE": ""}):
+            engine = engines.PaddleStructureEngine()
+            ok, why = engine.available()
+        self.assertTrue(ok, why)
+        self.assertEqual(record, [{"use_doc_orientation_classify": True}, {}])
+        self.assertIsInstance(engine._pipeline, _FakePipeline)  # noqa: SLF001
+
+    def test_page_orientation_is_on_by_default(self) -> None:
+        """整页方向分类默认打开。
+
+        它是把横躺的扫描页转正的那一环；关着的时候表格列序会按横躺的坐标算，
+        表头整列错位（实测：43 页协议里有一页整页旋转 90°）。
+        """
+
         record: list = []
         with mock.patch.dict(os.environ, {"COMPS_OCR_DISABLE": ""}):
             self._build(record)
-        self.assertEqual(record, [{}])
+        self.assertEqual(record, [{"use_doc_orientation_classify": True}])
+
+    def test_page_orientation_can_be_disabled_for_an_ab_test(self) -> None:
+        record: list = []
+        with mock.patch.dict(os.environ, {"COMPS_OCR_DISABLE": "orientation"}):
+            self._build(record)
+        self.assertFalse(record[-1]["use_doc_orientation_classify"])
 
     def test_constructor_failure_is_reported_as_engine_error(self) -> None:
         module = _fake_paddleocr([])

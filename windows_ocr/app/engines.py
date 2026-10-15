@@ -66,6 +66,14 @@ def disabled_modules() -> list[str]:
     return sorted(name for name in wanted if name in _MODULE_KWARGS)
 
 
+# 默认必须打开的开关。Paddle 这几个的默认值是 False，但对本项目是错的：
+# 整页方向分类（use_doc_orientation_classify）负责把横躺的扫描页转正。关着的时候，
+# 表格列序会按横躺的坐标去算——实测一份 43 页协议里有一页整页旋转 90°，表头 9 列
+# 全部错位；把那张图手动转正后，表头与原文列序一字不差。
+# 想关掉做对照：COMPS_OCR_DISABLE=orientation
+_DEFAULT_ENABLE = {"use_doc_orientation_classify": True}
+
+
 class EngineError(RuntimeError):
     """引擎不可用或推理失败；消息会原样回给调用方，所以要写人话。"""
 
@@ -208,21 +216,23 @@ class PaddleStructureEngine(Engine):
         return self._pipeline
 
     def _construct(self, paddleocr) -> tuple[object | None, Exception | None]:
-        """带子模块开关构造流水线；参数名对不上就退回默认，绝不让引擎起不来。"""
+        """带子模块开关构造流水线；参数不被接受就退回默认，绝不让引擎起不来。"""
 
+        kwargs = dict(_DEFAULT_ENABLE)
         wanted = disabled_modules()
-        if wanted:
-            kwargs = {_MODULE_KWARGS[name]: False for name in wanted}
-            try:
-                self.disabled = wanted
-                return paddleocr.PPStructureV3(**kwargs), None
-            except TypeError as exc:
-                # 不同小版本的开关名可能有出入：宁可全开，也不能起不来。
-                print(f"[engine] PPStructureV3 不认识 {sorted(kwargs)}，改用默认配置：{exc}")
-                self.disabled = []
-            except Exception as exc:  # noqa: BLE001 - OOM / 模型下载失败等
-                self.disabled = []
-                return None, exc
+        kwargs.update({_MODULE_KWARGS[name]: False for name in wanted})   # 显式禁用优先
+        try:
+            self.disabled = wanted
+            return paddleocr.PPStructureV3(**kwargs), None
+        except (TypeError, ValueError) as exc:
+            # 不同小版本对参数的处理不一样：paddlex 抛的是 ValueError（Unknown argument），
+            # Python 原生是 TypeError。两种都要兜住——一个可选开关失效，
+            # 绝不能让整条 OCR 链路失效（之前就是漏了 ValueError 把引擎搞挂的）。
+            print(f"[engine] 本机版本不接受 {sorted(kwargs)}，改用默认配置：{exc}")
+            self.disabled = []
+        except Exception as exc:  # noqa: BLE001 - OOM / 模型下载失败等
+            self.disabled = []
+            return None, exc
         try:
             return paddleocr.PPStructureV3(), None
         except Exception as exc:  # noqa: BLE001
