@@ -256,6 +256,41 @@ class PaddleStructureEngine(Engine):
             shutil.rmtree(out_dir, ignore_errors=True)
 
 
+_PAGE_KEYS = ("page_index", "page_id", "page_no", "page_number")
+
+
+def _item_page_index(item, fallback: int) -> int:
+    """尽量取出这一页在 PDF 里的真实页号；拿不到就退回序号。
+
+    顺序错乱是真实踩过的坑：源 PDF 页序正常（第 6 页是 1.1 定义、第 15 页是 12.2），
+    但整份输出里 1.1 跑到了 76% 的位置。所以每页都打上标记，顺序对不对一眼可见。
+    """
+
+    data = getattr(item, "json", None)
+    for source in (data.get("res") if isinstance(data, dict) else None, data, item):
+        if not isinstance(source, dict) and source is not item:
+            continue
+        for key in _PAGE_KEYS:
+            try:
+                value = source.get(key) if isinstance(source, dict) else getattr(source, key, None)
+            except Exception:  # noqa: BLE001
+                continue
+            if isinstance(value, int) and value >= 0:
+                return value + 1          # Paddle 这边按 0 起算
+    return fallback
+
+
+def _natural_key(path: Path) -> list:
+    """按文件名里的数字排，别用字典序。
+
+    ``sorted()`` 会把 ``page_10.md`` 排在 ``page_2.md`` 前面——页数一多，输出顺序就整个
+    错乱。这个坑以前埋在这儿，改用自然序。
+    """
+
+    return [int(part) if part.isdigit() else part
+            for part in re.split(r"(\d+)", path.name)]
+
+
 def _collect_paddle_markdown(result, out_dir: str) -> str:
     """从 PP-StructureV3 的结果对象里取 Markdown。
 
@@ -265,14 +300,17 @@ def _collect_paddle_markdown(result, out_dir: str) -> str:
     """
 
     chunks: list[str] = []
+    seen: list[int] = []
     items = result if isinstance(result, (list, tuple)) else [result]
-    for item in items:
+    for index, item in enumerate(items, start=1):
         text = _paddle_item_markdown(item)
         if text:
-            chunks.append(text)
+            page = _item_page_index(item, index)
+            seen.append(page)
+            chunks.append(f"<!-- page {page} -->\n{text}")
     joined = "\n\n".join(c.strip() for c in chunks if c and c.strip())
     if joined:
-        print(f"[engine] 结果对象直读成功，共 {len(chunks)} 段")
+        print(f"[engine] 结果对象直读成功，共 {len(chunks)} 段，页号 {seen[:25]}")
         return joined
 
     # 直读失败：让流水线把 Markdown 落盘，再把 .md 读回来。
@@ -283,11 +321,12 @@ def _collect_paddle_markdown(result, out_dir: str) -> str:
                 saver(save_path=out_dir)
             except Exception as exc:  # noqa: BLE001
                 print(f"[engine] save_to_markdown 失败：{type(exc).__name__}: {exc}")
-    md_files = sorted(Path(out_dir).rglob("*.md"))
+    md_files = sorted(Path(out_dir).rglob("*.md"), key=_natural_key)
     joined = "\n\n".join(p.read_text(encoding="utf-8", errors="ignore")
                          for p in md_files)
     if joined.strip():
-        print(f"[engine] 落盘读取成功，共 {len(md_files)} 个 .md")
+        print(f"[engine] 落盘读取成功，共 {len(md_files)} 个 .md，顺序 "
+              f"{[p.name for p in md_files][:20]}")
     return joined.strip()
 
 

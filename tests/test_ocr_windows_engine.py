@@ -117,6 +117,39 @@ class TestPageLimit(unittest.TestCase):
         self.assertEqual(path, src)
 
 
+class _Page:
+    """假的结果条目，带 Paddle 风格的 page_index。"""
+
+    def __init__(self, markdown: str, page: int | None = None) -> None:
+        self.markdown = markdown
+        self.json = {"page_index": page} if page is not None else {}
+
+
+class TestPageOrdering(unittest.TestCase):
+    """页序不能靠运气。
+
+    真实事故：源 PDF 页序正常（第 6 页是 1.1 定义、第 15 页是 12.2），但整份输出里
+    1.1 跑到了 76% 的位置。这里锁住两条：页号取真实值、每页打标记。
+    """
+
+    def test_natural_sort_beats_lexicographic(self) -> None:
+        names = ["x_page_1.md", "x_page_10.md", "x_page_2.md"]
+        got = [p.name for p in sorted(map(Path, names), key=engines._natural_key)]  # noqa: SLF001
+        self.assertEqual(got, ["x_page_1.md", "x_page_2.md", "x_page_10.md"],
+                         "字典序会把 page_10 排到 page_2 前面")
+
+    def test_page_index_prefers_the_real_page_number(self) -> None:
+        self.assertEqual(engines._item_page_index(_Page("x", 4), 1), 5)  # noqa: SLF001
+        self.assertEqual(engines._item_page_index(_Page("x"), 7), 7)     # noqa: SLF001
+
+    def test_every_page_gets_a_marker(self) -> None:
+        out = engines._collect_paddle_markdown(  # noqa: SLF001
+            [_Page("甲", 0), _Page("乙", 1)], tempfile.mkdtemp())
+        self.assertIn("<!-- page 1 -->", out)
+        self.assertIn("<!-- page 2 -->", out)
+        self.assertLess(out.index("page 1"), out.index("page 2"))
+
+
 class TestPipelineConstruction(unittest.TestCase):
     def _build(self, record: list, fail_on_kwargs: bool = False):
         module = _fake_paddleocr(record, fail_on_kwargs)
