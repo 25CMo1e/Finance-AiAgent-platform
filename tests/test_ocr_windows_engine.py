@@ -176,6 +176,17 @@ class TestPageOrientation(unittest.TestCase):
         self.assertAlmostEqual(width, 595 / zoom, places=3)
         self.assertAlmostEqual(height, 842 / zoom, places=3)
 
+    def test_logs_the_angle_of_every_page(self) -> None:
+        """逐页角度必须打印——模型判得准不准，看那一行就知道。"""
+
+        import io
+        from contextlib import redirect_stdout
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self._apply((0, 0, 90))
+        self.assertIn("逐页角度（按页序，第1页起）: 0 0 90", buf.getvalue())
+
     def test_can_be_switched_off(self) -> None:
         path, pages, _ = self._apply((0, 90), {"COMPS_OCR_ORIENT": "0"})
         self.assertEqual(path, "C:/fake.pdf")

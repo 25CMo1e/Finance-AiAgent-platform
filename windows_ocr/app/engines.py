@@ -279,11 +279,17 @@ class _Orient:
         try:
             probe = fitz.Matrix(self.PROBE_DPI / 72.0, self.PROBE_DPI / 72.0)
             bad: dict[int, int] = {}
+            angles: list[int] = []
             for index, page in enumerate(src):
                 angle = self._angle(page.get_pixmap(matrix=probe, alpha=False).tobytes("png"))
+                angles.append(angle)
                 if angle > 0:
                     bad[index] = angle
             spent = time.time() - started
+            # 逐页把判定结果打出来——判断得准不准，看这一行就知道。
+            # 位置就是页码（从第 1 页起），? 表示这一页没判出来。
+            shown = " ".join("?" if a < 0 else str(a) for a in angles)
+            print(f"[orient] 逐页角度（按页序，第1页起）: {shown}")
             if not bad:
                 print(f"[orient] 逐页判完 {len(src)} 页，都是正的（耗时 {spent:.1f}s）")
                 return path, []
