@@ -167,18 +167,19 @@ class TestPageOrientation(unittest.TestCase):
         self.assertTrue(Path(path).exists())
         Path(path).unlink()
 
-    def test_rebuilt_page_is_sized_for_one_to_one_rendering(self) -> None:
-        """重建页的尺寸要让流水线渲染出来的光栅正好等于我们的像素（1:1）。
+    def test_rebuilt_page_uses_points_not_pixels(self) -> None:
+        """页面尺寸单位是点，不是像素。
 
-        实测四种渲染比例：1.00x ✅、1.20x ✅、4.0x ❌、0.54x ❌——所以不能按
-        "真实物理尺寸"写（那会缩到 0.5 倍左右，正是原报告那一页出错的比例），
-        而要按流水线的固定 144 DPI 反推：页面点数 = 像素数 × 72 / 144。
+        真实事故：拿渲染出来的**像素数**当**点数**建页面，A4 被放大 2.78 倍成 A2，
+        流水线再渲染就超出它的 4000px 上限、被强制降采样（日志里那句
+        "Resized image size (4678x3306) exceeds max_side_limit of 4000"）。
         """
 
         _, _, doc = self._apply((0, 90))
         width, height = doc.page_size
-        self.assertAlmostEqual(width, 595 * 72 / 144, places=3)    # 假 pixmap 固定 595x842
-        self.assertAlmostEqual(height, 842 * 72 / 144, places=3)
+        zoom = 200 / 72.0                     # 假 pixmap 固定 595x842
+        self.assertAlmostEqual(width, 595 / zoom, places=3)
+        self.assertAlmostEqual(height, 842 / zoom, places=3)
 
     def test_can_be_switched_off(self) -> None:
         path, pages, _ = self._apply((0, 90), {"COMPS_OCR_ORIENT": "0"})
