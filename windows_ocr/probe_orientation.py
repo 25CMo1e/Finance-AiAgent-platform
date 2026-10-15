@@ -26,7 +26,10 @@ from pathlib import Path
 def render(path: str, pno: int, rotate: int = 0):
     """把某一页渲染成 PNG 字节；rotate 是像素级旋转（0/90/180/270）。"""
 
-    import fitz  # PyMuPDF
+    try:
+        import pymupdf as fitz          # 新版包名，老写法会打 deprecation 警告
+    except ImportError:
+        import fitz
 
     doc = fitz.open(path)
     try:
@@ -41,16 +44,18 @@ def render(path: str, pno: int, rotate: int = 0):
         doc.close()
 
 
-def describe(result) -> None:
+def describe(result, depth: int = 0) -> None:
     """把一个预测结果的结构摊开，便于判断怎么取角度。"""
 
-    print("      返回类型 :", type(result).__name__)
+    pad = "      " + "  " * depth
+    print(f"{pad}类型 : {type(result).__name__}")
     if isinstance(result, (list, tuple)):
-        print("      结果条数 :", len(result))
-        if result:
-            describe(result[0])
+        print(f"{pad}条数 : {len(result)}")
+        for item in result[:3]:
+            describe(item, depth + 1)
         return
-    for attr in ("json", "res", "label_names", "scores", "class_ids", "label", "score"):
+    for attr in ("json", "res", "label_names", "scores", "class_ids",
+                 "label", "score", "input_path"):
         if hasattr(result, attr):
             value = getattr(result, attr)
             if callable(value):
@@ -58,7 +63,10 @@ def describe(result) -> None:
                     value = value()
                 except Exception as exc:  # noqa: BLE001
                     value = f"<调用失败 {type(exc).__name__}>"
-            print(f"      {attr:12s}: {str(value)[:200]}")
+            print(f"{pad}{attr:12s}: {str(value)[:220]}")
+    names = [n for n in dir(result) if not n.startswith("_")]
+    if names:
+        print(f"{pad}可用属性 : {', '.join(names[:26])}")
 
 
 def try_entry(label: str, build):
@@ -104,10 +112,10 @@ def main(argv: list[str]) -> int:
     print("\n=== 3. 尝试几个可能的入口 ===")
     model = None
     attempts = [
-        ("paddlex.create_model('PP-LCNet_x1_0_doc_ori')",
-         lambda: __import__("paddlex").create_model("PP-LCNet_x1_0_doc_ori")),
         ("paddleocr.DocImgOrientationClassification()",
          lambda: __import__("paddleocr").DocImgOrientationClassification()),
+        ("paddlex.create_model('PP-LCNet_x1_0_doc_ori')",
+         lambda: __import__("paddlex").create_model("PP-LCNet_x1_0_doc_ori")),
         ("paddleocr.TextImageOrientationClassification()",
          lambda: __import__("paddleocr").TextImageOrientationClassification()),
     ]
@@ -125,6 +133,9 @@ def main(argv: list[str]) -> int:
         print(f"\n  --- {label} ---")
         try:
             result = model.predict(blob)
+            if hasattr(result, "__iter__") and not isinstance(
+                    result, (list, tuple, dict, str, bytes)):
+                result = list(result)       # predict 返回的是生成器，先摊开
             describe(result)
         except Exception:  # noqa: BLE001
             print("      预测失败：")
