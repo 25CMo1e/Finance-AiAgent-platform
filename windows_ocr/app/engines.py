@@ -183,6 +183,110 @@ def _limit_pdf_pages(path: str, max_pages: int) -> tuple[str, bool]:
 # COMPS_OCR_ORIENT=0 可关闭这一层。
 
 
+# 「跨页残条」修复：跨页表格在本页顶端只剩一条薄薄的续行（上一页切走的行尾），
+# 且带内几乎无字。实测这种几何会让结构模型把下面几行的行界切到行内部——同一张
+# 表（三凯协议第 33/34 页），110/120 档下第 34 页两家公司的内容互相串行、公司名
+# 被拼在一起；100/132/144 档下也各有一两行错开。把残条带上方那条表格边框线擦掉，
+# 整页行界立即恢复正确（110/120/144 三档 + 整份 43 页文档端到端均验证）。
+# 判据刻意收紧到「两条长横线相距 ≤20 磅 且 带内暗像素占比 ≤5%」：
+# 正常表头行（本页 33 页的实测值：26.8 磅、9.2% 有字）不会误判；即便误擦，
+# 对照实验（擦掉第 33 页上边框）显示表格结构不受影响。
+# COMPS_OCR_FRAGMENT_FIX=0 可关闭；阈值可用 COMPS_OCR_FRAGMENT_GAP_PT 调整。
+_FRAGMENT_GAP_PT = 20.0        # 残条带最大高度（磅）
+_FRAGMENT_MAX_DARK = 0.05      # 残条带内暗像素占比上限
+_FRAGMENT_WARNED = {"numpy": False}
+
+
+def _fragment_fix_enabled() -> bool:
+    raw = (os.environ.get("COMPS_OCR_FRAGMENT_FIX") or "1").strip().lower()
+    return raw not in ("0", "false", "no", "off")
+
+
+def _fragment_gap_limit() -> float:
+    try:
+        return float(os.environ.get("COMPS_OCR_FRAGMENT_GAP_PT") or _FRAGMENT_GAP_PT)
+    except ValueError:
+        return _FRAGMENT_GAP_PT
+
+
+def _long_horizontal_lines(dark, min_frac: float = 0.30,
+                           gap: int = 2, row_gap: int = 2):
+    """在二维布尔数组里找「长横线」，返回 [(y0, y1, x0, x1), ...]（像素坐标）。
+
+    行内允许 ≤``gap`` 像素的断口（扫描件线条常有小缺口）；相邻行（间隔
+    ≤``row_gap``）并作同一条线。只为残条判据服务，故意写得保守。
+    """
+
+    height, width = dark.shape
+    min_len = max(8, int(round(width * min_frac)))
+    lines = []
+    for y in range(height):
+        if int(dark[y].sum()) < min_len * 0.4:      # 先粗筛，省掉逐像素扫描
+            continue
+        row = dark[y]
+        best_len = best_start = 0
+        start, gap_run = -1, 0
+        for x in range(width):
+            if row[x]:
+                if start < 0:
+                    start = x
+                gap_run = 0
+                if x - start + 1 > best_len:
+                    best_len, best_start = x - start + 1, start
+            else:
+                gap_run += 1
+                if gap_run > gap:
+                    start = -1
+        if best_len < min_len:
+            continue
+        x0, x1 = best_start, best_start + best_len - 1
+        if lines and y - lines[-1][1] <= row_gap:
+            ly0, ly1, lx0, lx1 = lines[-1]
+            lines[-1] = (ly0, y, min(lx0, x0), max(lx1, x1))
+        else:
+            lines.append((y, y, x0, x1))
+    return lines
+
+
+def _fragment_top_strip(pix, zoom: float):
+    """转正页顶部若有「跨页残条」，返回要擦掉的矩形 (x0, y0, x1, y1)（磅）；否则 None。
+
+    任何前提不满足/任何异常都返回 None——不修可以，改错不行。
+    """
+
+    if not _fragment_fix_enabled():
+        return None
+    try:
+        import numpy as np
+    except Exception:  # noqa: BLE001
+        if not _FRAGMENT_WARNED["numpy"]:
+            _FRAGMENT_WARNED["numpy"] = True
+            print("[orient] 没有 numpy，跳过残条修复")
+        return None
+    try:
+        width, height, channels = pix.width, pix.height, pix.n
+        stride = pix.stride
+        arr = np.frombuffer(pix.samples, dtype=np.uint8)
+        arr = arr[:height * stride].reshape(height, stride)
+        arr = arr[:, :width * channels].reshape(height, width, channels)
+        gray = arr[..., :3].mean(axis=2)
+        dark = gray < 150
+        lines = _long_horizontal_lines(dark)
+        if len(lines) < 2:
+            return None
+        (y0a, y1a, x0a, x1a), (y0b, _, _, _) = lines[0], lines[1]
+        if (y0b - y1a) / zoom > _fragment_gap_limit():
+            return None
+        band = dark[y1a + 1:y0b]
+        if band.size and float(band.mean()) > _FRAGMENT_MAX_DARK:
+            return None
+        pad = 1.2
+        return (max(0.0, x0a / zoom - 3.0), y0a / zoom - pad,
+                min(width / zoom, x1a / zoom + 3.0), y1a / zoom + pad)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 class _Orient:
     """用 DocImgOrientationClassification 逐页判角度，把歪的页重建成正的。"""
 
@@ -321,8 +425,15 @@ class _Orient:
                     # 被强制降采样，那一页的精度和尺度都跟别的页对不上。
                     w_pt, h_pt = pix.width / zoom, pix.height / zoom
                     rect = fitz.Rect(0, 0, w_pt, h_pt)
-                    out.new_page(width=w_pt, height=h_pt).insert_image(
-                        rect, stream=pix.tobytes("png"))
+                    new_page = out.new_page(width=w_pt, height=h_pt)
+                    new_page.insert_image(rect, stream=pix.tobytes("png"))
+                    # 顶部跨页残条：擦掉残条带上方的表格边框线（见上面的对照说明）
+                    strip = _fragment_top_strip(pix, zoom)
+                    if strip is not None:
+                        new_page.draw_rect(fitz.Rect(*strip), color=None,
+                                           fill=(1, 1, 1))
+                        print(f"[orient] 第 {index + 1} 页顶部有跨页残条，"
+                              f"已擦除其上边框线 y={strip[1]:.1f}~{strip[3]:.1f}pt")
                 fd, dst = tempfile.mkstemp(suffix=".pdf")
                 os.close(fd)
                 out.save(dst)

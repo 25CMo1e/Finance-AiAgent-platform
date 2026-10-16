@@ -482,5 +482,90 @@ class TestPipelineConstruction(unittest.TestCase):
         self.assertIn("CUDA out of memory", why)
 
 
+@unittest.skipIf(np is None, "需要 numpy（残条修复在像素上做检测）")
+class TestFragmentStrip(unittest.TestCase):
+    """转正页顶部「跨页残条」的检测与擦除（engines._fragment_top_strip）。
+
+    实测病灶：跨页表格在本页顶端只剩薄薄一条续行（"动）。"这类行尾）时，结构模型会
+    把下面几行的行界切到行内部，两家公司的内容互相串行。擦掉残条带上方的表格边框线
+    即可恢复（110/120/144 三档 + 整份 43 页文档端到端均验证过）。
+    """
+
+    @staticmethod
+    def _pix(width, height, lines, text_pixels=None):
+        """构造一个假 pixmap：白底 + 指定横线 + 稀疏文字像素。"""
+
+        gray = np.full((height, width), 255, dtype=np.uint8)
+        for y0, y1, x0, x1 in lines:
+            gray[y0:y1 + 1, x0:x1 + 1] = 40
+        for y, xs in (text_pixels or []):
+            for x in xs:
+                gray[y, x] = 40
+        rgb = np.repeat(gray[:, :, None], 3, axis=2)
+        return types.SimpleNamespace(width=width, height=height, n=3,
+                                     stride=width * 3, samples=rgb.tobytes())
+
+    def test_fragment_band_detected(self) -> None:
+        """两线相距 13px（≤20pt）、带内只有零星文字 → 命中，返回擦除矩形。"""
+
+        pix = self._pix(400, 100, [(20, 20, 10, 390), (33, 33, 10, 390)],
+                        text_pixels=[(26, [200, 204, 208, 212])])
+        strip = engines._fragment_top_strip(pix, 1.0)          # noqa: SLF001
+        self.assertIsNotNone(strip)
+        x0, y0, x1, y1 = strip
+        self.assertLessEqual(x0, 10)
+        self.assertGreaterEqual(x1, 390)
+        self.assertAlmostEqual(y0, 18.8, places=1)
+        self.assertAlmostEqual(y1, 21.2, places=1)
+
+    def test_normal_header_row_rejected(self) -> None:
+        """两线相距 27px（>20pt）：正常首行（如第 33 页表头），不动。"""
+
+        pix = self._pix(400, 100, [(20, 20, 10, 390), (47, 47, 10, 390)])
+        self.assertIsNone(engines._fragment_top_strip(pix, 1.0))  # noqa: SLF001
+
+    def test_dense_band_rejected(self) -> None:
+        """间距够近但带内布满文字（一段数据行）：不动。"""
+
+        text = [(y, list(range(20, 380, 7))) for y in range(23, 31)]
+        pix = self._pix(400, 100, [(20, 20, 10, 390), (33, 33, 10, 390)],
+                        text_pixels=text)
+        self.assertIsNone(engines._fragment_top_strip(pix, 1.0))  # noqa: SLF001
+
+    def test_missing_lines_rejected(self) -> None:
+        one = self._pix(400, 100, [(20, 20, 10, 390)])
+        blank = self._pix(400, 100, [])
+        self.assertIsNone(engines._fragment_top_strip(one, 1.0))   # noqa: SLF001
+        self.assertIsNone(engines._fragment_top_strip(blank, 1.0))  # noqa: SLF001
+
+    def test_switch_off(self) -> None:
+        pix = self._pix(400, 100, [(20, 20, 10, 390), (33, 33, 10, 390)])
+        with mock.patch.dict(os.environ, {"COMPS_OCR_FRAGMENT_FIX": "0"},
+                             clear=False):
+            self.assertIsNone(engines._fragment_top_strip(pix, 1.0))  # noqa: SLF001
+
+    def test_gap_limit_env(self) -> None:
+        pix = self._pix(400, 100, [(20, 20, 10, 390), (33, 33, 10, 390)])
+        with mock.patch.dict(os.environ, {"COMPS_OCR_FRAGMENT_GAP_PT": "10"},
+                             clear=False):
+            self.assertIsNone(engines._fragment_top_strip(pix, 1.0))  # noqa: SLF001
+
+    def test_foreign_objects_never_raise(self) -> None:
+        """既有假件（只有 tobytes/tag 的 _OPix）和任意对象都必须安全返回 None。"""
+
+        self.assertIsNone(engines._fragment_top_strip(_OPix(), 1.0))  # noqa: SLF001
+        self.assertIsNone(engines._fragment_top_strip(object(), 1.0))  # noqa: SLF001
+
+    def test_line_scanner_tolerates_small_gaps(self) -> None:
+        """扫描件的线条常有小缺口：2px 断口算同一条线。"""
+
+        dark = np.zeros((40, 400), dtype=bool)
+        dark[20, 10:200] = True
+        dark[20, 202:390] = True            # 2px 断口
+        lines = engines._long_horizontal_lines(dark)              # noqa: SLF001
+        self.assertEqual(len(lines), 1)
+        self.assertGreaterEqual(lines[0][3], 389)
+
+
 if __name__ == "__main__":
     unittest.main()
