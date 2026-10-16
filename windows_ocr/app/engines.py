@@ -188,6 +188,15 @@ class _Orient:
 
     PROBE_DPI = 100          # 判角度用的低分辨率，够用且快
 
+    # 重建页用的渲染 DPI。**刻意低于配置 DPI**——同一张会判错的图（横躺的分支机构表，
+    # 源件是 264 DPI 的 JPEG 扫描件）做四个对照，只有"流水线把页面放大约 1.2~1.44 倍"
+    # 这一档判对：
+    #     1.20x ✅   1.44x ✅   1:1（直接喂图 / 精确同尺寸）❌   0.54x ❌   4.0x ❌
+    # 放大相当于一次低通，把源扫描件的 JPEG 振铃抹掉；1:1 或缩小会把振铃原样带进去。
+    # 按 110 DPI 渲染、页面用真实物理尺寸，流水线按它固定的 144 DPI 渲染即得约 1.31x。
+    # 只影响"需要转正的页"，正常页不走这条路径。
+    UPRIGHT_DPI = 110
+
     def __init__(self) -> None:
         self._model = None
         self._fitz = None
@@ -298,6 +307,8 @@ class _Orient:
                   f"第 {pages} 页旋转 {list(bad.values())}°，转正后重建")
             out = fitz.open()
             try:
+                # 用 UPRIGHT_DPI 而不是调用方给的 dpi：见它上面的对照说明。
+                dpi = int(os.environ.get("COMPS_OCR_UPRIGHT_DPI") or self.UPRIGHT_DPI)
                 zoom = dpi / 72.0
                 for index, page in enumerate(src):
                     if index not in bad:

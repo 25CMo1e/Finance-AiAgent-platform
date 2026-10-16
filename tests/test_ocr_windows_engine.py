@@ -167,19 +167,24 @@ class TestPageOrientation(unittest.TestCase):
         self.assertTrue(Path(path).exists())
         Path(path).unlink()
 
-    def test_rebuilt_page_uses_points_not_pixels(self) -> None:
-        """页面尺寸单位是点，不是像素。
+    def test_rebuilt_page_keeps_true_physical_size(self) -> None:
+        """重建页按**真实物理尺寸**建，配合降低的渲染 DPI 让流水线放大约 1.3 倍。
 
-        真实事故：拿渲染出来的**像素数**当**点数**建页面，A4 被放大 2.78 倍成 A2，
-        流水线再渲染就超出它的 4000px 上限、被强制降采样（日志里那句
-        "Resized image size (4678x3306) exceeds max_side_limit of 4000"）。
+        实测（同一张会判错的横躺表格，四个对照）：流水线放大约 1.2~1.44 倍时判对，
+        1:1 或缩小则判错。所以渲染 DPI 用 _Orient.UPRIGHT_DPI 而不是调用方的 dpi，
+        页面尺寸仍取其真实物理尺寸（像素 ÷ 渲染倍率）。
         """
 
         _, _, doc = self._apply((0, 90))
         width, height = doc.page_size
-        zoom = 200 / 72.0                     # 假 pixmap 固定 595x842
+        zoom = engines._Orient.UPRIGHT_DPI / 72.0      # 假 pixmap 固定 595x842
         self.assertAlmostEqual(width, 595 / zoom, places=3)
         self.assertAlmostEqual(height, 842 / zoom, places=3)
+        # 流水线按固定 144 DPI 渲染：放大倍数 = 144 / UPRIGHT_DPI，用这个 DPI 时应约 1.31x
+        raster = (595 / zoom) / 72 * 144
+        self.assertAlmostEqual(raster / 595, 144 / engines._Orient.UPRIGHT_DPI, places=3)
+        self.assertGreaterEqual(raster / 595, 1.2)
+        self.assertLessEqual(raster / 595, 1.44)
 
     def test_can_be_switched_off(self) -> None:
         path, pages, _ = self._apply((0, 90), {"COMPS_OCR_ORIENT": "0"})
