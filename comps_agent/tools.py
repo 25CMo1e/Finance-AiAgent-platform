@@ -302,8 +302,12 @@ def _register_builtin_tools() -> None:
         name="read_document",
         title="读取上传材料",
         description=(
-            "读取用户上传的 Word/Excel/PPT/PDF/文本/代码等文件，返回纯文本与元信息。"
+            "读取用户上传的 Word/Excel/PPT/PDF/图片/文本/代码等文件，返回纯文本与元信息。"
             "用于解读目标公司发来的公司介绍、业务说明、财务摘要。"
+            "PDF 与图片（png/jpg/tif/bmp/webp）如果本地抽不出可用文字——扫描件没有文字层、"
+            "子集字体抽出乱码、或只有水印——会自动转内网 OCR 服务再试一次，"
+            "OCR 结果同样要过可读性体检；OCR 没配或连不上时按普通解析失败处理，"
+            "返回可操作的原因（扫描件 / 编码问题 / 装 pypdf）。"
         ),
         parameters={
             "type": "object",
@@ -735,7 +739,10 @@ def _register_builtin_tools() -> None:
             "把文件或目录索引进本地知识库（支持 docx/xlsx/pptx/pdf/txt/md/csv/tsv/json/html）。"
             "按文件哈希增量更新：未变跳过、变了重编、删了清理；表格会自动转成键值行文本。"
             "同时为新增/变化的文本块生成本地向量（模型在本机离线运行，未变的块复用已有向量）；"
-            "知识库内容属于内部资料，只索引本地文件，不产生任何外发请求。"
+            "扫描件 PDF 本地抽不出可用文字时，会自动转内网 OCR 服务再试一次（配 "
+            "COMPS_OCR_URL 才启用，只允许发往内网/组网地址）；服务不可用时退回普通解析失败。"
+            "注意图片文件（png/jpg）不在收录范围内。"
+            "知识库内容属于内部资料，除上述内网 OCR 外不产生任何外发请求。"
         ),
         parameters={
             "type": "object",
