@@ -566,6 +566,35 @@ class TestFragmentStrip(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         self.assertGreaterEqual(lines[0][3], 389)
 
+    def test_strip_erase_failure_does_not_break_the_rebuild(self) -> None:
+        """擦除本身出错也只是"这一层不生效"：重建照常完成，绝不能把 OCR 拖下水。"""
+
+        class _ExplodingPage:
+            def insert_image(self, rect, stream=None):
+                pass
+
+            def draw_rect(self, *args, **kwargs):
+                raise RuntimeError("boom")
+
+        class _Doc(_ODoc):
+            def new_page(self, width=0, height=0):
+                self.page_size = (width, height)
+                return _ExplodingPage()
+
+        module = types.ModuleType("paddleocr")
+        module.DocImgOrientationClassification = _fake_orientation_classifier()
+        built = _Doc((0, 90))
+        with mock.patch.dict(sys.modules, {"pymupdf": _fake_pymupdf((0, 90), built),
+                                           "paddleocr": module}), \
+                mock.patch.dict(os.environ, {"COMPS_OCR_ORIENT": "1"}, clear=False), \
+                mock.patch.object(engines, "_fragment_top_strip",
+                                  return_value=(1.0, 2.0, 3.0, 4.0)):
+            path, pages = engines._Orient().apply("C:/fake.pdf", 200)  # noqa: SLF001
+        self.assertEqual(pages, [2])
+        self.assertNotEqual(path, "C:/fake.pdf")
+        self.assertTrue(Path(path).exists())
+        Path(path).unlink()
+
 
 if __name__ == "__main__":
     unittest.main()

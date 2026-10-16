@@ -430,10 +430,17 @@ class _Orient:
                     # 顶部跨页残条：擦掉残条带上方的表格边框线（见上面的对照说明）
                     strip = _fragment_top_strip(pix, zoom)
                     if strip is not None:
-                        new_page.draw_rect(fitz.Rect(*strip), color=None,
-                                           fill=(1, 1, 1))
-                        print(f"[orient] 第 {index + 1} 页顶部有跨页残条，"
-                              f"已擦除其上边框线 y={strip[1]:.1f}~{strip[3]:.1f}pt")
+                        # 兜底再兜底：这一层只是可选的修复，连"擦除本身出错"也不允许
+                        # 把整次 OCR 拖下水——失败就原样保留（等同没开这个功能）。
+                        try:
+                            new_page.draw_rect(fitz.Rect(*strip), color=None,
+                                               fill=(1, 1, 1))
+                        except Exception as exc:  # noqa: BLE001
+                            print(f"[orient] 第 {index + 1} 页擦除残条边框失败，"
+                                  f"按原样保留（{type(exc).__name__}: {exc}）")
+                        else:
+                            print(f"[orient] 第 {index + 1} 页顶部有跨页残条，"
+                                  f"已擦除其上边框线 y={strip[1]:.1f}~{strip[3]:.1f}pt")
                 fd, dst = tempfile.mkstemp(suffix=".pdf")
                 os.close(fd)
                 out.save(dst)
