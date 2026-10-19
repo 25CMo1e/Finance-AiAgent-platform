@@ -168,11 +168,6 @@
   }
   .plan-bar .k{font-weight:650;color:var(--accent)}
   .plan-bar .warn{color:var(--warn)}
-  .demo-banner{
-    background:color-mix(in srgb,var(--warn) 12%,var(--panel));border:1px solid var(--warn);
-    color:var(--warn);border-radius:10px;padding:10px 14px;margin:0 0 20px;font-size:13px
-  }
-
   .toc{
     background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:10px 14px;
     box-shadow:var(--shadow);display:none
@@ -245,6 +240,7 @@
   /* ---- 知识库问答 ---- */
   main#view-kb{display:block}   /* 不要继承 <> 的两列网格，列布局交给 .kb-cols */
   main#view-ocr{display:block}
+  main#view-desens{display:block}
   /* ---- OCR 测试页 ---- */
   .ocr-card{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:10px}
   .ocr-card .lines{font-size:12.5px;line-height:1.8;margin-top:4px}
@@ -259,6 +255,73 @@
   .seg button.active{background:var(--accent-soft);color:var(--accent);border-color:var(--accent)}
   .kb-cols{display:grid;grid-template-columns:388px minmax(0,1fr);gap:18px;align-items:start}
   @media (max-width:1080px){ .kb-cols{grid-template-columns:1fr} }
+
+  /* ---- 右侧问答栏：一个固定的长问答框，内容在框内滚动 ---- */
+  .kb-qa{
+    display:flex;flex-direction:column;gap:0;min-width:0;
+    height:calc(100vh - 122px);min-height:520px;
+    background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+    box-shadow:var(--shadow);overflow:hidden;
+    position:sticky;top:74px;
+  }
+  .kb-qa-head{
+    flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:11px 20px;
+    border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--code) 45%,transparent);
+  }
+  .kb-qa-head .tt{font-size:13px;font-weight:650;letter-spacing:.3px;color:var(--muted)}
+  .kb-qa-head .hint{margin-left:auto;font-size:11.5px;color:var(--muted)}
+  .kb-qa .chat{
+    flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;
+    border:0;border-radius:0;box-shadow:none;padding:18px 20px;
+    scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--muted) 45%,transparent) transparent;
+  }
+  .kb-qa .chat::-webkit-scrollbar{width:11px}
+  .kb-qa .chat::-webkit-scrollbar-thumb{
+    background:color-mix(in srgb,var(--muted) 38%,transparent);
+    border:3px solid transparent;background-clip:content-box;border-radius:999px;
+  }
+  .kb-qa .chat::-webkit-scrollbar-thumb:hover{
+    background:color-mix(in srgb,var(--muted) 60%,transparent);background-clip:content-box
+  }
+  .kb-qa .composer{
+    flex:0 0 auto;border:0;border-top:1px solid var(--line);border-radius:0;box-shadow:none;
+    padding:12px 16px;
+  }
+  /* 输入区高度封顶，免得把上面的对话区挤成一条缝 */
+  .kb-qa .composer textarea{min-height:70px;max-height:30vh}
+  @media (max-width:1080px){
+    .kb-qa{position:static;height:auto;min-height:0}
+    .kb-qa .chat{flex:0 0 auto;max-height:62vh;min-height:300px}
+  }
+
+  /* ---- 文件脱敏 ---- */
+  .desens-rules{display:flex;flex-direction:column;gap:7px}
+  .desens-rules label{display:flex;align-items:flex-start;gap:8px;font-size:12.5px;cursor:pointer;line-height:1.5}
+  .desens-rules input{margin-top:3px;accent-color:var(--accent);flex:0 0 auto}
+  .desens-rules .note{color:var(--muted);font-size:11px}
+  .desens-preview{
+    max-height:72vh;overflow:auto;border-radius:10px;padding:12px;
+    background:color-mix(in srgb,var(--code) 45%,transparent)
+  }
+  .pg-sheet{background:#fff;border:1px solid var(--line);border-radius:6px;margin:0 auto 14px;
+    box-shadow:var(--shadow);overflow:hidden}
+  .pg-meta{font-size:11px;color:var(--muted);padding:6px 10px;border-bottom:1px dashed var(--line);
+    background:color-mix(in srgb,var(--code) 55%,transparent)}
+  .pg-body{font-size:14px;line-height:1.6;color:#111;overflow-wrap:break-word}
+  .pg-body .pg-p{margin:0 0 6px}
+  .pg-body .pg-h{margin:10px 0 6px;font-weight:700}
+  .pg-tbl{margin:8px 0}
+  .pg-tbl table{border-collapse:collapse;width:100%;table-layout:fixed}
+  .pg-tbl th,.pg-tbl td{border:1px solid #b9bec7;padding:3px 5px;vertical-align:top;word-break:break-word}
+  .pg-img{display:block;margin:8px auto;max-width:100%;height:auto}
+  .pg-img-ph{color:var(--muted);text-align:center;font-size:12px;border:1px dashed var(--line);
+    border-radius:6px;padding:8px}
+  mark.mk{background:#fff2a8;color:inherit;padding:0 1px;border-radius:3px}
+  .redact-hit{font-size:12.5px;display:flex;gap:8px;align-items:baseline;padding:4px 0;
+    border-bottom:1px dashed var(--line)}
+  .redact-hit:last-child{border-bottom:0}
+  .redact-hit .nm{font-weight:600;flex:0 0 auto}
+  .redact-hit .sm{color:var(--muted);font-size:11.5px;word-break:break-all}
   .stack{display:flex;flex-direction:column;gap:14px;min-width:0}
   .kv{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12.5px}
   .kv b{font-weight:650}
@@ -293,15 +356,34 @@
   .msg.user .body{background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 28%,transparent)}
   .msg .ans{white-space:pre-wrap;word-break:break-word}
   .msg .meta{margin-top:8px;font-size:11.5px;color:var(--muted);display:flex;flex-wrap:wrap;gap:4px 10px}
-  .cite{color:var(--accent);font-weight:650}
+  .cite{color:var(--accent);font-weight:650;cursor:pointer}
+  .cite:hover{text-decoration:underline}
   .srcs{margin-top:10px;border-top:1px dashed var(--line);padding-top:8px}
-  .srcs summary{cursor:pointer;font-size:12px;color:var(--muted)}
-  .src{display:flex;gap:8px;padding:7px 0;border-bottom:1px dashed var(--line);font-size:12.5px}
+  .srcs>summary{cursor:pointer;font-size:12px;color:var(--muted)}
+  /* 每条引用默认只占一行：编号 + 文件名 + 章节，点开才展开详细引文 */
+  .src{display:block;border-bottom:1px dashed var(--line);font-size:12.5px}
   .src:last-child{border-bottom:0}
+  .src>summary{
+    display:flex;align-items:center;gap:8px;min-width:0;padding:7px 0;cursor:pointer;
+    list-style:none;border-radius:6px
+  }
+  .src>summary::-webkit-details-marker{display:none}
+  .src>summary:hover .nm{color:var(--accent)}
   .src .idx{flex:0 0 auto;color:var(--accent);font-weight:650}
-  .src .txt{min-width:0}
-  .src .snip{color:var(--muted);font-size:12px;margin-top:2px;white-space:pre-wrap;word-break:break-word}
-  .src .tags{margin-top:3px;display:flex;gap:6px;flex-wrap:wrap}
+  .src .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .src .nm b{font-weight:650}
+  .src .pill{flex:0 0 auto}
+  .src .caret{
+    flex:0 0 auto;margin-left:auto;color:var(--muted);font-size:16px;font-weight:600;
+    line-height:1;transition:transform .15s ease
+  }
+  .src[open]>summary .caret{transform:rotate(90deg)}
+  .src .sbody{padding:0 0 9px 22px}
+  .src .snip{
+    color:var(--muted);font-size:12px;white-space:pre-wrap;word-break:break-word;
+    background:color-mix(in srgb,var(--code) 55%,transparent);border-radius:8px;padding:8px 10px
+  }
+  .src .tags{margin-top:6px;display:flex;gap:6px;flex-wrap:wrap}
   .composer{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
     box-shadow:var(--shadow);padding:14px 16px}
   .composer textarea{min-height:82px}
@@ -342,6 +424,7 @@
     <button type="button" class="tab active" data-view="comps">同行比较</button>
     <button type="button" class="tab" data-view="kb">知识库问答</button>
     <button type="button" class="tab" data-view="ocr">OCR 测试</button>
+    <button type="button" class="tab" data-view="desens">文件脱敏</button>
   </nav>
   <div class="badges" id="badges"></div>
 </header>
@@ -377,11 +460,6 @@
           <input type="checkbox" id="opt-live">
           <span><span class="t">实时联网数据（默认，按需求自动选同业）</span><br>
           <span class="d">先解析你的需求确定目标公司与可比组，再抓 SEC EDGAR 财务 + 实时股价；没有覆盖的公司（非美股、未上市）改用搜索 + 模型抽取，并在报告中标注来源。较慢、需联网。</span></span>
-        </label>
-        <label class="opt">
-          <input type="checkbox" id="opt-demo">
-          <span><span class="t">演示模式（忽略输入）</span><br>
-          <span class="d">不解析你的需求，直接输出一份内置样例报告，仅用于离线看报告样式与图表。</span></span>
         </label>
       </div>
 
@@ -439,6 +517,7 @@
           <button id="kb-refresh" style="margin-left:auto;padding:5px 10px;font-size:12px">刷新</button>
         </h2>
         <div class="kv" id="kb-stats"><span class="muted">正在读取…</span></div>
+        <div class="kv" style="margin-top:8px" id="kb-cats"></div>
         <div class="kv" style="margin-top:8px" id="kb-vector"></div>
         <div id="kb-door" style="margin-top:10px"></div>
         <div class="actions" style="margin-top:12px">
@@ -461,17 +540,13 @@
         </label>
         <ul class="mat-list" id="kb-upload-list"></ul>
         <div class="field" style="margin-top:12px">
-          <label for="kb-project">项目</label>
-          <input type="text" id="kb-project" list="kb-project-list" placeholder="如：投后-意言科技">
-          <datalist id="kb-project-list"></datalist>
+          <label for="kb-category">项目分类</label>
+          <input type="text" id="kb-category" list="kb-category-list"
+                 placeholder="如：投后-意言科技（留空 = 未分类）">
+          <datalist id="kb-category-list"></datalist>
         </div>
-        <div class="field">
-          <label for="kb-level">密级</label>
-          <select id="kb-level">
-            <option value="internal">internal（内部）</option>
-            <option value="confidential">confidential（机密）</option>
-            <option value="public">public（可公开）</option>
-          </select>
+        <div class="muted" style="font-size:11.5px;line-height:1.6;margin:-4px 0 2px">
+          每个分类是一个独立知识库：文件存进该分类自己的目录与索引，提问时只在选中的分类里检索。
         </div>
         <div class="actions">
           <button class="primary" id="kb-submit">入库 / 更新知识库</button>
@@ -489,12 +564,16 @@
       </section>
     </div>
 
-    <div class="stack">
+    <div class="kb-qa">
+      <div class="kb-qa-head">
+        <span class="tt">问答记录</span>
+        <span class="hint">回答按时间往下累积，用框内滚动条向下查看</span>
+      </div>
       <div class="chat" id="kb-chat">
         <div class="msg">
           <div class="who">AI</div>
           <div class="body">
-            <div class="ans">把文件上传到左侧知识库后，在这里提问。回答只依据知识库里的资料，并逐条标注来源（文件 + 章节），可直接点开核对原文。</div>
+            <div class="ans">把文件按项目分类上传到左侧知识库后，在这里提问。问答框上方的「知识库」可以选「全局搜索」在所有分类里找，也可以只搜某一个分类；回答只依据检索到的资料，并逐条标注来源（分类 + 文件 + 章节），点文件名可展开原文核对。</div>
             <div class="meta"><span>检索：BM25 关键词 + 本地向量（RRF 融合）</span><span>模型只负责组织语言，数字需以引用原文为准</span></div>
           </div>
         </div>
@@ -508,14 +587,9 @@
             <span class="d">用模型生成结论（关掉只返回原文片段）</span>
           </label>
           <span class="spacer"></span>
-          <label class="muted" style="font-size:12px">项目</label>
-          <select id="kb-ask-project"><option value="">全部项目</option></select>
-          <label class="muted" style="font-size:12px">密级</label>
-          <select id="kb-ask-level">
-            <option value="">全部密级</option>
-            <option value="internal">internal</option>
-            <option value="confidential">confidential</option>
-            <option value="public">public</option>
+          <label class="muted" style="font-size:12px">知识库</label>
+          <select id="kb-ask-scope" title="全局搜索 = 在所有分类里检索">
+            <option value="">全局搜索（所有知识库）</option>
           </select>
           <label class="muted" style="font-size:12px">检索</label>
           <select id="kb-ask-mode">
@@ -613,6 +687,87 @@
   </div>
 </main>
 
+<main id="view-desens" hidden>
+  <div class="kb-cols">
+    <div class="stack">
+      <section class="panel">
+        <h2 style="display:flex;align-items:center;gap:8px">
+          <span>选择文件</span>
+          <span class="muted" id="desens-engine"
+                style="font-weight:400;font-size:11.5px;margin-left:auto;text-align:right"></span>
+        </h2>
+        <label class="dropzone" id="desens-dropzone" for="desens-files">
+          <input type="file" id="desens-files"
+                 accept=".pdf,.png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp,.docx,.txt,.md,.csv,.html">
+          <span class="dz-title">点击或拖拽文件到此处</span>
+          <span class="dz-sub">PDF / 图片 / Word / 文本，一次一份</span>
+        </label>
+        <ul class="mat-list" id="desens-file-list"></ul>
+
+        <div class="ocr-opts">
+          <label title="数字版 PDF 默认按坐标还原（最像原稿）；勾上则强制用 OCR 的结构化结果重建">
+            <input type="checkbox" id="desens-force"> 强制走 OCR
+          </label>
+          <label title="同一文件重复转换时复用上次 OCR 结果，不重复占用 GPU">
+            <input type="checkbox" id="desens-cache" checked> 使用缓存
+          </label>
+        </div>
+
+        <div class="field" style="margin-top:12px">
+          <label style="flex:0 0 auto">还原方式</label>
+          <select id="desens-mode"></select>
+        </div>
+        <div class="muted" id="desens-mode-note" style="font-size:11.5px;line-height:1.6;margin:-4px 0 10px"></div>
+
+        <div class="actions">
+          <button class="primary" id="desens-run">开始转换</button>
+          <button id="desens-clear">清空</button>
+        </div>
+        <div class="log" id="desens-log" style="margin-top:12px"><span class="muted">尚未提交。</span></div>
+      </section>
+
+      <section class="panel">
+        <h2>脱敏（可选）</h2>
+        <div class="muted" style="font-size:11.5px;line-height:1.7;margin-bottom:9px">
+          勾中的规则会在导出前改写命中内容；一条都不勾就是纯转换。原始文件不会被改动。
+        </div>
+        <div id="desens-rules" class="desens-rules"><span class="muted">正在读取规则…</span></div>
+        <div class="field" style="margin-top:12px">
+          <label>遮蔽方式</label>
+          <select id="desens-style"></select>
+        </div>
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);margin-bottom:10px">
+          <input type="checkbox" id="desens-mark"> 在 Word 里用黄色底纹标出被遮掉的位置
+        </label>
+        <div class="field" style="margin-bottom:0">
+          <label title="按原文精确匹配；逗号、分号、换行都能分隔">自定义词</label>
+          <input type="text" id="desens-keywords" placeholder="如：项目代号、客户名、内部编号">
+        </div>
+      </section>
+    </div>
+
+    <div class="stack">
+      <section class="panel">
+        <h2 style="display:flex;align-items:center;gap:8px">
+          <span>转换结果</span>
+          <button id="desens-download" style="margin-left:auto;padding:5px 12px;font-size:12px" hidden>
+            下载 .docx
+          </button>
+        </h2>
+        <div id="desens-summary" class="muted">提交后这里会显示提取方式、页数、表格 / 图片数量与脱敏统计。</div>
+      </section>
+
+      <section class="panel">
+        <h2 style="display:flex;align-items:center;gap:8px">
+          <span>版面预览</span>
+          <span class="muted" id="desens-preview-note" style="font-weight:400;font-size:11.5px"></span>
+        </h2>
+        <div id="desens-preview" class="desens-preview"><span class="muted">（暂无）</span></div>
+      </section>
+    </div>
+  </div>
+</main>
+
 <script>
 // 通用提示词模板：把【】里的内容替换成目标公司与赛道即可，不绑定任何行业。
 const PRESETS = [
@@ -633,6 +788,11 @@ let ocrState = null;      // /api/ocr/status 的最新结果
 let ocrResult = null;     // 最近一次 /api/ocr/test 的结果
 let ocrBusy = false;      // 解析进行中（防重复提交）
 let ocrView = "preview";  // OCR 正文的显示方式：preview（渲染）/ raw（原文）
+let desensFile = null;    // 文件脱敏页选中的文件
+let desensOpts = null;    // /api/desens/options 的最新结果
+let desensResult = null;  // 最近一次 /api/desens/convert 的结果
+let desensBusy = false;   // 转换进行中（防重复提交）
+let desensLoaded = false; // 是否已经初始化过这一页
 
 async function api(path, opts){
   const res = await fetch(path, opts);
@@ -786,13 +946,6 @@ async function collectUploads(){
   return out;
 }
 
-// 演示模式与联网模式互斥：勾上演示就没有"按输入分析"这回事了。
-function syncDemo(){
-  const demo = $("opt-demo").checked;
-  $("opt-live").disabled = demo;
-  $("opt-live").checked = !demo;
-}
-
 function renderPlan(plan, materials){
   const bar = $("plan-bar");
   const mats = materials || [];
@@ -829,9 +982,6 @@ async function init(){
   $("prompt").value = cfg.default_prompt || "";
   $("opt-llm").checked = !!cfg.llm_available;
   $("opt-live").checked = true;   // 输入驱动：默认联网，按你的需求选目标与同业
-  $("opt-live").onchange = syncDemo;
-  $("opt-demo").onchange = syncDemo;
-  syncDemo();
   const badges = [
     cfg.llm_available ? `<span class="badge on">DeepSeek · ${escapeHtml(cfg.llm_model)}</span>`
                       : `<span class="badge off">DeepSeek 未配置</span>`,
@@ -856,17 +1006,20 @@ async function init(){
 
 // ---- 顶层模块切换：同行比较 / 知识库问答 -------------------------------
 function switchView(view){
-  const target = (view === "kb" || view === "ocr") ? view : "comps";
+  const KNOWN = ["comps", "kb", "ocr", "desens"];
+  const target = KNOWN.includes(view) ? view : "comps";
   $("view-comps").hidden = target !== "comps";
   $("view-kb").hidden = target !== "kb";
   $("view-ocr").hidden = target !== "ocr";
+  $("view-desens").hidden = target !== "desens";
   document.querySelectorAll("#tabs .tab").forEach(b=>{
     b.classList.toggle("active", b.dataset.view === target);
   });
   const SUBTITLE = {
     comps: "当前场景：可比公司分析 · 网页工作台（零依赖）",
     kb: "当前场景：知识库问答 · 本地检索 + 引用追溯",
-    ocr: "当前场景：OCR 解析对照 · 远程 PP-StructureV3"
+    ocr: "当前场景：OCR 解析对照 · 远程 PP-StructureV3",
+    desens: "当前场景：文件脱敏 · 结构化提取 → 可编辑 Word（版式还原）"
   };
   $("brand-sub").textContent = SUBTITLE[target];
   try { localStorage.setItem("comps_view", target); } catch(e){}
@@ -876,6 +1029,7 @@ function switchView(view){
   } catch(e){}
   if(target === "kb" && !kbLoaded) refreshKbStatus();
   if(target === "ocr") refreshOcrStatus();
+  if(target === "desens" && !desensLoaded) desensInit();
 }
 
 function tabsInit(){
@@ -886,7 +1040,8 @@ function tabsInit(){
   try { saved = localStorage.getItem("comps_view") || ""; } catch(e){}
   if(location.hash === "#kb") saved = "kb";
   if(location.hash === "#ocr") saved = "ocr";
-  switchView((saved === "kb" || saved === "ocr") ? saved : "comps");
+  if(location.hash === "#desens") saved = "desens";
+  switchView(["kb", "ocr", "desens"].includes(saved) ? saved : "comps");
 }
 
 // ---- OCR 测试页：本地解析 vs 远程 OCR ---------------------------------
@@ -1080,6 +1235,171 @@ async function copyPre(preId, btnId){
   setTimeout(()=>{ btn.textContent = "复制"; }, 1500);
 }
 
+// ---- 文件脱敏：结构化提取 → 可编辑 Word -------------------------------
+function desensInit(){
+  desensLoaded = true;
+  const dz = $("desens-dropzone");
+  $("desens-files").onchange = (e)=>{ desensSetFile(e.target.files && e.target.files[0]); e.target.value = ""; };
+  ["dragenter","dragover"].forEach(ev=>dz.addEventListener(ev, (e)=>{ e.preventDefault(); dz.classList.add("over"); }));
+  ["dragleave","drop"].forEach(ev=>dz.addEventListener(ev, (e)=>{ e.preventDefault(); dz.classList.remove("over"); }));
+  dz.addEventListener("drop", (e)=>{
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if(f) desensSetFile(f);
+  });
+  $("desens-run").onclick = desensRun;
+  $("desens-clear").onclick = ()=>{ desensSetFile(null); desensLog([]); };
+  $("desens-download").onclick = ()=>{
+    if(desensResult && desensResult.docx && desensResult.docx.url) location.href = desensResult.docx.url;
+  };
+  loadDesensOptions();
+}
+
+async function loadDesensOptions(){
+  try{
+    desensOpts = await api("/api/desens/options");
+    $("desens-rules").innerHTML = (desensOpts.rules || []).map(r=>`
+      <label><input type="checkbox" value="${escapeHtml(r.id)}">
+        <span>${escapeHtml(r.title)}
+          <span class="note"> · ${escapeHtml(r.note || "")} · 例 ${escapeHtml(r.sample || "")}</span>
+        </span>
+      </label>`).join("") || '<span class="muted">（没有内置规则）</span>';
+    $("desens-style").innerHTML = (desensOpts.styles || []).map(s=>
+      `<option value="${escapeHtml(s.id)}" title="${escapeHtml(s.note || "")}">${escapeHtml(s.title)}</option>`).join("");
+    $("desens-mode").innerHTML = (desensOpts.modes || []).map(m=>
+      `<option value="${escapeHtml(m.id)}" title="${escapeHtml(m.note || "")}">${escapeHtml(m.title)}</option>`).join("");
+    $("desens-mode").onchange = renderDesensModeNote;
+    renderDesensModeNote();
+    const ocr = desensOpts.ocr || {};
+    $("desens-engine").textContent =
+      (ocr.pdfminer ? "数字版 PDF 按坐标还原" : "缺 pdfminer：PDF 只能按结构还原")
+      + " · OCR " + (ocr.configured ? "已配置" : "未配置（扫描件无法转换）");
+  }catch(err){
+    $("desens-rules").innerHTML = `<span class="muted">读取选项失败：${escapeHtml(err.message)}</span>`;
+  }
+}
+
+function renderDesensModeNote(){
+  const mode = $("desens-mode").value;
+  const hit = ((desensOpts && desensOpts.modes) || []).find(m=>m.id === mode);
+  $("desens-mode-note").textContent = hit ? hit.note : "";
+}
+
+function desensSetFile(f){
+  desensFile = f || null;
+  desensResult = null;
+  $("desens-download").hidden = true;
+  $("desens-file-list").innerHTML = desensFile
+    ? `<li><span class="nm" title="${escapeHtml(desensFile.name)}">${escapeHtml(desensFile.name)}</span>
+         <span class="sz">${fmtSize(desensFile.size)}</span></li>`
+    : "";
+  $("desens-summary").innerHTML = '<span class="muted">提交后这里会显示提取方式、页数、表格 / 图片数量与脱敏统计。</span>';
+  $("desens-preview").innerHTML = '<span class="muted">（暂无）</span>';
+  $("desens-preview-note").textContent = "";
+}
+
+function desensLog(lines){
+  const box = $("desens-log");
+  if(!lines || !lines.length){ box.innerHTML = '<span class="muted">尚未提交。</span>'; return; }
+  box.innerHTML = lines.map(l=>{
+    const cls = /失败|出错|不可用|需要 OCR/.test(l) ? "l-err" : (/完成|成功|导出/.test(l) ? "l-ok" : "");
+    return `<div class="${cls}">${escapeHtml(l)}</div>`;
+  }).join("");
+  box.scrollTop = box.scrollHeight;
+}
+
+function desensPayload(){
+  return {
+    rules: Array.from(document.querySelectorAll("#desens-rules input:checked")).map(i=>i.value),
+    keywords: $("desens-keywords").value || "",
+    style: $("desens-style").value || "token",
+    mode: $("desens-mode").value || "flow",
+    mark_masks: $("desens-mark").checked,
+    force_ocr: $("desens-force").checked,
+    use_cache: $("desens-cache").checked
+  };
+}
+
+async function desensRun(){
+  if(desensBusy) return;
+  if(!desensFile){ alert("请先选择一个文件。"); return; }
+  const btn = $("desens-run");
+  desensBusy = true; btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span>转换中…';
+  $("desens-download").hidden = true;
+  const ctrl = new AbortController();
+  const guard = setTimeout(()=> ctrl.abort(), 20 * 60 * 1000);
+  let waited = 0;
+  const ticker = setInterval(()=>{
+    waited += 1;
+    desensLog([`正在转换…已等待 ${waited} 秒（扫描件走 OCR，每页约 6 秒）。`]);
+  }, 1000);
+  try{
+    desensLog([`读取 ${desensFile.name}（${fmtSize(desensFile.size)}）…`]);
+    const data = await fileToB64(desensFile);
+    desensLog(["已提交，正在还原版式…"]);
+    const res = await api("/api/desens/convert", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(Object.assign({files: [{name: desensFile.name, data}]}, desensPayload())),
+      signal: ctrl.signal
+    });
+    desensResult = res;
+    renderDesensResult(res);
+    const s = res.stats || {};
+    const red = res.redactions || {};
+    desensLog([`提取方式：${res.engine_label}（${res.mode === "absolute" ? "绝对定位" : "流式排版"}）`,
+               `完成：${s.pages} 页 / ${s.paragraphs} 段 / ${s.tables} 表 / ${s.images} 图`,
+               red.enabled ? `脱敏命中 ${red.total} 处` : "未启用脱敏",
+               `已导出 ${res.docx.name}（${fmtSize(res.docx.bytes)}）`]
+              .concat((res.notes || []).map(n=>`说明：${n}`)));
+  }catch(err){
+    const msg = err.name === "AbortError" ? "等待超过 20 分钟，已放弃" : err.message;
+    desensLog([`失败：${msg}`]);
+    $("desens-summary").innerHTML = `<div class="error-card">${escapeHtml(msg)}</div>`;
+  }finally{
+    clearInterval(ticker);
+    clearTimeout(guard);
+    desensBusy = false; btn.disabled = false; btn.textContent = "开始转换";
+  }
+}
+
+function renderDesensResult(res){
+  const s = res.stats || {}, red = res.redactions || {};
+  const pills = [
+    pill(res.by_coordinates, res.by_coordinates ? "按坐标还原" : "按结构还原", res.by_coordinates ? "ok" : "warn"),
+    pill(true, res.mode === "absolute" ? "绝对定位" : "流式排版"),
+    pill(s.pages > 0, `${s.pages} 页`),
+    pill(s.tables > 0, `${s.tables} 张表`),
+    pill(s.images > 0, `${s.images} 张图`),
+    pill(red.enabled, red.enabled ? `脱敏 ${red.total} 处` : "未脱敏", red.enabled ? "ok" : "")
+  ].join(" ");
+  const rows = [
+    ["提取方式", escapeHtml(res.engine_label || res.engine || "")],
+    ["段落 / 标题", `${s.paragraphs || 0} 段 · ${s.headings || 0} 个标题`],
+    ["字符数", `${s.chars || 0}`],
+    ["产出文件", `${escapeHtml(res.docx.name)} · ${fmtSize(res.docx.bytes || 0)}`]
+  ].map(([k,v])=>`<div><span class="muted">${k}</span> ${v}</div>`).join("");
+  const notes = (res.notes || []).length
+    ? `<div style="margin-top:8px;font-size:12px;line-height:1.7" class="muted">`
+      + (res.notes || []).map(n=>`· ${escapeHtml(n)}`).join("<br>") + "</div>"
+    : "";
+  const hits = (red.rules || []).length
+    ? `<div style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--line)">`
+      + red.rules.map(r=>`<div class="redact-hit"><span class="nm">${escapeHtml(r.title)} ×${r.count}</span>
+           <span class="sm">${escapeHtml((r.samples || []).join("　"))}</span></div>`).join("")
+      + "</div>"
+    : "";
+  $("desens-summary").innerHTML =
+    `<div class="kv" style="margin-bottom:8px">${pills}</div>`
+    + `<div class="kv" style="flex-direction:column;gap:4px">${rows}</div>` + notes + hits;
+  $("desens-preview-note").textContent =
+    `${res.preview_pages || 0} / ${s.pages || 0} 页 · 被遮掉的位置用黄色标出`;
+  $("desens-preview").innerHTML = res.preview_html || '<span class="muted">（没有可预览的内容）</span>';
+  const dl = $("desens-download");
+  dl.textContent = `下载 ${res.docx.name}`;
+  dl.hidden = false;
+}
+
 // ---- 知识库问答 ------------------------------------------------------
 function kbInit(){
   const dz = $("kb-dropzone");
@@ -1098,7 +1418,7 @@ function kbInit(){
   });
   $("kb-docs").addEventListener("click", (e)=>{
     const btn = e.target.closest("button[data-del]");
-    if(btn) kbDelete(btn.dataset.del);
+    if(btn) kbDelete(btn.dataset.del, btn.dataset.cat || "");
   });
   renderKbFiles();
 }
@@ -1153,10 +1473,16 @@ function renderKbStatus(){
   const s = kbState;
   if(!s) return;
   const v = s.vector || {};
+  const projects = s.projects || [];
   $("kb-stats").innerHTML =
+    `<span>分类 <b>${projects.length}</b></span>` +
     `<span>文档 <b>${s.documents}</b></span>` +
     `<span>文本块 <b>${s.chunks}</b></span>` +
-    `<span class="muted">目录 ${escapeHtml(s.materials_dir || "")}</span>`;
+    `<span class="muted">目录 ${escapeHtml(s.projects_dir || "")}</span>`;
+  $("kb-cats").innerHTML = projects.length
+    ? projects.map(p=>`<span class="pill" title="${escapeHtml(p.dir || "")}">`
+        + `${escapeHtml(p.name)} · ${p.documents} 个文件</span>`).join("")
+    : '<span class="muted" style="font-size:11.5px">暂无分类：上传文件时填一个项目分类即可创建</span>';
   const coverage = v.coverage == null ? "—" : (v.coverage * 100).toFixed(0) + "%";
   $("kb-vector").innerHTML =
     (v.enabled ? pill(!!v.ready, v.ready ? "向量就绪" : "向量未就绪")
@@ -1202,19 +1528,21 @@ function renderKbStatus(){
         <span class="nm" title="${escapeHtml(f.path)}">${escapeHtml(f.title || "")}</span>
         <span class="tags">
           <span class="pill">${escapeHtml(f.kind || "")}</span>
-          <span class="pill">${escapeHtml(f.level || "")}</span>
+          <span class="pill">${escapeHtml(f.project || "未分类")}</span>
           ${f.note && badNote(f.note) ? `<span class="pill warn" title="${escapeHtml(f.note)}">解析异常</span>` : ""}
         </span>
-        ${f.deletable ? `<button class="rm" data-del="${escapeHtml(f.name || f.title || "")}" title="删除并同步清理索引">×</button>` : ""}
+        ${f.deletable ? `<button class="rm" data-del="${escapeHtml(f.name || f.title || "")}" data-cat="${escapeHtml(f.project || "")}" title="删除并同步清理索引">×</button>` : ""}
       </li>`).join("");
   }
-  const projectOptions = ['<option value="">全部项目</option>'].concat(
-    (s.projects || []).map(p=>`<option value="${escapeHtml(p.project)}">${escapeHtml(p.project || "(未标注)")} · ${p.documents}</option>`)
-  ).join("");
-  $("kb-ask-project").innerHTML = projectOptions;
-  $("kb-project-list").innerHTML = (s.projects || [])
-    .filter(p=>p.project)
-    .map(p=>`<option value="${escapeHtml(p.project)}"></option>`).join("");
+  // 全局搜索永远排第一：忘了文件放哪个分类时选中它就能在所有库里搜
+  const scopeSelect = $("kb-ask-scope");
+  const previousScope = scopeSelect.value;
+  scopeSelect.innerHTML = ['<option value="">全局搜索（所有知识库）</option>']
+    .concat(projects.map(p=>`<option value="${escapeHtml(p.name)}">${escapeHtml(p.name)} · ${p.documents} 个文件</option>`))
+    .join("");
+  if(Array.from(scopeSelect.options).some(o=>o.value === previousScope)) scopeSelect.value = previousScope;
+  $("kb-category-list").innerHTML = projects
+    .map(p=>`<option value="${escapeHtml(p.name)}"></option>`).join("");
 }
 
 async function kbUpload(){
@@ -1227,8 +1555,7 @@ async function kbUpload(){
     kbSetLog([`已提交 ${files.length} 个文件，正在解析 / 切块 / 建索引（首次会加载本地向量模型，稍慢）…`]);
     const res = await uploadJson("/api/kb/upload", JSON.stringify({
         files,
-        project: $("kb-project").value.trim(),
-        level: $("kb-level").value
+        category: $("kb-category").value.trim()
       }), {
       onProgress: (e)=>{
         if(!e.lengthComputable) return;
@@ -1240,7 +1567,7 @@ async function kbUpload(){
     const stats = res.stats || {};
     const vec = (stats.vectors || {});
     const lines = [
-      `入库完成：新增 ${stats.added ?? 0} · 更新 ${stats.updated ?? 0} · 跳过 ${stats.skipped ?? 0} · 删除 ${stats.removed ?? 0} · 文本块 ${stats.chunks ?? 0}`
+      `入库完成（分类：${res.category || "未分类"}）：新增 ${stats.added ?? 0} · 更新 ${stats.updated ?? 0} · 跳过 ${stats.skipped ?? 0} · 删除 ${stats.removed ?? 0} · 文本块 ${stats.chunks ?? 0}`
     ];
     if(vec.model) lines.push(vec.ok
       ? `向量：新算 ${vec.embedded ?? 0} 条，复用 ${vec.reused ?? 0} 条，覆盖率 ${((vec.coverage ?? 0)*100).toFixed(0)}%`
@@ -1262,13 +1589,13 @@ async function collectKbUploads(){
   return out;
 }
 
-async function kbDelete(name){
-  if(!confirm(`删除「${name}」并同步清理索引？`)) return;
-  kbSetLog([`删除 ${name} …`]);
+async function kbDelete(name, category){
+  if(!confirm(`从分类「${category || "未分类"}」删除「${name}」并同步清理该分类的索引？`)) return;
+  kbSetLog([`删除 ${name}（${category || "未分类"}）…`]);
   try{
     const res = await api("/api/kb/delete", {
       method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({name})
+      body: JSON.stringify({name, category: category || ""})
     });
     kbSetLog([`已删除 ${res.removed || name} 及其索引，原内容不会再被检索到。`]);
     if(res.status){ kbState = res.status; renderKbStatus(); }
@@ -1325,17 +1652,24 @@ function kbCitationsHtml(citations){
   if(!citations || !citations.length) return "";
   const rows = citations.map(c=>{
     const tags = [
-      c.used ? `<span class="pill ok">已被回答引用</span>` : `<span class="pill">仅召回·未使用</span>`,
       c.kind ? `<span class="pill">${escapeHtml(c.kind)}</span>` : "",
       c.bm25_rank ? `<span class="pill">关键词 #${c.bm25_rank}</span>` : "",
       c.vector_rank ? `<span class="pill">向量 #${c.vector_rank}</span>` : "",
       (c.score != null) ? `<span class="pill">融合分 ${Number(c.score).toFixed(4)}</span>` : ""
     ].join("");
-    return `<div class="src"><div class="idx">[${c.index}]</div><div class="txt">`
-      + `<div><b>${escapeHtml(c.source)}</b>${c.section ? " · " + escapeHtml(c.section) : ""}</div>`
-      + `<div class="snip">${escapeHtml(c.snippet || "")}</div>`
-      + `<div class="tags">${tags}</div>`
-      + `</div></div>`;
+    const state = c.used ? `<span class="pill ok">已被回答引用</span>` : `<span class="pill">仅召回·未使用</span>`;
+    // 详细引文优先用命中片段的完整原文，没有就退回摘要
+    const body = c.text || c.snippet || "";
+    return `<details class="src" data-idx="${c.index}">`
+      + `<summary><span class="idx">[${c.index}]</span>`
+      + `<span class="nm" title="${escapeHtml(c.source + (c.section ? " · " + c.section : ""))}"><b>${escapeHtml(c.source)}</b>`
+      + `${c.section ? '<span class="muted"> · ' + escapeHtml(c.section) + "</span>" : ""}</span>`
+      + (c.project ? `<span class="pill">${escapeHtml(c.project)}</span>` : "")
+      + state
+      + `<span class="caret">›</span></summary>`
+      + `<div class="sbody"><div class="snip">${escapeHtml(body)}</div>`
+      + `<div class="tags">${tags}</div></div>`
+      + `</details>`;
   }).join("");
   const usedCount = citations.filter(c=>c.used).length;
   const hint = usedCount < citations.length
@@ -1343,8 +1677,23 @@ function kbCitationsHtml(citations){
       + `标「仅召回·未使用」的条目只是本次检索里最接近的候选，不代表答案依据；`
       + `如果一条都没被引用，说明资料里没有能回答这个问题的内容。</div>`
     : "";
-  return `<details class="srcs" open><summary>来源（${citations.length}）· 其中 ${usedCount} 条被回答引用</summary>`
+  return `<details class="srcs" open><summary>引文来源（${citations.length}）· 其中 ${usedCount} 条被回答引用 · 点文件名展开原文</summary>`
     + rows + hint + `</details>`;
+}
+
+// 正文里的 [1][2] 可以直接展开对应的引文条目
+function bindCitationJumps(root){
+  (root || document).querySelectorAll(".cite").forEach(el=>{
+    if(el.dataset.bound) return;
+    el.dataset.bound = "1";
+    el.onclick = ()=>{
+      const n = Number((el.textContent || "").replace(/\D/g, ""));
+      const row = root.querySelector(`.src[data-idx="${n}"]`);
+      if(!row) return;
+      row.open = true;
+      row.scrollIntoView({block:"nearest", behavior:"smooth"});
+    };
+  });
 }
 
 async function kbAsk(){
@@ -1363,8 +1712,7 @@ async function kbAsk(){
       body: JSON.stringify({
         question,
         use_llm: $("kb-use-llm").checked,
-        project: $("kb-ask-project").value,
-        level: $("kb-ask-level").value,
+        scope: $("kb-ask-scope").value,
         retrieval: $("kb-ask-mode").value,
         top_k: Number($("kb-ask-topk").value)
       })
@@ -1377,6 +1725,7 @@ async function kbAsk(){
       : (res.answer_source === "unreadable" ? "未用模型：命中片段无法识别" : "无命中"));
     const v = res.vector || {};
     const meta = [
+      `<span>${res.projects > 1 ? "全局搜索 · " + res.projects + " 个知识库" : (res.scope && res.scope !== "全部" ? "知识库：" + escapeHtml(res.scope) : "全局搜索")}</span>`,
       `<span>检索：${escapeHtml(modeLabel)}</span>`,
       `<span>命中 ${res.hits ?? 0} 块</span>`,
       (res.bm25_mode === "or" ? `<span>关键词：放宽匹配（无精确命中）</span>` : ""),
@@ -1392,6 +1741,7 @@ async function kbAsk(){
       + warn + kbCitationsHtml(res.citations);
     thinking.querySelector(".ans").innerHTML = html;
     thinking.querySelector(".meta").innerHTML = meta;
+    bindCitationJumps(thinking);
     $("kb-question").value = "";
   }catch(err){
     thinking.querySelector(".ans").innerHTML = `<span style="color:var(--err)">提问失败：${escapeHtml(err.message)}</span>`;
@@ -1440,8 +1790,7 @@ async function startRun(){
       prompt,
       files,
       llm: $("opt-llm").checked,
-      live: $("opt-live").checked && !$("opt-demo").checked,
-      demo: $("opt-demo").checked
+      live: $("opt-live").checked
     });
     if(files.length){
       uploadNote(`正在上传 ${files.length} 个材料（${fmtSize(body.length)}，含编码开销）…`);
@@ -1510,16 +1859,13 @@ async function renderJob(job){
     renderRunning(job);
     return;
   }
-  const banner = job.demo
-    ? '<div class="demo-banner">⚠️ 这是内置演示报告，与你在需求里输入的公司无关。取消勾选「演示模式」即可按你的输入分析。</div>'
-    : '';
   if(job.report_html){
-    $("report").innerHTML = banner + job.report_html;
+    $("report").innerHTML = job.report_html;
   }else{
     // 兜底：HTML 渲染失败时直接展示 Markdown，绝不留着旧报告。
     let md = "";
     try{ md = await api(`/api/jobs/${job.id}/report.md`); }catch(err){}
-    $("report").innerHTML = banner + (md
+    $("report").innerHTML = (md
       ? `<div class="error-card">报告渲染失败，下面是原始 Markdown</div><pre>${escapeHtml(md)}</pre>`
       : '<div class="empty"><div class="big">报告为空</div><div>请查看左侧运行日志。</div></div>');
   }

@@ -25,9 +25,12 @@ class KbQaCase(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.tmp = Path(tempfile.mkdtemp(prefix="kb-qa-"))
         cls.files = kb_corpus.materialize(cls.tmp / "corpus")
-        cls.kb_dir = cls.tmp / "kb"
+        cls.kb_dir = cls.tmp / "kb"          # 知识库根目录（下面按分类分开存）
+        office = kb.ensure_project(cls.kb_dir, "office-demo")
         kb.index([str(cls.files["2025年报摘要.md"]), str(cls.files["风控审核意见.docx"])],
-                 kb_dir=cls.kb_dir, level="internal", project="office-demo")
+                 kb_dir=office)
+        other = kb.ensure_project(cls.kb_dir, "投后-其他")
+        kb.index([str(cls.files["其他项目_投后底稿.md"])], kb_dir=other)
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -72,10 +75,22 @@ class TestRetrievalAndCitations(KbQaCase):
         self.assertIn("[2] 来源：乙.md", context)
         self.assertEqual([c["index"] for c in citations], [1, 2])
 
-    def test_filters_are_honoured(self) -> None:
+    def test_scope_limits_search_to_one_knowledge_base(self) -> None:
         out = kb_qa.ask("应收账款周转天数", kb_dir=self.kb_dir, top_k=5,
-                        level="confidential", use_llm=False)
-        self.assertEqual(out["hits"], 0, "密级过滤必须对问答生效")
+                        scope="投后-其他", use_llm=False)
+        self.assertTrue(out["citations"])
+        self.assertEqual({cite["project"] for cite in out["citations"]}, {"投后-其他"})
+        office = kb_qa.ask("应收账款周转天数", kb_dir=self.kb_dir, top_k=5,
+                           scope="office-demo", use_llm=False)
+        self.assertTrue(office["citations"])
+        self.assertEqual({cite["project"] for cite in office["citations"]}, {"office-demo"})
+
+    def test_unknown_scope_is_reported_not_silently_global(self) -> None:
+        out = kb_qa.ask("应收账款周转天数", kb_dir=self.kb_dir, top_k=5,
+                        scope="不存在的分类", use_llm=False)
+        self.assertEqual(out["hits"], 0)
+        self.assertEqual(out["answer_source"], "none")
+        self.assertTrue(any("分类" in w for w in out["warnings"]))
 
 
 class TestGenerationFallbacks(KbQaCase):

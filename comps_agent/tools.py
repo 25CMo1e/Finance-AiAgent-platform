@@ -321,6 +321,42 @@ def _register_builtin_tools() -> None:
     ))
 
     register(Tool(
+        name="document_to_docx",
+        title="文档转可编辑 Word（版式还原 + 可选脱敏）",
+        description=(
+            "把 PDF / 图片 / Word / 文本转成可编辑的 .docx，版式尽量贴回原稿："
+            "数字版 PDF 按逐行坐标还原（页面尺寸、页边距、字号、居中标题、缩进、"
+            "表格、图片都在），扫描件与图片走内网 OCR 的结构化结果按层级还原。"
+            "可选在导出前脱敏：phone / idcard / bank / email / uscc / amount，"
+            "外加自定义关键词；style=token 换成标记（[手机号]），partial 保留头尾。"
+            "mode=flow 是段落 + 真表格（便于编辑），absolute 逐行按原坐标浮动（最像原稿）。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "源文件路径（PDF / 图片 / Word / 文本）"},
+                "out_path": {"type": "string", "description": "输出 .docx 路径（可选，默认与源文件同名同目录）"},
+                "mode": {"type": "string", "enum": ["flow", "absolute"],
+                         "description": "还原方式，默认 flow"},
+                "rules": {"type": "array", "items": {"type": "string"},
+                          "description": "要启用的脱敏规则 id，如 [\"phone\", \"email\"]；留空 = 不脱敏"},
+                "keywords": {"type": "array", "items": {"type": "string"},
+                             "description": "自定义脱敏关键词（按原文精确匹配）"},
+                "style": {"type": "string", "enum": ["token", "partial"],
+                          "description": "遮蔽方式，默认 token"},
+                "mark_masks": {"type": "boolean",
+                               "description": "是否在 Word 里用黄色底纹标出被遮掉的位置"},
+            },
+            "required": ["path"],
+        },
+        handler=_document_to_docx,
+        scopes=("internal",),     # 原稿可能含内部信息 → 结果不许外发
+        read_only=False,          # 会写 .docx
+        source="comps_agent/desens.py",
+        tags=("文档", "产出物", "内部数据"),
+    ))
+
+    register(Tool(
         name="write_table",
         title="制表（CSV）",
         description=(
@@ -749,8 +785,8 @@ def _register_builtin_tools() -> None:
             "properties": {
                 "paths": {"type": "array", "items": {"type": "string"},
                           "description": "文件或目录路径列表"},
-                "level": {"type": "string", "description": "密级标记，默认 internal"},
-                "project": {"type": "string", "description": "所属项目/场景（便于过滤）"},
+                "category": {"type": "string",
+                             "description": "入库到哪个项目分类知识库；留空 = 未分类"},
                 "owner": {"type": "string", "description": "提交人（可选）"},
                 "vectors": {"type": "boolean",
                             "description": "是否同时更新向量索引，默认 true；false = 只更新关键词索引"},
@@ -760,11 +796,12 @@ def _register_builtin_tools() -> None:
             "required": ["paths"],
         },
         # kb_dir 不在 JSON schema 里（模型看不到），只在代码/运维侧指定知识库根目录。
-        handler=lambda paths, level="internal", project="", owner="",
-        vectors=True, rebuild_vectors=False, kb_dir=None: kb.index(
-            paths, kb_dir=Path(kb_dir) if kb_dir else kb.DEFAULT_KB_DIR,
-            level=level, project=project, owner=owner, vectors=vectors,
-            rebuild_vectors=rebuild_vectors),
+        handler=lambda paths, category="", owner="", vectors=True,
+        rebuild_vectors=False, kb_dir=None: kb.index(
+            paths,
+            kb_dir=(kb.ensure_project(Path(kb_dir) if kb_dir else kb.DEFAULT_KB_DIR, category)
+                    if category else (Path(kb_dir) if kb_dir else kb.DEFAULT_KB_DIR)),
+            owner=owner, vectors=vectors, rebuild_vectors=rebuild_vectors),
         scopes=("internal",),
         read_only=False,
         source="comps_agent/kb.py",
@@ -786,19 +823,18 @@ def _register_builtin_tools() -> None:
             "properties": {
                 "query": {"type": "string", "description": "检索词或问题关键词"},
                 "top_k": {"type": "integer", "description": "返回条数，默认 6"},
-                "level": {"type": "string", "description": "按密级过滤（可选）"},
-                "project": {"type": "string", "description": "按项目过滤（可选）"},
+                "category": {"type": "string",
+                             "description": "只搜某个项目分类知识库；留空 = 全局搜索所有分类"},
                 "kind": {"type": "string", "enum": ["text", "table"], "description": "按块类型过滤（可选）"},
                 "retrieval": {"type": "string", "enum": ["auto", "hybrid", "bm25", "vector"],
                               "description": "检索模式，默认 auto（混合；向量不可用时按配置降级 BM25）"},
             },
             "required": ["query"],
         },
-        handler=lambda query, top_k=6, level=None, project=None, kind=None,
-        retrieval=None, kb_dir=None: kb.search(
-            query, kb_dir=Path(kb_dir) if kb_dir else kb.DEFAULT_KB_DIR,
-            top_k=top_k, level=level, project=project, kind=kind,
-            retrieval=retrieval),
+        handler=lambda query, top_k=6, category="", kind=None,
+        retrieval=None, kb_dir=None: kb.search_scope(
+            query, kb_root=Path(kb_dir) if kb_dir else kb.DEFAULT_KB_DIR,
+            scope=category or "", top_k=top_k, kind=kind, retrieval=retrieval),
         scopes=("internal",),
         source="comps_agent/kb.py",
         tags=("知识库", "内部数据"),
@@ -901,6 +937,36 @@ def _export_report(markdown: str, out_path: str, format: str = "docx", title: st
     return export.export(markdown, Path(out_path), fmt=format, title=title)
 
 
+def _document_to_docx(path: str, out_path: str = "", mode: str = "flow",
+                      rules: list | None = None, keywords: list | None = None,
+                      style: str = "token", mark_masks: bool = False) -> dict:
+    """文件脱敏页的实现：文件 → 可编辑 Word（版式还原 + 可选脱敏）。"""
+
+    from . import desens
+
+    src = Path(path).expanduser()
+    try:
+        data = src.read_bytes()
+    except OSError as exc:
+        return {"ok": False, "error": f"无法读取文件：{exc}"}
+    target = Path(out_path).expanduser() if out_path else src.with_suffix(".docx")
+    try:
+        result = desens.convert(src.name, data, target.parent, mode=mode,
+                                rule_ids=list(rules or []), keywords=list(keywords or []),
+                                style=style, mark_masks=mark_masks)
+    except desens.DesensError as exc:
+        return {"ok": False, "error": str(exc)}
+    written = Path(result["docx"]["path"])
+    if written != target:                       # 文件名由源文件决定，如需指定则改名
+        try:
+            written.replace(target)
+        except OSError:
+            target = written
+    return {"ok": True, "path": str(target), "engine": result["engine_label"],
+            "mode": result["mode"], "stats": result["stats"],
+            "redactions": result["redactions"], "notes": result["notes"]}
+
+
 def _write_table(headers: list, rows: list, out_path: str) -> dict:
     """制表：写 CSV（标准库实现，零依赖；XLSX/Word/PDF 见路线图阶段一）。"""
 
@@ -963,14 +1029,18 @@ def _kb_vector(action: str, force: bool = False, probe: bool = False,
     root = Path(kb_dir) if kb_dir else kb.DEFAULT_KB_DIR
     action = (action or "status").strip().lower()
     if action == "rebuild":
-        outcome = kb.reindex_vectors(root, force=bool(force))
+        outcome = kb.reindex_all(root, force=bool(force))
         stats = outcome.get("stats") or {}
         return {
             "action": "rebuild", "force": bool(force), "ok": bool(stats.get("ok")),
             "embedded": stats.get("embedded", 0), "reused": stats.get("reused", 0),
             "error": stats.get("error", ""), **outcome.get("status", {}),
         }
-    return {"action": "status", **kb.vector_status(root, probe=bool(probe))}
+    if probe:
+        projects = kb.list_projects(root)
+        target = Path(projects[0]["dir"]) if projects else root
+        return {"action": "status", **kb.vector_status(target, probe=True)}
+    return {"action": "status", **kb.overview(root)["vector"]}
 
 
 def _kb_vector_audit(result: dict) -> dict:

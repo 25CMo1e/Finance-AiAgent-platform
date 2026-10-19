@@ -10,7 +10,7 @@
 4. **增量更新**：按文件 sha256 哈希比对，未变跳过、变了重编、删了清理。
 5. **本地向量（P3）**：向量只在本机算（``embedding.py``：sentence-transformers +
    ``models/bge-small-zh-v1.5``），与 chunk 用稳定的内容寻址 id（``chunks.chunk_id``）
-   关联，一起存在 ``kb/index.db``；BM25 与向量用 RRF 融合，不做
+   关联，存在各自分类的 ``kb/projects/<分类>/index.db``；BM25 与向量用 RRF 融合，不做
    「BM25 分值 + 余弦相似度」这种量纲不一致的相加。
 6. **数据边界**：调用方（tools.py）把 kb_index / kb_search 标为 internal，
    检索结果只允许进本地模型。
@@ -32,6 +32,7 @@ import hashlib
 import io
 import os
 import re
+import shutil
 import sqlite3
 import time
 import zipfile
@@ -49,6 +50,14 @@ SUPPORTED_EXTS = {
 DEFAULT_KB_DIR = Path(__file__).resolve().parent.parent / "kb"
 CHUNK_SIZE = 900        # 每块目标字符数
 CHUNK_OVERLAP = 120     # 相邻块重叠，避免切断句子
+
+# 分类（项目）知识库：每个分类一个独立目录，各自一套 index.db + materials/
+#   kb/projects/<分类>/index.db
+#   kb/projects/<分类>/materials/<原始文件>
+#   kb/projects/<分类>/name.txt      ← 分类显示名（目录名做了文件系统转义）
+PROJECTS_DIRNAME = "projects"
+MATERIALS_DIRNAME = "materials"
+UNCATEGORIZED = "未分类"
 
 _CJK = r"\u4e00-\u9fff"
 _CJK_RUN = re.compile(f"[{_CJK}]+")
@@ -328,7 +337,7 @@ def chunks_of(path: Path) -> tuple[list[Chunk], str]:
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS documents(
   id INTEGER PRIMARY KEY, path TEXT UNIQUE, title TEXT, kind TEXT,
-  size INTEGER, mtime REAL, hash TEXT, level TEXT, project TEXT, owner TEXT,
+  size INTEGER, mtime REAL, hash TEXT, owner TEXT,
   note TEXT, indexed_at TEXT, parser TEXT
 );
 CREATE TABLE IF NOT EXISTS chunks(
@@ -352,6 +361,88 @@ def _connect(kb_dir: Path) -> sqlite3.Connection:
     con.executescript(SCHEMA)
     _migrate(con)
     return con
+
+
+# --------------------------------------------------------------------------- #
+# 分类知识库：一个分类 = 一个独立目录（独立 index.db + 独立 materials/）
+# --------------------------------------------------------------------------- #
+
+_BAD_DIR_CHARS = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+
+
+def safe_project_key(name: str) -> str:
+    """分类名 → 目录名（去掉文件系统非法字符，保留中文便于直接翻目录）。"""
+
+    key = _BAD_DIR_CHARS.sub("_", (name or "").strip()).strip().strip(".")
+    key = re.sub(r"\s+", " ", key)[:64].strip()
+    return key or UNCATEGORIZED
+
+
+def project_dir(kb_root: Path = DEFAULT_KB_DIR, name: str = "") -> Path:
+    """分类对应的知识库目录（不创建）。"""
+
+    return Path(kb_root) / PROJECTS_DIRNAME / safe_project_key(name)
+
+
+def ensure_project(kb_root: Path = DEFAULT_KB_DIR, name: str = "") -> Path:
+    """创建（或复用）一个分类知识库目录，返回该分类的 kb_dir。"""
+
+    root = Path(kb_root)
+    key = safe_project_key(name)
+    candidates = [root / PROJECTS_DIRNAME / key]
+    # 目录名转义后可能撞车（A/B 与 A:B）→ 加短哈希区分，保证两个分类不混库
+    if (root / PROJECTS_DIRNAME / key / "name.txt").exists():
+        existing = (root / PROJECTS_DIRNAME / key / "name.txt").read_text(encoding="utf-8").strip()
+        if existing and existing != (name or "").strip():
+            suffix = hashlib.sha1((name or "").encode("utf-8")).hexdigest()[:6]
+            candidates.append(root / PROJECTS_DIRNAME / f"{key}-{suffix}")
+    dest = candidates[-1]
+    (dest / MATERIALS_DIRNAME).mkdir(parents=True, exist_ok=True)
+    label = (name or "").strip() or UNCATEGORIZED
+    try:
+        (dest / "name.txt").write_text(label, encoding="utf-8")
+    except OSError:
+        pass
+    # 先建好空库：分类一创建就出现在下拉里，后续入库失败也不会"分类凭空消失"
+    _connect(dest).close()
+    return dest
+
+
+def project_name(kb_dir: Path) -> str:
+    """分类知识库的显示名（name.txt 缺失时退回目录名）。"""
+
+    kb_dir = Path(kb_dir)
+    try:
+        label = (kb_dir / "name.txt").read_text(encoding="utf-8").strip()
+    except OSError:
+        label = ""
+    return label or kb_dir.name
+
+
+def list_projects(kb_root: Path = DEFAULT_KB_DIR) -> list[dict]:
+    """列出全部分类知识库（含各自文档/块数），按名称排序。"""
+
+    base = Path(kb_root) / PROJECTS_DIRNAME
+    if not base.is_dir():
+        return []
+    out: list[dict] = []
+    for child in sorted(base.iterdir(), key=lambda p: p.name):
+        if not child.is_dir() or not (child / "index.db").exists():
+            continue
+        name = project_name(child)
+        documents = chunks = 0
+        try:
+            con = sqlite3.connect(child / "index.db")
+            try:
+                documents = con.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
+                chunks = con.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+            finally:
+                con.close()
+        except sqlite3.DatabaseError:
+            pass
+        out.append({"name": name, "key": child.name, "dir": str(child),
+                    "documents": documents, "chunks": chunks})
+    return sorted(out, key=lambda item: item["name"])
 
 
 def _chunk_id(kind: str, section: str, text: str) -> str:
@@ -716,9 +807,37 @@ def reindex_vectors(kb_dir: Path = DEFAULT_KB_DIR, *, force: bool = False,
     return {"stats": stats, "status": vector_status(kb_dir)}
 
 
+def reindex_all(kb_root: Path = DEFAULT_KB_DIR, *, force: bool = False,
+                log=None) -> dict:
+    """对所有分类知识库重建向量；没有分类目录时按单库处理。"""
+
+    projects = list_projects(kb_root)
+    if not projects:
+        return reindex_vectors(Path(kb_root), force=force, log=log)
+    per_project: list[dict] = []
+    ok = True
+    embedded = reused = chunks = vectors = 0
+    for item in projects:
+        outcome = reindex_vectors(Path(item["dir"]), force=force, log=log)
+        stats = outcome.get("stats") or {}
+        ok = ok and bool(stats.get("ok"))
+        embedded += int(stats.get("embedded") or 0)
+        reused += int(stats.get("reused") or 0)
+        chunks += int(stats.get("chunks") or 0)
+        vectors += int(stats.get("vectors") or 0)
+        per_project.append({"project": item["name"], "stats": stats,
+                            "status": outcome.get("status") or {}})
+    return {
+        "stats": {"ok": ok, "embedded": embedded, "reused": reused,
+                  "chunks": chunks, "vectors": vectors,
+                  "coverage": round(vectors / chunks, 4) if chunks else 1.0},
+        "projects": per_project,
+        "status": overview(kb_root)["vector"],
+    }
+
+
 def index(paths: Iterable[str | Path], kb_dir: Path = DEFAULT_KB_DIR,
-          level: str = "internal", project: str = "", owner: str = "",
-          prune: bool = True, log=None, vectors: bool = True,
+          owner: str = "", prune: bool = True, log=None, vectors: bool = True,
           rebuild_vectors: bool = False) -> dict:
     """索引/更新文档（按哈希增量）并补齐本地向量。返回统计信息。
 
@@ -765,10 +884,10 @@ def index(paths: Iterable[str | Path], kb_dir: Path = DEFAULT_KB_DIR,
                 stats["updated"] += 1
             else:
                 cur = con.execute(
-                    "INSERT INTO documents(path,title,kind,size,mtime,hash,level,project,owner,"
-                    "note,indexed_at,parser) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO documents(path,title,kind,size,mtime,hash,owner,"
+                    "note,indexed_at,parser) VALUES(?,?,?,?,?,?,?,?,?,?)",
                     (key, path.stem, path.suffix.lower().lstrip("."), path.stat().st_size,
-                     path.stat().st_mtime, digest, level, project, owner, note,
+                     path.stat().st_mtime, digest, owner, note,
                      time.strftime("%Y-%m-%d %H:%M:%S"), parser),
                 )
                 doc_id = int(cur.lastrowid)
@@ -822,18 +941,11 @@ def _match_query(seg: str, mode: str) -> str:
     return _match_tokens([t for t in seg.split() if t], mode)
 
 
-def _filter_clause(level: Optional[str], project: Optional[str],
-                   kind: Optional[str]) -> tuple[str, list]:
-    """权限/业务过滤（SQL 层执行，先过滤再排序/打分 —— 不让越权内容进候选集）。"""
+def _filter_clause(kind: Optional[str]) -> tuple[str, list]:
+    """业务过滤（SQL 层执行，先过滤再排序/打分）。"""
 
     where: list[str] = []
     params: list = []
-    if level:
-        where.append("d.level = ?")
-        params.append(level)
-    if project:
-        where.append("d.project = ?")
-        params.append(project)
     if kind:
         where.append("c.kind = ?")
         params.append(kind)
@@ -948,7 +1060,6 @@ def _fuse_rrf(rankings: dict[str, list], rrf_k: int,
 
 
 def search(query: str, kb_dir: Path = DEFAULT_KB_DIR, top_k: int = 6,
-           level: Optional[str] = None, project: Optional[str] = None,
            kind: Optional[str] = None, snippet_chars: int = 240,
            retrieval: Optional[str] = None, bm25_top_k: Optional[int] = None,
            vector_top_k: Optional[int] = None, rrf_k: Optional[int] = None) -> dict:
@@ -985,7 +1096,7 @@ def search(query: str, kb_dir: Path = DEFAULT_KB_DIR, top_k: int = 6,
 
     con = _connect(Path(kb_dir))
     try:
-        extra, params = _filter_clause(level, project, kind)
+        extra, params = _filter_clause(kind)
 
         bm25_rows: list[tuple] = []
         if want in ("auto", "bm25", "hybrid", "vector"):
@@ -1128,6 +1239,135 @@ def search(query: str, kb_dir: Path = DEFAULT_KB_DIR, top_k: int = 6,
     }
 
 
+def _scope_targets(kb_root: Path, scope: str = "") -> list[dict]:
+    """scope → 要检索的知识库目录列表。空 scope = 全部分类。"""
+
+    root = Path(kb_root)
+    projects = list_projects(root)
+    if projects:
+        wanted = (scope or "").strip()
+        if not wanted:
+            return projects
+        return [p for p in projects if p["name"] == wanted or p["key"] == wanted]
+    # 没有分类目录时：kb_root 本身就是一个知识库（老版本 / 单库用法）
+    return [{"name": project_name(root) if (root / "name.txt").exists() else "",
+             "key": "", "dir": str(root)}]
+
+
+def _merge_vector_info(blocks: list[dict]) -> dict:
+    chunks = sum(int(block.get("chunks") or 0) for block in blocks)
+    vectors = sum(int(block.get("vectors") or 0) for block in blocks)
+    return {
+        "enabled": all(bool(b.get("enabled", True)) for b in blocks) if blocks else True,
+        "used": any(bool(b.get("used")) for b in blocks),
+        "ready": all(bool(b.get("ready")) for b in blocks) if blocks else False,
+        "coverage": round(vectors / chunks, 4) if chunks else 1.0,
+        "chunks": chunks,
+        "vectors": vectors,
+        "pending": sum(int(b.get("pending") or 0) for b in blocks),
+        "model": next((b.get("model") for b in blocks if b.get("model")), ""),
+        "reason": next((b.get("reason") for b in blocks if b.get("reason")), ""),
+        "last_error": next((b.get("last_error") for b in blocks if b.get("last_error")), ""),
+        "dim": next((b.get("dim") for b in blocks if b.get("dim")), None),
+    }
+
+
+def search_scope(query: str, kb_root: Path = DEFAULT_KB_DIR, scope: str = "",
+                 top_k: int = 6, **kwargs) -> dict:
+    """按分类检索：``scope`` 为空 = 全局搜索（所有分类），否则只搜该分类。
+
+    每个分类是独立的 SQLite 库，全局搜索对各自的召回结果做二次 RRF 融合，
+    避免不同库里量纲不同的分值直接相加。
+    """
+
+    root = Path(kb_root)
+    targets = _scope_targets(root, scope)
+    scope_label = (scope or "").strip()
+    if not targets:
+        return {
+            "query": query, "mode": "empty", "tokens": [], "hits": [],
+            "retrieval": "none", "bm25_mode": "", "vector": {},
+            "warnings": [f"没有找到知识库分类「{scope_label}」"],
+            "kb_dir": str(root), "scope": scope_label, "projects": 0,
+        }
+
+    want = max(1, int(top_k))
+    results: list[tuple[dict, dict]] = []
+    warnings: list[str] = []
+    for item in targets:
+        try:
+            result = search(query, kb_dir=Path(item["dir"]), top_k=want, **kwargs)
+        except Exception as exc:  # noqa: BLE001 - 单个分类失败不应拖垮全局搜索
+            explicit_vector = str(kwargs.get("retrieval") or "").strip().lower() == "vector"
+            if len(targets) == 1 or explicit_vector:
+                # 显式"仅向量"是用户的明确要求：任何分类不可用都要如实报错，不静默降级
+                raise
+            warnings.append(f"【{item['name']}】检索失败：{type(exc).__name__}: {exc}")
+            continue
+        results.append((item, result))
+
+    if not results:
+        return {
+            "query": query, "mode": "empty", "tokens": [], "hits": [],
+            "retrieval": "none", "bm25_mode": "", "vector": {},
+            "warnings": warnings or ["没有可检索的知识库"],
+            "kb_dir": str(root), "scope": scope_label or "全部", "projects": 0,
+        }
+
+    if len(results) == 1:
+        item, result = results[0]
+        out = dict(result)
+        out["hits"] = [dict(hit, project=item["name"]) for hit in result.get("hits", [])]
+        out["scope"] = item["name"]
+        out["projects"] = 1
+        out["warnings"] = warnings + list(result.get("warnings") or [])
+        return out
+
+    fusion_k = int(kwargs.get("rrf_k") or retrieval_config()["rrf_k"])
+    fused: dict[tuple, float] = {}
+    store: dict[tuple, dict] = {}
+    for item, result in results:
+        for rank, hit in enumerate(result.get("hits") or [], start=1):
+            key = (item["name"], hit.get("chunk_id") or hit.get("path") or
+                   (hit.get("text") or "")[:80])
+            fused[key] = fused.get(key, 0.0) + 1.0 / (fusion_k + rank)
+            if key not in store:
+                store[key] = dict(hit, project=item["name"])
+        for warning in result.get("warnings") or []:
+            warnings.append(f"【{item['name']}】{warning}")
+
+    hits: list[dict] = []
+    for key, score in sorted(fused.items(), key=lambda pair: -pair[1])[:want]:
+        hit = store[key]
+        hit["kb_score"] = hit.get("score")
+        hit["score"] = round(score, 6)
+        hits.append(hit)
+
+    modes = {result.get("retrieval") for _item, result in results if result.get("hits")}
+    if modes == {"bm25"}:
+        actual = "bm25"
+    elif modes == {"vector"}:
+        actual = "vector"
+    else:
+        actual = "hybrid"
+
+    first = results[0][1]
+    return {
+        "query": query,
+        "mode": first.get("mode", "and"),
+        "tokens": first.get("tokens", []),
+        "hits": hits,
+        "retrieval": actual,
+        "bm25_mode": "or" if any(
+            result.get("bm25_mode") == "or" for _item, result in results) else "and",
+        "vector": _merge_vector_info([result.get("vector") or {} for _item, result in results]),
+        "warnings": warnings,
+        "kb_dir": str(root),
+        "scope": scope_label or "全部",
+        "projects": len(results),
+    }
+
+
 def stats(kb_dir: Path = DEFAULT_KB_DIR) -> dict:
     """知识库概览：文档数 / 块数 / 各类型分布 / 向量索引状态。"""
 
@@ -1137,15 +1377,241 @@ def stats(kb_dir: Path = DEFAULT_KB_DIR) -> dict:
         chunks = con.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
         kinds = dict(con.execute("SELECT kind, COUNT(*) FROM chunks GROUP BY kind").fetchall())
         files = [
-            {"title": row[0], "path": row[1], "kind": row[2], "level": row[3],
-             "indexed_at": row[4], "note": row[5]}
+            {"title": row[0], "path": row[1], "kind": row[2],
+             "indexed_at": row[3], "note": row[4]}
             for row in con.execute(
-                "SELECT title, path, kind, level, indexed_at, note FROM documents ORDER BY title")
+                "SELECT title, path, kind, indexed_at, note FROM documents ORDER BY title")
         ]
     finally:
         con.close()
     return {"documents": docs, "chunks": chunks, "by_kind": kinds, "files": files,
             "vector": vector_status(kb_dir), "kb_dir": str(kb_dir)}
+
+
+def overview(kb_root: Path = DEFAULT_KB_DIR) -> dict:
+    """全部知识库的汇总视图：按分类聚合文档/块/向量与文件列表。"""
+
+    root = Path(kb_root)
+    projects = list_projects(root)
+    if not projects:
+        if (root / "index.db").exists():
+            data = stats(root)
+            data["projects"] = []
+            data["mode"] = "single"
+            return data
+        cfg = embedding.config()
+        return {
+            "documents": 0, "chunks": 0, "by_kind": {}, "files": [],
+            "projects": [], "mode": "projects",
+            "vector": {"enabled": cfg.enabled, "ready": True, "coverage": 1.0,
+                       "vectors": 0, "chunks": 0, "pending": 0, "model": cfg.model,
+                       "dim": None, "reason": "知识库还是空的：上传文件入库时会自动生成向量"},
+            "kb_dir": str(root),
+        }
+
+    documents = chunks = 0
+    kinds: dict[str, int] = {}
+    files: list[dict] = []
+    vectors: list[dict] = []
+    for item in projects:
+        data = stats(Path(item["dir"]))
+        item["documents"] = data["documents"]
+        item["chunks"] = data["chunks"]
+        documents += data["documents"]
+        chunks += data["chunks"]
+        for kind, count in (data.get("by_kind") or {}).items():
+            kinds[kind] = kinds.get(kind, 0) + int(count)
+        for entry in data.get("files") or []:
+            files.append(dict(entry, project=item["name"], project_key=item["key"]))
+        vectors.append(data.get("vector") or {})
+    files.sort(key=lambda entry: (entry.get("project", ""), entry.get("title", "")))
+    return {
+        "documents": documents, "chunks": chunks, "by_kind": kinds, "files": files,
+        "projects": projects, "mode": "projects",
+        "vector": _merge_vector_info(vectors),
+        "kb_dir": str(root),
+    }
+
+
+def _is_within(path: Path, base: Path) -> bool:
+    try:
+        Path(path).resolve().relative_to(Path(base).resolve())
+        return True
+    except (ValueError, OSError):
+        return False
+
+
+def _place_material(src: Path, dest_dir: Path, *, move: bool = True) -> Path:
+    """把原始文件放进分类的 materials/；重名时加序号，绝不覆盖。
+
+    ``move=False`` 时只复制：老库里的绝对路径可能指向本目录之外（例如在数据库
+    副本上做迁移），那种文件不能搬走，否则会把真实资料挪进临时目录。
+    """
+
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    target = dest_dir / src.name
+    if src.resolve() == target.resolve():
+        return target
+    index = 1
+    while target.exists():
+        index += 1
+        target = dest_dir / f"{src.stem} ({index}){src.suffix}"
+    if move:
+        shutil.move(str(src), str(target))
+    else:
+        shutil.copy2(src, target)
+    return target
+
+
+def _move_material(src: Path, dest_dir: Path) -> Path:
+    """把文件搬进分类的 materials/（仅用于确认过在库目录内的文件）。"""
+
+    return _place_material(src, dest_dir, move=True)
+
+
+def migrate_legacy(kb_root: Path = DEFAULT_KB_DIR, log=None) -> dict:
+    """把老版单库（kb/index.db 里按 project 字段分组）拆成分类知识库。
+
+    幂等：迁移完把旧库改名备份（index.db.migrated-<时间>），下次调用直接跳过。
+    已有的 BM25 索引与向量按行复制，不重新解析、不重算向量。
+    """
+
+    emit = log or (lambda _message: None)
+    root = Path(kb_root)
+    legacy = root / "index.db"
+    if not legacy.is_file():
+        return {"migrated": False, "reason": "没有旧版单库"}
+
+    con = sqlite3.connect(legacy)
+    con.row_factory = sqlite3.Row
+    try:
+        _migrate(con)
+        cols = {row[1] for row in con.execute("PRAGMA table_info(documents)")}
+        if "path" not in cols:
+            return {"migrated": False, "reason": "旧库结构不完整"}
+        proj = "COALESCE(project,'')" if "project" in cols else "''"
+        rows = con.execute(
+            "SELECT id, path, title, kind, size, mtime, hash, owner, note, indexed_at, parser,"
+            f" {proj} AS project FROM documents").fetchall()
+        if not rows:
+            return {"migrated": False, "reason": "旧库没有文档"}
+
+        groups: dict[str, list[sqlite3.Row]] = {}
+        for row in rows:
+            groups.setdefault((row["project"] or "").strip() or UNCATEGORIZED, []).append(row)
+
+        meta = {row[0]: row[1] for row in con.execute("SELECT key, value FROM embedding_meta")}
+        copied = 0
+        project_hashes: dict[str, Path] = {}
+        for name, docs in groups.items():
+            dest = ensure_project(root, name)
+            dest_con = _connect(dest)
+            try:
+                if meta:
+                    _set_meta(dest_con, meta)
+                for doc in docs:
+                    src = Path(doc["path"])
+                    target = src
+                    if src.is_file():
+                        target = _place_material(
+                            src, dest / MATERIALS_DIRNAME,
+                            move=_is_within(src, root / MATERIALS_DIRNAME),
+                        )
+                        try:
+                            project_hashes.setdefault(_hash(target), dest)
+                        except OSError:
+                            pass
+                    cur = dest_con.execute(
+                        "INSERT INTO documents(path,title,kind,size,mtime,hash,owner,note,"
+                        "indexed_at,parser) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        (str(target.resolve()) if target.exists() else str(src),
+                         doc["title"], doc["kind"], doc["size"], doc["mtime"], doc["hash"],
+                         doc["owner"], doc["note"], doc["indexed_at"], doc["parser"]),
+                    )
+                    doc_id = int(cur.lastrowid)
+                    for chunk in con.execute(
+                            "SELECT seq, section, kind, text, chunk_id FROM chunks"
+                            " WHERE doc_id=? ORDER BY seq", (doc["id"],)).fetchall():
+                        chunk_cur = dest_con.execute(
+                            "INSERT INTO chunks(doc_id,seq,section,kind,text,chunk_id)"
+                            " VALUES(?,?,?,?,?,?)",
+                            (doc_id, chunk["seq"], chunk["section"], chunk["kind"],
+                             chunk["text"], chunk["chunk_id"]),
+                        )
+                        dest_con.execute(
+                            "INSERT INTO fts(rowid, seg) VALUES(?,?)",
+                            (int(chunk_cur.lastrowid),
+                             _seg_for_index(f"{chunk['section'] or ''} {chunk['text'] or ''}")),
+                        )
+                        vector = con.execute(
+                            "SELECT model_key,dim,vec,created_at,updated_at"
+                            " FROM chunk_vectors WHERE chunk_id=?",
+                            (chunk["chunk_id"],),
+                        ).fetchone()
+                        if vector:
+                            dest_con.execute(
+                                "INSERT OR REPLACE INTO chunk_vectors"
+                                "(chunk_id,doc_id,model_key,dim,vec,created_at,updated_at)"
+                                " VALUES(?,?,?,?,?,?,?)",
+                                (chunk["chunk_id"], doc_id, vector["model_key"],
+                                 vector["dim"], vector["vec"], vector["created_at"],
+                                 vector["updated_at"]),
+                            )
+                    copied += 1
+                dest_con.commit()
+            finally:
+                dest_con.close()
+            emit(f"        分类「{name}」：{len(docs)} 个文件")
+    finally:
+        con.close()
+
+    # 旧 materials/ 里没被索引过的残留文件 → 归入「未分类」并补索引
+    legacy_materials = root / MATERIALS_DIRNAME
+    leftovers = [p for p in legacy_materials.glob("*") if p.is_file()] if legacy_materials.is_dir() else []
+    if leftovers:
+        seen_hashes: set[str] = set(project_hashes)
+        default_dest: Optional[Path] = None
+
+        def uncategorized() -> Path:
+            nonlocal default_dest
+            if default_dest is None:
+                default_dest = ensure_project(root, UNCATEGORIZED)
+            return default_dest
+
+        fresh: list[str] = []
+        for path in leftovers:
+            try:
+                digest = _hash(path)
+            except OSError:
+                continue
+            owner = project_hashes.get(digest)
+            if digest in seen_hashes:
+                # 内容与已入库文件完全一致（常见于重复上传产生的 "x (2).pdf"）
+                # 文件跟着原文件归到同一分类并保留，但不再建一份重复索引，
+                # 避免检索结果里出现两条一模一样的原文
+                target = _move_material(path, (owner or uncategorized()) / MATERIALS_DIRNAME)
+                emit(f"        跳过重复文件 {target.name}（与已入库文件内容相同）")
+                continue
+            target = _move_material(path, uncategorized() / MATERIALS_DIRNAME)
+            seen_hashes.add(digest)
+            fresh.append(str(target))
+        if fresh:
+            index(fresh, kb_dir=uncategorized(), log=emit)
+
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backup = root / f"index.db.migrated-{stamp}"
+    legacy.rename(backup)
+    for suffix in ("-wal", "-shm"):
+        sidecar = root / f"index.db{suffix}"
+        if sidecar.exists():
+            sidecar.unlink()
+    try:
+        legacy_materials.rmdir()
+    except OSError:
+        pass
+    emit(f"        旧库已备份为 {backup.name}")
+    return {"migrated": True, "documents": copied, "projects": sorted(groups),
+            "backup": str(backup)}
 
 
 def _main(argv: Optional[list[str]] = None) -> int:
@@ -1166,23 +1632,28 @@ def _main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--probe", action="store_true", help="状态检查时真正加载一次模型")
     parser.add_argument("--index", nargs="*", default=None,
                         help="先索引这些文件/目录，再打印状态")
-    parser.add_argument("--level", default="internal", help="配合 --index 的密级标记")
-    parser.add_argument("--project", default="", help="配合 --index 的项目标记")
+    parser.add_argument("--category", default="", help="配合 --index：入库到哪个分类知识库")
+    parser.add_argument("--migrate", action="store_true",
+                        help="把老版单库按 project 拆分成分类知识库")
     args = parser.parse_args(argv)
 
     kb_dir = Path(args.kb_dir).expanduser()
+    if args.migrate:
+        print(f"迁移完成：{migrate_legacy(kb_dir, log=print)}")
     if args.index:
-        outcome = index(args.index, kb_dir=kb_dir, level=args.level,
-                        project=args.project, log=print)
+        target = ensure_project(kb_dir, args.category) if args.category else kb_dir
+        outcome = index(args.index, kb_dir=target, log=print)
         print(f"索引完成：{outcome}")
     if args.rebuild_vectors:
-        outcome = reindex_vectors(kb_dir, force=args.force, log=print)
+        outcome = reindex_all(kb_dir, force=args.force, log=print)
         print(f"重建完成：{outcome['stats']}")
     if args.status or not (args.index or args.rebuild_vectors):
-        overview = stats(kb_dir)
-        vector = overview["vector"]
-        print(f"知识库：{overview['kb_dir']}")
-        print(f"  文档 {overview['documents']} 个｜chunk {overview['chunks']} 块｜类型 {overview['by_kind']}")
+        data = overview(kb_dir)
+        vector = data["vector"]
+        print(f"知识库：{data['kb_dir']}")
+        print(f"  文档 {data['documents']} 个｜chunk {data['chunks']} 块｜类型 {data['by_kind']}")
+        for item in data.get("projects") or []:
+            print(f"  分类「{item['name']}」：{item['documents']} 个文件 / {item['chunks']} 块")
         print(f"  向量：enabled={vector['enabled']} ready={vector['ready']} "
               f"coverage={vector['coverage']} 已算 {vector['vectors']}/{vector['chunks']} "
               f"（dim={vector['dim']}, model={vector['model']}）")

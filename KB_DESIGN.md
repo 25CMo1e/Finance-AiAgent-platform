@@ -49,7 +49,8 @@
 ### 1. 入库（`kb_index` 工具）
 - 输入：文件/目录路径（或网页剪藏、邮件导出）
 - 复用现有 `documents.py`：`.docx/.xlsx/.pptx/.pdf/.txt/.md/.csv` 全部能读（OOXML 自研解析 + pypdf 可选）
-- 每个文档记录元数据：`来源路径、标题、类型、大小、修改时间、密级、所属项目/公司、提交人`
+- 每个文档记录元数据：`来源路径、标题、类型、大小、修改时间、提交人`；
+  所属分类由文件所在的知识库目录决定（不再在文档行上冗余一个 `project` 字段）
 
 ### 2. 解析与结构化
 - 正文按标题层级切块（标题作为块的 `section` 字段），每块 500–1000 字，重叠 100 字防切断句子
@@ -60,18 +61,20 @@
   服务不可用时退回原行为——标注原因、不入库。解析结果统一过 `documents.local_verdict`，
   不合格的绝不入库
 
-### 3. 切分与索引（SQLite 单文件）
+### 3. 切分与索引（SQLite，每个分类一个库）
 ```sql
-documents(id, path, title, kind, level, project, owner, mtime, hash)
+documents(id, path, title, kind, owner, mtime, hash)
 chunks(id, doc_id, seq, section, text, chars)
 fts(seg, content='', tokenize='unicode61')   -- 存切分后的 seg 文本 + 原文 chunk_id
 terms(term, canonical, note)                 -- 术语/同义词表（可选，提升召回）
 ```
-- 索引文件放 `kb/index.db`（与 `output/` 分离），可随时重建
+- 分类目录：`kb/projects/<分类>/index.db` + `kb/projects/<分类>/materials/`（`name.txt` 存原始分类名）；
+  每个分类一套独立的 FTS5 与向量表，提问时只打开所选分类的库
+- 全局搜索：遍历各分类库分别召回，再用 RRF 做二次融合（不同库的分值量纲不直接相加）
 - 用文件 `hash` 判重与增量更新（只重编改动过的文件）
 
 ### 4. 检索（`kb_search` 工具）
-- 输入：`query`、`top_k`、过滤条件（`project` / `level` / `kind` / 时间范围）
+- 输入：`query`、`top_k`、检索范围（某个分类 / 全局）、`kind`（文本 / 表格，可选）
 - 流程：切分查询 → FTS5 BM25 排序 → 命中块合并去重 → 返回 `{片段, 来源文件, 章节, 页码/表名, 相关度}`
 - 过滤在 SQL 层做，**权限过滤优先于排序**（无权访问的内容不进入候选集）
 
@@ -157,7 +160,7 @@ terms(term, canonical, note)                 -- 术语/同义词表（可选，�
 |---|---|---|
 | 模型 | `BAAI/bge-small-zh-v1.5`（512 维，约 92MB） | 中文检索向、体积小、CPU 可跑；16GB MacBook Air 上内存与速度都宽松 |
 | 运行时 | 项目 `.venv`（Python 3.12）+ CPU 推理 | 不动系统 Python / bundled runtime；不依赖 MPS，稳定优先 |
-| 向量存储 | 同一个 `kb/index.db` 的 `chunk_vectors` 表（float32 BLOB） | 不引入第二套存储/服务端组件；事务与 chunk 元数据天然同源 |
+| 向量存储 | 每个分类 `index.db` 里的 `chunk_vectors` 表（float32 BLOB） | 不引入第二套存储/服务端组件；事务与 chunk 元数据天然同源 |
 | 检索 | BM25 + 向量 → **RRF**（`k=60`，排名从 1 起） | BM25 分值与余弦相似度量纲不同，不能直接相加 |
 | 暴力检索 | NumPy 余弦（向量已 L2 归一化，点积即余弦） | 十万级以内足够快；上限由 `KB_VECTOR_MAX_SCAN` 控制，超过则明确跳过并告警 |
 
@@ -182,8 +185,8 @@ terms(term, canonical, note)                 -- 术语/同义词表（可选，�
 3. 查询向量化（加 bge-zh 官方查询指令前缀）→ 余弦召回；
 4. 两路候选按 `chunk_id` 去重；
 5. RRF 融合：`score = Σ weight / (k + rank)`；
-6. **过滤在打分之前**：`level` / `project` / `kind` 都是 SQL 条件，BM25 与向量两条路径都先过滤，
-   越权内容不进入候选集（不靠提示词"请忽略"）；
+6. **隔离在打分之前**：分类之间是互相独立的库，检索时只打开目标分类的 SQLite 文件，
+   别的分类的资料根本不在候选集里（不靠提示词"请忽略"）；`kind` 过滤仍在 SQL 层、先过滤再打分；
 7. 返回 Top-K，保留原有字段（片段/来源/章节/类型/相关度），并补充 `chunk_id`、两路排名与分数。
 
 ### 9.4 对照评测（合成语料 12 文档 / 26 块，Top-5）
@@ -305,9 +308,8 @@ terms(term, canonical, note)                 -- 术语/同义词表（可选，�
 
 * **chunk 过长会被截断**：bge-small-zh 的输入上限 512 token，所以编码时按
   `KB_EMBEDDING_MAX_CHARS=512` 做 head 3/4 + tail 1/4 截断；超长块的中间部分语义不参与向量。
-* **权限模型仍是"调用方传过滤条件"**：`level`/`project` 过滤有效且必须先于打分（已测），
-  但系统还没有按人授权的身份体系（沿用 KB_DESIGN 第七节的缺口），`kb_search` 不传过滤条件
-  就会检索全部密级。
+* **分类隔离靠"库目录"，不是按人授权**：每个分类是独立 `index.db`，不选分类时走全局搜索；
+  系统仍没有按人授权的身份体系（沿用 KB_DESIGN 第七节的缺口），能打开页面的人就能搜全部分类。
 * **暴力检索**：规模到百万块需要换 HNSW/向量扩展，当前实现按"正确性优先"选择全扫。
 * **评测集很小**：结论是初步验证。要下生产结论，需要把真实问题集与真实语料接进来重跑。
 * **数据边界**：本地向量 ≠ 整个 RAG 本地。`llm.py` 里上传材料解析已标记 `internal`，

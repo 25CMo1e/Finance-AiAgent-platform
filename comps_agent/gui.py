@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import SimpleCookie
 from pathlib import Path
 from typing import Optional
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from . import mdrender, tools
 
@@ -45,7 +45,9 @@ INDEX_PATH = Path(__file__).resolve().parent / "webui" / "index.html"
 html_escape = html_lib.escape
 DEFAULT_RUNS_DIR = ROOT / "output" / "gui"
 KB_DIR = ROOT / "kb"                       # 知识库根目录（与代码默认值一致）
-KB_MATERIALS_DIR = KB_DIR / "materials"    # 从网页上传进知识库的原始文件
+KB_MATERIALS_DIR = KB_DIR / "materials"    # 老版单库的材料目录（仅迁移时使用）
+KB_PROJECTS_DIR = KB_DIR / "projects"      # 分类知识库：每类一个 index.db + materials/
+DESENS_DIR = ROOT / "output" / "desens"    # 文件脱敏页的产出（每次转换一个目录）
 
 # 任务目录里的产出物按类型提供（Office/PDF 走下载，SVG 走内联预览）
 _MIME_TYPES = {
@@ -74,7 +76,7 @@ IDLE_CONNECTION_TIMEOUT = 75.0
 
 # Bumped whenever the frontend/backend contract changes; shown in the UI so it
 # is obvious whether the running process is the current code.
-GUI_BUILD = "v9 · AI 平台 Demo"
+GUI_BUILD = "v10 · AI 平台 Demo"   # v10：新增「文件脱敏」页（版式还原 → 可编辑 Word）
 
 
 def lan_ips() -> list[str]:
@@ -167,7 +169,6 @@ class Job:
     live: bool
     llm: bool
     out_dir: Path
-    demo: bool = False
     sid: str = ""  # browser session that submitted it (shared server hygiene)
     files: list = field(default_factory=list)  # paths of uploaded material
     materials: list = field(default_factory=list)  # their display names
@@ -187,7 +188,7 @@ class Job:
 
     @property
     def mode(self) -> str:
-        parts = ["演示模式（忽略输入）"] if self.demo else ["实时联网"]
+        parts = ["实时联网"]
         parts.append("DeepSeek 叙述" if self.llm else "确定性模板")
         return " · ".join(parts)
 
@@ -210,7 +211,6 @@ class Job:
             "out_dir": str(self.out_dir),
             "elapsed": round((self.finished or time.time()) - self.created, 1),
             "title": _report_title(report_md) if report_md else "报告预览",
-            "demo": self.demo,
             "materials": list(self.materials),
             "material_count": len(self.materials),
             "plan": dict(self.meta.get("plan") or {}),
@@ -301,11 +301,11 @@ def _decode_uploads(items) -> list:
     return out
 
 
-def _save_kb_upload(name: str, data: bytes) -> Path:
-    """把上传文件落到知识库材料目录；同名文件按"更新"处理（覆盖后重建索引）。"""
+def _save_kb_upload(name: str, data: bytes, materials_dir: Path) -> Path:
+    """把上传文件落到该分类知识库的 materials/；同名文件按"更新"处理。"""
 
-    KB_MATERIALS_DIR.mkdir(parents=True, exist_ok=True)
-    path = KB_MATERIALS_DIR / _safe_material_name(name)
+    materials_dir.mkdir(parents=True, exist_ok=True)
+    path = materials_dir / _safe_material_name(name)
     path.write_bytes(data)
     return path
 
@@ -413,28 +413,32 @@ def _kb_info() -> dict:
     from . import embedding, kb
     from .llm import _config, internal_egress_allowed
 
-    overview = kb.stats(KB_DIR)
+    overview = kb.overview(KB_DIR)
     vector = overview.get("vector") or {}
+    projects = overview.get("projects") or []
+    materials_roots = [str((Path(item["dir"]) / kb.MATERIALS_DIRNAME).resolve())
+                       for item in projects]
     files = []
     for item in overview.get("files", []):
         path = str(item.get("path") or "")
+        resolved = str(Path(path).resolve()) if path else ""
         files.append({
             "title": item.get("title", ""),
             "name": Path(path).name,
             "path": path,
             "kind": item.get("kind", ""),
-            "level": item.get("level", ""),
+            "project": item.get("project", ""),
             "indexed_at": item.get("indexed_at", ""),
             "note": item.get("note", ""),
-            # 只有网页上传进 materials/ 的文件才允许在页面上删除；外部索引目录不动。
-            "deletable": path.startswith(str(KB_MATERIALS_DIR)),
+            # 只有落在某个分类 materials/ 里的文件才允许在页面上删除
+            "deletable": any(resolved.startswith(root + os.sep) for root in materials_roots),
         })
     cfg = _config()
     allowed, why = internal_egress_allowed(cfg["base_url"])
     embed_cfg = embedding.config()
     return {
         "kb_dir": str(KB_DIR),
-        "materials_dir": str(KB_MATERIALS_DIR),
+        "projects_dir": str(KB_PROJECTS_DIR),
         "documents": overview.get("documents", 0),
         "chunks": overview.get("chunks", 0),
         "by_kind": overview.get("by_kind", {}),
@@ -451,7 +455,7 @@ def _kb_info() -> dict:
             "reason": vector.get("reason", ""),
             "last_error": vector.get("last_error", ""),
         },
-        "projects": _kb_projects(),
+        "projects": projects,
         "embedding": {
             "model": embed_cfg.model,
             "local_path": embed_cfg.local_path,
@@ -484,43 +488,30 @@ def _using_project_venv() -> bool:
         return False
 
 
-def _kb_projects() -> list[dict]:
-    """库里出现过哪些 project（用于问答/上传时的过滤下拉）。"""
-
-    import sqlite3
-
-    db = KB_DIR / "index.db"
-    if not db.exists():
-        return []
-    try:
-        with sqlite3.connect(db) as con:
-            rows = con.execute(
-                "SELECT COALESCE(project,''), COUNT(*) FROM documents GROUP BY 1 ORDER BY 2 DESC"
-            ).fetchall()
-        return [{"project": project, "documents": count} for project, count in rows]
-    except sqlite3.DatabaseError:
-        return []
-
-
 def _kb_upload(payload: dict) -> dict:
     """上传文件 → 落盘 → 走工具注册表入库（同一路径有审计、有 caller）。"""
+
+    from . import kb
 
     uploads = _decode_uploads(payload.get("files"))
     if not uploads:
         return {"error": "没有收到文件。"}
-    project = str(payload.get("project") or "").strip()
-    level = str(payload.get("level") or "internal").strip() or "internal"
+    category = (str(payload.get("category") or "").strip()
+                or str(payload.get("project") or "").strip()
+                or kb.UNCATEGORIZED)
+    project_dir = kb.ensure_project(KB_DIR, category)
+    materials = project_dir / kb.MATERIALS_DIRNAME
     saved: list[str] = []
     failed: list[dict] = []
     for name, data in uploads:
         try:
-            saved.append(str(_save_kb_upload(name, data)))
+            saved.append(str(_save_kb_upload(name, data, materials)))
         except OSError as exc:
             failed.append({"name": name, "error": f"保存失败：{exc}"})
     outcome = {"saved": saved, "failed": failed}
+    outcome["category"] = kb.project_name(project_dir)
     if saved:
-        result = tools.call("kb_index", paths=saved, level=level, project=project,
-                            kb_dir=str(KB_DIR))
+        result = tools.call("kb_index", paths=saved, kb_dir=str(project_dir))
         outcome["ok"] = bool(result.get("ok"))
         outcome["stats"] = result.get("result") if result.get("ok") else None
         if not result.get("ok"):
@@ -530,29 +521,81 @@ def _kb_upload(payload: dict) -> dict:
 
 
 def _kb_delete(payload: dict) -> dict:
-    """删除网页上传的文件并同步清理索引（只允许删 materials/ 里的文件）。"""
+    """删除某个分类里网页上传的文件，并同步清理该分类自己的索引。"""
+
+    import glob as _glob
+
+    from . import kb
 
     requested = _safe_material_name(str(payload.get("name") or ""))
-    target = (KB_MATERIALS_DIR / requested).resolve()
-    if not target.is_file():
-        # 前端可能只传了不带扩展名的标题：按 stem 匹配一个真实文件
-        import glob as _glob
+    category = str(payload.get("category") or "").strip()
+    projects = kb.list_projects(KB_DIR)
+    if category:
+        projects = [item for item in projects
+                    if item["name"] == category or item["key"] == category]
+    # 没传分类时：在所有分类里找同名文件（兼容旧前端）
+    for item in projects:
+        materials = Path(item["dir"]) / kb.MATERIALS_DIRNAME
+        target = (materials / requested).resolve()
+        if not target.is_file():
+            pattern = _glob.escape(requested) + ".*"
+            matches = sorted(p for p in materials.glob(pattern) if p.is_file())
+            if len(matches) == 1:
+                target = matches[0].resolve()
+        if not target.is_file():
+            continue
+        try:
+            target.relative_to(materials.resolve())
+        except ValueError:
+            return {"error": "路径越界。"}
+        target.unlink()
+        result = tools.call("kb_index", paths=[str(materials)], kb_dir=item["dir"])
+        return {"ok": bool(result.get("ok")), "removed": target.name,
+                "category": item["name"],
+                "error": result.get("error"), "status": _kb_info()}
+    return {"error": f"文件不存在：{requested}"}
 
-        pattern = _glob.escape(requested) + ".*"
-        matches = sorted(p for p in KB_MATERIALS_DIR.glob(pattern) if p.is_file())
-        if len(matches) == 1:
-            target = matches[0].resolve()
+
+# ---- 文件脱敏：OCR / 版式还原 → 可编辑 Word --------------------------------
+
+_DESENS_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")
+
+
+def _desens_convert(payload: dict) -> dict:
+    """把上传的文件转成可编辑 Word（可选脱敏），返回预览与下载信息。"""
+
+    from . import desens
+
+    uploads = _decode_uploads(payload.get("files"))
+    if not uploads:
+        return {"error": "没有收到文件。"}
+    name, data = uploads[0]           # 一次一份：多份会分不清哪个 docx 对应哪份原稿
+    selected = [str(rule) for rule in (payload.get("rules") or [])
+                if isinstance(rule, (str, int))]
+    keywords = [w.strip() for w in
+                re.split(r"[,，;；\n\r\t]+", str(payload.get("keywords") or ""))
+                if w.strip()][:50]
+    job_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
+    out_dir = DESENS_DIR / job_id
     try:
-        target.relative_to(KB_MATERIALS_DIR.resolve())
-    except ValueError:
-        return {"error": "路径越界。"}
-    if not target.is_file():
-        return {"error": f"文件不存在：{requested}"}
-    target.unlink()
-    result = tools.call("kb_index", paths=[str(KB_MATERIALS_DIR)], level="internal",
-                        kb_dir=str(KB_DIR))
-    return {"ok": bool(result.get("ok")), "removed": target.name,
-            "error": result.get("error"), "status": _kb_info()}
+        result = desens.convert(
+            name, data, out_dir,
+            mode="absolute" if str(payload.get("mode")) == "absolute" else "flow",
+            rule_ids=selected, keywords=keywords,
+            style="partial" if str(payload.get("style")) == "partial" else "token",
+            mark_masks=bool(payload.get("mark_masks")),
+            force_ocr=bool(payload.get("force_ocr")),
+            use_cache=bool(payload.get("use_cache", True)),
+            max_pages=int(payload.get("max_pages") or 50),
+        )
+    except desens.DesensError as exc:
+        return {"error": str(exc)}
+    except Exception as exc:          # noqa: BLE001 - 页面要看到原因，而不是空白 500
+        return {"error": f"转换失败：{type(exc).__name__}: {exc}"}
+    result["id"] = job_id
+    result["docx"]["url"] = (f"/api/desens/files/{job_id}/"
+                             f"{quote(result['docx']['name'])}")
+    return result
 
 
 def _kb_ask(payload: dict) -> dict:
@@ -571,8 +614,7 @@ def _kb_ask(payload: dict) -> dict:
         retrieval = "auto"
     return kb_qa.ask(
         question, kb_dir=KB_DIR, top_k=top_k,
-        project=str(payload.get("project") or "").strip() or None,
-        level=str(payload.get("level") or "").strip() or None,
+        scope=str(payload.get("scope") or "").strip(),
         retrieval=retrieval,
         use_llm=bool(payload.get("use_llm", True)),
     )
@@ -599,11 +641,11 @@ class JobStore:
         with self._lock:
             return sum(1 for i in self._order if self._jobs[i].state == "queued")
 
-    def create(self, prompt: str, live: bool, llm: bool, demo: bool = False,
+    def create(self, prompt: str, live: bool, llm: bool,
                sid: str = "", uploads: Optional[list] = None) -> Job:
         stamp = time.strftime("%Y%m%d-%H%M%S")
         job_id = f"{stamp}-{uuid.uuid4().hex[:4]}"
-        job = Job(id=job_id, prompt=prompt, live=live, llm=llm, demo=demo, sid=sid,
+        job = Job(id=job_id, prompt=prompt, live=live, llm=llm, sid=sid,
                   out_dir=self.runs_dir / job_id)
         if uploads:
             upload_dir = job.out_dir / "uploads"
@@ -626,8 +668,6 @@ class JobStore:
                 f"当前 {busy} 个在跑、{max(0, self.queue_length() - 1)} 个在等。"
                 "轮到你会自动开始，期间的日志会照常刷新。"
             )
-        if demo:
-            job.log("提示：演示模式输出的是一份内置样例报告，与你在需求里写的公司无关。")
         threading.Thread(target=self._execute, args=(job,), daemon=True, name=f"job-{job_id}").start()
         return job
 
@@ -655,7 +695,7 @@ class JobStore:
         try:
             report_path = run_agent(
                 job.prompt, job.out_dir, use_llm=job.llm,
-                log=job.log, demo=job.demo, meta=job.meta,
+                log=job.log, meta=job.meta,
                 files=job.files,
             )
             with job.lock:
@@ -905,12 +945,41 @@ class Handler(BaseHTTPRequestHandler):
             self._json(_ocr_status())
             return
 
+        if path == "/api/desens/options":
+            from . import desens
+
+            self._json(desens.options())
+            return
+
         if path == "/api/jobs":
             self._json([j.snapshot(with_html=False, current_sid=self.sid)
                         for j in self.store.all()])
             return
 
         parts = [p for p in path.split("/") if p]
+        # 文件脱敏页下载：/api/desens/files/<job_id>/<文件名>
+        if len(parts) == 5 and parts[:3] == ["api", "desens", "files"]:
+            job_id, fname = parts[3], parts[4]
+            if not _DESENS_ID.fullmatch(job_id):
+                self._error(400, "任务号不合法。")
+                return
+            base = (DESENS_DIR / job_id).resolve()
+            target = (base / fname).resolve()
+            try:
+                target.relative_to(base)
+            except ValueError:
+                self._error(403, "路径越界。")
+                return
+            if not target.is_file():
+                self._error(404, "文件不存在或已被清理。")
+                return
+            ascii_name = re.sub(r"[^0-9A-Za-z._-]+", "_", target.name) or "document.docx"
+            self._send(200, target.read_bytes(),
+                       _MIME_TYPES.get(target.suffix.lower(),
+                                       "application/octet-stream"),
+                       {"Content-Disposition": f'attachment; filename="{ascii_name}"; '
+                                               f"filename*=UTF-8''{quote(target.name)}"})
+            return
         if len(parts) >= 3 and parts[0] == "api" and parts[1] == "jobs":
             job = self._job_or_404(parts[2])
             if job is None:
@@ -1007,7 +1076,6 @@ class Handler(BaseHTTPRequestHandler):
                 prompt,
                 live=bool(payload.get("live")),
                 llm=bool(payload.get("llm")),
-                demo=bool(payload.get("demo")),
                 sid=self.sid,
                 uploads=uploads,
             )
@@ -1017,6 +1085,15 @@ class Handler(BaseHTTPRequestHandler):
         # ---- OCR 测试页：本地解析 vs 远程 OCR 对照 -------------------------
         if path == "/api/ocr/test":
             result = _ocr_test(payload)
+            if result.get("error"):
+                self._error(400, str(result["error"]))
+                return
+            self._json(result)
+            return
+
+        # ---- 文件脱敏页：OCR / 版式还原 → 可编辑 Word -----------------------
+        if path == "/api/desens/convert":
+            result = _desens_convert(payload)
             if result.get("error"):
                 self._error(400, str(result["error"]))
                 return
@@ -1144,6 +1221,17 @@ def main(argv: Optional[list[str]] = None) -> int:
         args.token = "comps-" + uuid.uuid4().hex[:6]
         auto_token = True
     pinned = _persist_token(args.token) if auto_token else False
+
+    # 老版本只有一个 kb/index.db；启动时按 project 拆成分类知识库（幂等，失败不影响启动）
+    try:
+        from . import kb
+
+        outcome = kb.migrate_legacy(KB_DIR, log=print)
+        if outcome.get("migrated"):
+            print(f"  · 已把旧库拆分为 {len(outcome.get('projects') or [])} 个分类知识库"
+                  f"（旧库备份：{Path(outcome.get('backup', '')).name}）")
+    except Exception as exc:  # noqa: BLE001 - 迁移失败也要能起服务
+        print(f"  · ⚠ 旧知识库迁移失败：{type(exc).__name__}: {exc}")
 
     host = "0.0.0.0" if args.lan else args.host
     httpd = build_server(host, args.port, Path(args.out), token=args.token,

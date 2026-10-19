@@ -38,12 +38,16 @@ def build_context(hits: list[dict]) -> tuple[str, list[dict]]:
     for index, hit in enumerate(hits[:MAX_CONTEXT_CHUNKS], start=1):
         source = hit.get("source") or Path(hit.get("path", "")).name
         section = hit.get("section") or ""
+        project = hit.get("project") or ""
         label = f"{source}（{section}）" if section else source
+        if project:
+            label = f"{project} / {label}"
         blocks.append(f"[{index}] 来源：{label}\n{hit.get('text', '')}")
         citations.append({
             "index": index,
             "source": source,
             "section": section,
+            "project": project,
             "kind": hit.get("kind", ""),
             "path": hit.get("path", ""),
             "chunk_id": hit.get("chunk_id", ""),
@@ -64,16 +68,18 @@ def _fallback_answer(citations: list[dict], reason: str) -> str:
     lines = [f"（{reason}）没有生成结论，以下是知识库中检索到的原文片段，请人工判读：", ""]
     for cite in citations:
         label = f"{cite['source']}（{cite['section']}）" if cite["section"] else cite["source"]
+        if cite.get("project"):
+            label = f"{cite['project']} / {label}"
         lines.append(f"[{cite['index']}] {label}")
         lines.append(cite["snippet"])
         lines.append("")
     return "\n".join(lines).strip()
 
 
-def ask(question: str, kb_dir: Path = kb.DEFAULT_KB_DIR, *, top_k: int = DEFAULT_TOP_K,
-        project: Optional[str] = None, level: Optional[str] = None,
-        retrieval: Optional[str] = None, use_llm: bool = True) -> dict:
-    """检索 + 生成。返回结构直接给前端渲染。"""
+def ask(question: str, kb_dir: Path = kb.DEFAULT_KB_DIR, *, scope: str = "",
+        top_k: int = DEFAULT_TOP_K, retrieval: Optional[str] = None,
+        use_llm: bool = True) -> dict:
+    """检索 + 生成。``scope`` 为空 = 全局搜索（所有分类知识库）。"""
 
     question = (question or "").strip()
     if not question:
@@ -81,9 +87,9 @@ def ask(question: str, kb_dir: Path = kb.DEFAULT_KB_DIR, *, top_k: int = DEFAULT
                 "citations": [], "hits": 0, "retrieval": "none", "warnings": ["问题为空"],
                 "vector": {}, "llm": {"used": False, "error": "问题为空"}}
 
-    result = kb.search(question, kb_dir=Path(kb_dir), top_k=max(1, int(top_k)),
-                       level=level or None, project=project or None,
-                       retrieval=retrieval, snippet_chars=CONTEXT_CHARS)
+    result = kb.search_scope(question, kb_root=Path(kb_dir), scope=scope or "",
+                             top_k=max(1, int(top_k)),
+                             retrieval=retrieval, snippet_chars=CONTEXT_CHARS)
     hits = result.get("hits") or []
     context, citations = build_context(hits)
     warnings = list(result.get("warnings") or [])
@@ -94,7 +100,7 @@ def ask(question: str, kb_dir: Path = kb.DEFAULT_KB_DIR, *, top_k: int = DEFAULT
     quality = documents.text_quality("\n".join(hit.get("text", "") for hit in hits)) if hits else None
     if not hits:
         answer = ("知识库中没有检索到相关内容。可能原因：文件还没入库、问题里的说法与资料差别较大，"
-                  "或该项目/密级的过滤条件把资料排除了。")
+                  "或所选分类里没有相关资料（可以切到「全局搜索」再试一次）。")
         answer_source = "none"
     elif quality and not quality["readable"]:
         # 命中的是乱码（典型原因：PDF 子集字体/CID 编码没解出来、扫描件、编码不对）。
@@ -155,4 +161,6 @@ def ask(question: str, kb_dir: Path = kb.DEFAULT_KB_DIR, *, top_k: int = DEFAULT
         "warnings": warnings,
         "llm": llm_info,
         "kb_dir": str(kb_dir),
+        "scope": result.get("scope", ""),
+        "projects": result.get("projects", 0),
     }

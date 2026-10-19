@@ -10,8 +10,8 @@
 * 「回款变慢 / 收款周期拉长 / 利润质量」这类语义问题，正文里用的是**另一种说法**
   （付款周期延长、结算节奏放缓、利润的现金含量偏低），不把答案词直接写进去，
   否则关键词检索就能命中，向量检索的收益就无从测量；
-* 同一段"应收账款"事实分别放在 ``office-demo`` 与 ``other-project`` 两个项目、
-  以及 ``internal`` / ``confidential`` 两个密级下，用来验证过滤不能被向量路径绕过。
+* 同一段"应收账款"事实分别放在 ``office-demo`` 与 ``other-project`` 两个分类
+  知识库下，用来验证分类隔离不能被向量路径绕过。
 """
 
 from __future__ import annotations
@@ -177,21 +177,21 @@ COMPLIANCE_CHECKLIST = """# 合规检查清单（合成测试语料）
 """
 
 TEXT_FILES: dict[str, dict] = {
-    "2025年报摘要.md": {"text": ANNUAL_REPORT, "level": "internal", "project": "office-demo"},
-    "财务指标_2025.csv": {"text": FINANCE_CSV, "level": "internal", "project": "office-demo"},
-    "行业研究_半导体设备.md": {"text": INDUSTRY_NOTE, "level": "internal", "project": "office-demo"},
-    "办公会纪要_2025Q4.md": {"text": MEETING_MINUTES, "level": "internal", "project": "office-demo"},
-    "合同_采购框架协议.md": {"text": PROCUREMENT_CONTRACT, "level": "internal", "project": "office-demo"},
-    "行业研究_新能源储能.md": {"text": INDUSTRY_NEWENERGY, "level": "internal", "project": "office-demo"},
-    "合规检查清单.md": {"text": COMPLIANCE_CHECKLIST, "level": "internal", "project": "office-demo"},
-    "财务指标_2024.csv": {"text": FINANCE_2024_CSV, "level": "internal", "project": "office-demo"},
-    "其他项目_投后底稿.md": {"text": OTHER_PROJECT, "level": "internal", "project": "other-project"},
-    "其他项目_投后月报.md": {"text": OTHER_MONTHLY, "level": "internal", "project": "other-project"},
-    "机密_风控底稿.md": {"text": CONFIDENTIAL_NOTE, "level": "confidential", "project": "office-demo"},
+    "2025年报摘要.md": {"text": ANNUAL_REPORT, "project": "office-demo"},
+    "财务指标_2025.csv": {"text": FINANCE_CSV, "project": "office-demo"},
+    "行业研究_半导体设备.md": {"text": INDUSTRY_NOTE, "project": "office-demo"},
+    "办公会纪要_2025Q4.md": {"text": MEETING_MINUTES, "project": "office-demo"},
+    "合同_采购框架协议.md": {"text": PROCUREMENT_CONTRACT, "project": "office-demo"},
+    "行业研究_新能源储能.md": {"text": INDUSTRY_NEWENERGY, "project": "office-demo"},
+    "合规检查清单.md": {"text": COMPLIANCE_CHECKLIST, "project": "office-demo"},
+    "财务指标_2024.csv": {"text": FINANCE_2024_CSV, "project": "office-demo"},
+    "其他项目_投后底稿.md": {"text": OTHER_PROJECT, "project": "other-project"},
+    "其他项目_投后月报.md": {"text": OTHER_MONTHLY, "project": "other-project"},
+    "机密_风控底稿.md": {"text": CONFIDENTIAL_NOTE, "project": "office-demo"},
 }
 
 DOCX_NAME = "风控审核意见.docx"
-DOCX_META = {"level": "internal", "project": "office-demo"}
+DOCX_META = {"project": "office-demo"}
 
 
 def docx_bytes() -> bytes:
@@ -246,16 +246,17 @@ def docx_bytes() -> bytes:
 
 
 def groups() -> list[dict]:
-    """按 (level, project) 分组的文件清单，便于测试分组入库。"""
+    """按项目分类分组的文件清单，便于测试分库入库。"""
 
-    buckets: dict[tuple[str, str], list[str]] = {}
+    buckets: dict[str, list[str]] = {}
     for name, meta in TEXT_FILES.items():
-        buckets.setdefault((meta["level"], meta["project"]), []).append(name)
-    out = [
-        {"level": level, "project": project, "files": sorted(files)}
-        for (level, project), files in sorted(buckets.items())
-    ]
-    out.append({"level": DOCX_META["level"], "project": DOCX_META["project"], "files": [DOCX_NAME]})
+        buckets.setdefault(meta["project"], []).append(name)
+    out = [{"project": project, "files": sorted(files)}
+           for project, files in sorted(buckets.items())]
+    for group in out:
+        if group["project"] == DOCX_META["project"]:
+            group["files"].append(DOCX_NAME)
+            group["files"].sort()
     return out
 
 

@@ -305,8 +305,8 @@ class TestQaGuard(unittest.TestCase):
         self.kb_dir.mkdir(parents=True)
         con = kb._connect(self.kb_dir)  # noqa: SLF001 - 故意注入老版本的乱码数据
         con.execute(
-            "INSERT INTO documents(path,title,kind,size,mtime,hash,level,project,owner,"
-            "note,indexed_at,parser) VALUES('/x/bad.pdf','bad','pdf',1,0,'h','internal','','','',"
+            "INSERT INTO documents(path,title,kind,size,mtime,hash,owner,"
+            "note,indexed_at,parser) VALUES('/x/bad.pdf','bad','pdf',1,0,'h','','',"
             "'2026-01-01 00:00:00','parse-v1')")
         text = garbage_text(500)
         cur = con.execute("INSERT INTO chunks(doc_id,seq,section,kind,text,chunk_id)"

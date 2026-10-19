@@ -43,19 +43,28 @@ def _accepted(entry) -> set[str]:
 
 
 class KbCase(unittest.TestCase):
-    """公共脚手架：把合成语料写进临时目录并分组入库。"""
+    """公共脚手架：把合成语料按项目分类分别入库（每类一个独立知识库）。"""
 
     @classmethod
     def setUpClass(cls) -> None:
         cls.tmp = Path(tempfile.mkdtemp(prefix="kb-test-"))
         cls.corpus_dir = cls.tmp / "corpus"
-        cls.kb_dir = cls.tmp / "kb"
+        cls.root = cls.tmp / "kb"
         cls.files = kb_corpus.materialize(cls.corpus_dir)
+        cls.projects: dict[str, Path] = {}
+        cls.materials: dict[str, Path] = {}
         cls.index_stats = []
         for group in kb_corpus.groups():
-            paths = [str(cls.files[name]) for name in group["files"]]
-            cls.index_stats.append(kb.index(
-                paths, kb_dir=cls.kb_dir, level=group["level"], project=group["project"]))
+            dest = kb.ensure_project(cls.root, group["project"])
+            materials = dest / kb.MATERIALS_DIRNAME
+            cls.projects[group["project"]] = dest
+            cls.materials[group["project"]] = materials
+            for name in group["files"]:
+                target = materials / name
+                shutil.move(str(cls.files[name]), str(target))
+                cls.files[name] = target
+            cls.index_stats.append(kb.index([str(materials)], kb_dir=dest))
+        cls.kb_dir = cls.projects["office-demo"]      # 主库：多数用例只关心它
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -63,7 +72,14 @@ class KbCase(unittest.TestCase):
 
     def search(self, query: str, **kwargs) -> dict:
         kwargs.setdefault("top_k", TOP_K)
-        return kb.search(query, kb_dir=self.kb_dir, **kwargs)
+        return kb.search_scope(query, kb_root=self.root, **kwargs)
+
+    def search_in(self, scope: str, query: str, **kwargs) -> dict:
+        kwargs.setdefault("top_k", TOP_K)
+        return kb.search_scope(query, kb_root=self.root, scope=scope, **kwargs)
+
+    def materials_dir(self, project: str = "office-demo") -> str:
+        return str(self.materials[project])
 
 
 class TestKeywordRegression(KbCase):
@@ -103,10 +119,11 @@ class TestKeywordRegression(KbCase):
         self.assertIn("warnings", result)
 
     def test_stats_reports_vector_block(self) -> None:
-        data = kb.stats(self.kb_dir)
+        data = kb.overview(self.root)
         self.assertGreaterEqual(data["documents"], len(kb_corpus.TEXT_FILES))
         self.assertIn("vector", data)
         self.assertIn("coverage", data["vector"])
+        self.assertEqual(len(data["projects"]), 2)
 
 
 class TestIncrementalAndConsistency(KbCase):
@@ -114,8 +131,7 @@ class TestIncrementalAndConsistency(KbCase):
 
     def test_repeat_index_does_not_duplicate(self) -> None:
         before = kb.stats(self.kb_dir)
-        stats = kb.index([str(self.corpus_dir)], kb_dir=self.kb_dir,
-                         level="internal", project="office-demo")
+        stats = kb.index([self.materials_dir()], kb_dir=self.kb_dir)
         after = kb.stats(self.kb_dir)
         self.assertEqual(before["chunks"], after["chunks"], "重复索引不得产生重复 chunk")
         self.assertEqual(stats["added"], 0)
@@ -137,8 +153,7 @@ class TestIncrementalAndConsistency(KbCase):
         target.write_text(
             kb_corpus.INDUSTRY_NOTE + "\n## 补充\n\n新增一条测试段落：设备交付集中在下半年。\n",
             encoding="utf-8")
-        stats = kb.index([str(target)], kb_dir=self.kb_dir,
-                         level="internal", project="office-demo")
+        stats = kb.index([str(target)], kb_dir=self.kb_dir)
         after = kb.stats(self.kb_dir)
         self.assertEqual(stats["updated"], 1)
         self.assertLess(after["chunks"], before["chunks"] + 5, "块数不得翻倍")
@@ -151,7 +166,7 @@ class TestIncrementalAndConsistency(KbCase):
         self.assertIn("行业研究_半导体设备.md", _names(hit))
         # 复位，避免影响其它用例
         target.write_text(kb_corpus.INDUSTRY_NOTE, encoding="utf-8")
-        kb.index([str(target)], kb_dir=self.kb_dir, level="internal", project="office-demo")
+        kb.index([str(target)], kb_dir=self.kb_dir)
 
     @needs_vector
     def test_deleted_file_removes_chunks_and_vectors(self) -> None:
@@ -159,8 +174,7 @@ class TestIncrementalAndConsistency(KbCase):
         backup = target.read_text(encoding="utf-8")
         deleted_name = target.name
         target.unlink()
-        stats = kb.index([str(self.corpus_dir)], kb_dir=self.kb_dir,
-                         level="confidential", project="office-demo")
+        stats = kb.index([self.materials_dir()], kb_dir=self.kb_dir)
         # 目录入库只覆盖到该目录下现存文件；机密目录也在同一目录下，删除应被清理
         self.assertIsInstance(stats["removed"], int)
         result = self.search("ZQ-7391")
@@ -178,8 +192,7 @@ class TestIncrementalAndConsistency(KbCase):
                 " (SELECT chunk_id FROM chunks)").fetchone()[0]
         self.assertEqual(orphans, 0, "chunk 删除后不得留下孤儿向量")
         target.write_text(backup, encoding="utf-8")
-        kb.index([str(target)], kb_dir=self.kb_dir, level="confidential",
-                 project="office-demo")
+        kb.index([str(target)], kb_dir=self.kb_dir)
 
     @needs_vector
     def test_orphan_vectors_are_repaired(self) -> None:
@@ -234,7 +247,7 @@ class TestVectorIndexState(KbCase):
         self.assertEqual(status["last_run_ok"], "0")
         self.assertIn("模拟向量化失败", status["last_error"])
         # 不完整时仍要能用（BM25 降级），且要如实报告没用到向量
-        fallback = self.search("应收账款")
+        fallback = self.search_in("office-demo", "应收账款")
         self.assertTrue(fallback["hits"])
         self.assertEqual(fallback["retrieval"], "bm25")
         self.assertTrue(any("向量" in w for w in fallback["warnings"]))
@@ -281,7 +294,7 @@ class TestVectorIndexState(KbCase):
         status = kb.vector_status(self.kb_dir)
         self.assertGreater(status["pending"], 0)
         self.assertFalse(status["ready"])
-        result = self.search("应收账款周转天数")
+        result = self.search_in("office-demo", "应收账款周转天数")
         self.assertTrue(any("不完整" in w for w in result["warnings"]),
                         f"不完整必须显式告警：{result['warnings']}")
         self.assertTrue(result["hits"], "不完整时仍可用 BM25 部分")
@@ -294,7 +307,7 @@ class TestVectorIndexState(KbCase):
                         " (SELECT chunk_id FROM chunk_vectors LIMIT 1)",
                         (b"\x00" * 32,))
             con.commit()
-        result = self.search("应收账款")
+        result = self.search_in("office-demo", "应收账款")
         self.assertFalse(result["vector"]["used"], "维度不一致时不得伪造向量结果")
         self.assertTrue(any("维度" in w for w in result["warnings"]))
         self.assertTrue(result["hits"], "关键词路径仍应返回结果")
@@ -305,38 +318,45 @@ class TestVectorIndexState(KbCase):
         self.assertEqual(outcome["status"]["coverage"], 1.0)
         self.assertEqual(outcome["status"]["corrupt_vectors"], 0)
         self.assertTrue(outcome["status"]["ready"])
-        repaired = self.search("应收账款")
+        repaired = self.search_in("office-demo", "应收账款")
         self.assertTrue(repaired["vector"]["used"], "修复后向量召回应恢复")
 
 
 @needs_vector
 class TestSecurityIsolation(KbCase):
-    """D. 安全：项目/密级过滤在混合（含向量）路径上同样有效。"""
+    """D. 隔离：分类知识库在混合（含向量）路径上互相不可见。"""
 
-    def test_project_filter_blocks_same_text_other_project(self) -> None:
-        result = self.search("客户付款周期延长 结算节奏放缓", project="office-demo",
-                             top_k=10)
+    def test_scope_blocks_same_text_other_project(self) -> None:
+        result = self.search_in("office-demo", "客户付款周期延长 结算节奏放缓", top_k=10)
         self.assertTrue(result["hits"])
         self.assertEqual(result["retrieval"], "hybrid",
-                         "该查询应真正走混合路径，否则测不到向量过滤")
+                         "该查询应真正走混合路径，否则测不到向量隔离")
         for hit in result["hits"]:
             self.assertNotIn("其他项目_投后底稿.md", hit["path"])
-        # 不传过滤条件时，另一项目的同义内容才会出现（说明上面的隔离确实来自过滤）
-        unfiltered = self.search("客户付款周期延长 结算节奏放缓", top_k=10)
-        self.assertIn("其他项目_投后底稿.md", _names(unfiltered))
+        # 全局搜索才会看到另一个分类里的同义内容（说明隔离确实来自分类库）
+        everything = self.search("客户付款周期延长 结算节奏放缓", top_k=10)
+        self.assertIn("其他项目_投后底稿.md", _names(everything))
+        self.assertEqual({hit["project"] for hit in everything["hits"]},
+                         {"office-demo", "other-project"})
 
-    def test_level_filter_blocks_confidential(self) -> None:
-        result = self.search("应收账款周转天数", level="internal", top_k=10)
-        self.assertTrue(result["hits"])
-        for hit in result["hits"]:
-            self.assertNotIn("机密_风控底稿.md", hit["path"])
-        only_confidential = self.search("应收账款周转天数", level="confidential", top_k=10)
-        self.assertEqual(set(_names(only_confidential)), {"机密_风控底稿.md"})
-        # 向量候选过滤也要生效：机密文件在向量路径里同样不能漏出来
-        self.assertFalse(any("ZQ-7391" in hit["text"] for hit in result["hits"]))
+    def test_each_category_has_its_own_database(self) -> None:
+        office = self.projects["office-demo"]
+        other = self.projects["other-project"]
+        self.assertNotEqual(office, other)
+        self.assertTrue((office / "index.db").is_file())
+        self.assertTrue((other / "index.db").is_file())
+        self.assertEqual(kb.project_name(office), "office-demo")
+        listed = {item["name"]: item["documents"] for item in kb.list_projects(self.root)}
+        self.assertEqual(set(listed), {"office-demo", "other-project"})
+        with sqlite3.connect(office / "index.db") as con:
+            names = [Path(row[0]).name for row in con.execute("SELECT path FROM documents")]
+        self.assertFalse(any("其他项目" in name for name in names),
+                         "别的分类的文件不能落进本分类的库")
+        self.assertEqual(kb.overview(self.root)["documents"],
+                         sum(item["documents"] for item in kb.list_projects(self.root)))
 
     def test_kind_filter_applies_to_vector_path(self) -> None:
-        result = self.search("毛利率 审核意见", kind="table", top_k=10)
+        result = self.search_in("office-demo", "毛利率 审核意见", kind="table", top_k=10)
         self.assertTrue(result["hits"])
         for hit in result["hits"]:
             self.assertEqual(hit["kind"], "table")
@@ -349,12 +369,12 @@ class TestAudit(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.tmp = Path(tempfile.mkdtemp(prefix="kb-audit-"))
         cls.files = kb_corpus.materialize(cls.tmp / "corpus")
-        cls.kb_dir = cls.tmp / "kb"
+        cls.root = cls.tmp / "kb"
+        cls.kb_dir = kb.ensure_project(cls.root, "office-demo")
         # 审计日志指到临时目录：测试不该往生产 output/tool_calls.jsonl 里写记录。
         cls._audit_patch = mock.patch.object(tools, "AUDIT_LOG", cls.tmp / "audit.jsonl")
         cls._audit_patch.start()
-        kb.index([str(cls.files["2025年报摘要.md"])], kb_dir=cls.kb_dir,
-                 level="internal", project="office-demo")
+        kb.index([str(cls.files["2025年报摘要.md"])], kb_dir=cls.kb_dir)
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -368,7 +388,8 @@ class TestAudit(unittest.TestCase):
     def test_kb_search_audit_has_caller_mode_and_files(self) -> None:
         tools.set_caller("sid-test-0001")
         outcome = tools.call("kb_search", query="应收账款周转天数", top_k=3,
-                             retrieval="bm25", kb_dir=str(self.kb_dir))
+                             retrieval="bm25", category="office-demo",
+                             kb_dir=str(self.root))
         self.assertTrue(outcome["ok"])
         record = self._last_record()
         self.assertEqual(record["tool"], "kb_search")
@@ -513,6 +534,104 @@ class TestMetricsComparison(KbCase):
                                 f"向量检索应至少不弱于 BM25：{table}")
         self.assertGreaterEqual(semantic["hybrid"]["recall"], semantic["bm25"]["recall"],
                                 f"混合检索应至少不弱于 BM25：{table}")
+
+
+class TestCategoriesAndMigration(unittest.TestCase):
+    """分类知识库：目录隔离、全局搜索、旧单库拆分。"""
+
+    def test_project_key_is_filesystem_safe_and_stable(self) -> None:
+        self.assertEqual(kb.safe_project_key("投后-意言科技"), "投后-意言科技")
+        self.assertEqual(kb.safe_project_key("a/b:c*?"), "a_b_c__")
+        self.assertEqual(kb.safe_project_key("   "), kb.UNCATEGORIZED)
+        self.assertEqual(kb.safe_project_key("../etc"), "_etc")
+
+    def test_same_name_escape_does_not_merge_two_categories(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="kb-cat-"))
+        try:
+            first = kb.ensure_project(tmp, "a/b")
+            second = kb.ensure_project(tmp, "a:b")
+            self.assertNotEqual(first, second)
+            self.assertEqual(kb.project_name(first), "a/b")
+            self.assertEqual(kb.project_name(second), "a:b")
+            self.assertEqual(len(kb.list_projects(tmp)), 2)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_global_search_spans_categories_and_tags_results(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="kb-global-"))
+        try:
+            for name, text in (("甲库", "应收账款周转天数 92 天，回款明显变慢。"),
+                               ("乙库", "应收账款周转天数 140 天，回款进一步放缓。")):
+                dest = kb.ensure_project(tmp, name)
+                (dest / kb.MATERIALS_DIRNAME / "m.md").write_text(text, encoding="utf-8")
+                kb.index([str(dest / kb.MATERIALS_DIRNAME)], kb_dir=dest, vectors=False)
+            everything = kb.search_scope("应收账款周转天数", tmp, top_k=10,
+                                         retrieval="bm25")
+            self.assertEqual({hit["project"] for hit in everything["hits"]}, {"甲库", "乙库"})
+            self.assertEqual(everything["projects"], 2)
+            only_one = kb.search_scope("应收账款周转天数", tmp, scope="乙库", top_k=10,
+                                       retrieval="bm25")
+            self.assertEqual({hit["project"] for hit in only_one["hits"]}, {"乙库"})
+            missing = kb.search_scope("应收账款", tmp, scope="不存在", top_k=5)
+            self.assertEqual(missing["hits"], [])
+            self.assertTrue(any("分类" in w for w in missing["warnings"]))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_legacy_single_db_is_split_by_project(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="kb-legacy-"))
+        try:
+            root = tmp / "kb"
+            materials = root / "materials"
+            materials.mkdir(parents=True)
+            (materials / "甲.md").write_text("甲公司 应收账款周转天数 92 天。", encoding="utf-8")
+            (materials / "乙.md").write_text("乙公司 应收账款周转天数 140 天。", encoding="utf-8")
+            # 重复上传留下的同内容副本：要保留文件，但不能在检索里变成两条一样的原文
+            (materials / "甲 (2).md").write_text("甲公司 应收账款周转天数 92 天。", encoding="utf-8")
+            con = sqlite3.connect(root / "index.db")
+            con.executescript(kb.SCHEMA)
+            con.execute("ALTER TABLE documents ADD COLUMN level TEXT")
+            con.execute("ALTER TABLE documents ADD COLUMN project TEXT")
+            for index, (name, project) in enumerate((("甲.md", "项目甲"), ("乙.md", "项目乙")), start=1):
+                path = str((materials / name).resolve())
+                con.execute(
+                    "INSERT INTO documents(path,title,kind,hash,level,project,indexed_at)"
+                    " VALUES(?,?,?,?,?,?,?)",
+                    (path, name.rsplit(".", 1)[0], "md", f"h{index}", "internal",
+                     project, "2026-01-01 00:00:00"))
+                cur = con.execute(
+                    "INSERT INTO chunks(doc_id,seq,section,kind,text,chunk_id) VALUES(?,?,?,?,?,?)",
+                    (index, 0, "", "text", (materials / name).read_text(encoding="utf-8"),
+                     kb._chunk_id("text", "", (materials / name).read_text(encoding="utf-8"))))
+                con.execute("INSERT INTO fts(rowid,seg) VALUES(?,?)",
+                            (int(cur.lastrowid), kb._seg_for_index((materials / name).read_text(encoding="utf-8"))))
+            con.commit()
+            con.close()
+
+            outcome = kb.migrate_legacy(root)
+            self.assertTrue(outcome["migrated"])
+            self.assertEqual(set(outcome["projects"]), {"项目甲", "项目乙"})
+            self.assertTrue(Path(outcome["backup"]).is_file(), "旧库必须留备份")
+            self.assertFalse((root / "index.db").exists(), "旧库不能继续被当成主库")
+
+            listed = {item["name"]: item for item in kb.list_projects(root)}
+            self.assertEqual(set(listed), {"项目甲", "项目乙"})
+            for name, filename in (("项目甲", "甲.md"), ("项目乙", "乙.md")):
+                dest = Path(listed[name]["dir"])
+                self.assertTrue((dest / "materials" / filename).is_file(),
+                                "原始文件要搬进所属分类的 materials/")
+            self.assertEqual(listed["项目甲"]["documents"], 1,
+                             "内容完全相同的副本不应重复入库")
+            self.assertEqual(len(list((Path(listed["项目甲"]["dir"]) / "materials").glob("*.md"))), 2)
+            left = kb.search_scope("应收账款周转天数", root, scope="项目甲",
+                                   top_k=5, retrieval="bm25")
+            self.assertEqual({Path(hit["path"]).name for hit in left["hits"]}, {"甲.md"})
+            global_hits = kb.search_scope("应收账款周转天数", root, top_k=10, retrieval="bm25")
+            self.assertEqual({hit["project"] for hit in global_hits["hits"]},
+                             {"项目甲", "项目乙"})
+            self.assertFalse(kb.migrate_legacy(root)["migrated"], "迁移必须幂等")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":  # pragma: no cover
