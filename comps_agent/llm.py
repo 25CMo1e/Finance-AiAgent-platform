@@ -334,7 +334,7 @@ def extract_company_profile(
     deep: bool = False,
     ticker: str | None = None,
 ) -> dict:
-    """Best-effort profile (listing status, valuation, revenue) from the web.
+    """Best-effort profile extraction from supplied research snippets.
 
     ``deep=True`` widens the query set (funding rounds, revenue, registry info,
     news) - used when the first pass came back empty, which is the normal case

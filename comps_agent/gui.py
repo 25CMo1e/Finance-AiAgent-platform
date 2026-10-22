@@ -77,7 +77,7 @@ IDLE_CONNECTION_TIMEOUT = 75.0
 
 # Bumped whenever the frontend/backend contract changes; shown in the UI so it
 # is obvious whether the running process is the current code.
-GUI_BUILD = "v10 · AI 平台 Demo"   # v10：新增「文件脱敏」页（版式还原 → 可编辑 Word）
+GUI_BUILD = "v11 · AI 平台 Demo"   # v11：新增金融研究 Agent 与 MCP 单一数据源
 
 
 def lan_ips() -> list[str]:
@@ -626,7 +626,7 @@ class JobStore:
         self.runs_dir = runs_dir
         # Several colleagues share one server: cap how many analyses run at the
         # same time, and let the rest wait in the queue instead of hammering
-        # the LLM / SEC endpoints (and getting rate-limited).
+        # external model and MCP endpoints (and getting rate-limited).
         self.max_concurrent = max(1, int(max_concurrent))
         self._slots = threading.Semaphore(self.max_concurrent)
         self._waiting = 0
@@ -1329,7 +1329,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     host, port = httpd.server_address[0], httpd.server_address[1]
     url = f"http://{host}:{port}/"
 
-    print("AI 平台 Demo 已启动（场景：可比公司分析）")
+    print("AI 平台 Demo 已启动（场景：金融研究 Agent）")
     print(f"  · 本机地址：http://127.0.0.1:{port}/")
     if args.lan or host == "0.0.0.0":
         ips = lan_ips()
