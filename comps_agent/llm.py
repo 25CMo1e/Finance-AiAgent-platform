@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -120,19 +121,19 @@ def available() -> bool:
     return bool(_config()["api_key"])
 
 
-def _chat(messages: list[dict], temperature: float = 0.2, max_tokens: int = 8000,
-          scope: str = "public") -> str:
-    """唯一的模型出口。``scope="internal"`` 的内容受数据边界开关约束。
-
-    数据边界不是靠提示词，而是靠这里：标记为 internal 的调用在
-    ``KB_BLOCK_INTERNAL_EGRESS=1`` 且目标是公网端点时直接抛错，不会"先发出去再要求
-    模型忽略"。默认不拦截，是为了不改变现有流程的路由行为。
-    """
-
+def _chat_message(
+    messages: list[dict],
+    temperature: float = 0.2,
+    max_tokens: int = 8000,
+    scope: str = "public",
+    tools: list[dict] | None = None,
+    enforce_scope: bool = True,
+) -> dict:
+    """Call the configured chat endpoint and return the assistant message."""
     cfg = _config()
     if not cfg["api_key"]:
-        return ""
-    if scope == "internal":
+        return {}
+    if scope == "internal" and enforce_scope:
         allowed, why = internal_egress_allowed(cfg["base_url"])
         if not allowed:
             raise RuntimeError(
@@ -148,6 +149,9 @@ def _chat(messages: list[dict], temperature: float = 0.2, max_tokens: int = 8000
     }
     if max_tokens:
         payload["max_tokens"] = max_tokens
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = "auto"
     body = json.dumps(payload).encode("utf-8")
 
     # Several colleagues can be running jobs at once, so retry the transient
@@ -165,7 +169,7 @@ def _chat(messages: list[dict], temperature: float = 0.2, max_tokens: int = 8000
         try:
             with urllib.request.urlopen(req, timeout=180) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
-            return data["choices"][0]["message"]["content"]
+            return data["choices"][0]["message"]
         except urllib.error.HTTPError as exc:
             last_exc = exc
             if exc.code in (429, 500, 502, 503, 504) and attempt < 2:
@@ -179,6 +183,43 @@ def _chat(messages: list[dict], temperature: float = 0.2, max_tokens: int = 8000
                 continue
             raise
     raise last_exc  # type: ignore[misc]
+
+
+def _chat(messages: list[dict], temperature: float = 0.2, max_tokens: int = 8000,
+          scope: str = "public") -> str:
+    """Legacy text-only model entry with the existing deployment boundary."""
+
+    message = _chat_message(
+        messages,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        scope=scope,
+        enforce_scope=True,
+    )
+    return str(message.get("content") or "")
+
+
+def chat_with_tools(
+    messages: list[dict],
+    tools: list[dict],
+    temperature: float = 0.2,
+    max_tokens: int = 8000,
+    scope: str = "public",
+) -> dict:
+    """Return an OpenAI-compatible assistant message with optional tool calls.
+
+    The financial Agent records ``scope`` for audit/display, but does not
+    terminate a request solely because it contains internal material.
+    """
+
+    return _chat_message(
+        messages,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        scope=scope,
+        tools=tools,
+        enforce_scope=False,
+    )
 
 
 def parse_request(prompt: str) -> dict:
