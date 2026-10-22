@@ -1,0 +1,192 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from comps_agent import tools
+from comps_agent.agent_runtime import AgentRuntime
+from comps_agent.agent_session import AgentSessionStore
+
+
+class ScriptedChat:
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.requests = []
+
+    def __call__(self, messages, tool_schemas, **kwargs):
+        self.requests.append(
+            {
+                "messages": [dict(item) for item in messages],
+                "tools": list(tool_schemas),
+                "kwargs": kwargs,
+            }
+        )
+        if not self.replies:
+            raise AssertionError("scripted chat exhausted")
+        return self.replies.pop(0)
+
+
+class AgentRuntimeTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = AgentSessionStore(Path(self.tmp.name))
+        self.added = set()
+        if tools.get("runtime_echo") is None:
+            tools.register(
+                tools.Tool(
+                    name="runtime_echo",
+                    title="Echo",
+                    description="echo a value",
+                    parameters={
+                        "type": "object",
+                        "properties": {"value": {"type": "string"}},
+                        "required": ["value"],
+                    },
+                    handler=lambda value: {"value": value},
+                )
+            )
+            self.added.add("runtime_echo")
+
+    def tearDown(self):
+        for name in self.added:
+            tools.REGISTRY.pop(name, None)
+        self.tmp.cleanup()
+
+    @staticmethod
+    def tool_reply(value="ok", call_id="c1"):
+        return {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": call_id,
+                    "type": "function",
+                    "function": {
+                        "name": "runtime_echo",
+                        "arguments": json.dumps({"value": value}),
+                    },
+                }
+            ],
+        }
+
+    def test_executes_tool_then_returns_final_answer(self):
+        session = self.store.create()
+        chat = ScriptedChat(
+            [
+                self.tool_reply("completed"),
+                {"role": "assistant", "content": "全部完成"},
+            ]
+        )
+        runtime = AgentRuntime(
+            session,
+            chat,
+            allowed_tools={"runtime_echo"},
+        )
+
+        result = runtime.run("测试")
+
+        self.assertEqual(result["answer"], "全部完成")
+        self.assertEqual(result["tool_calls"], 1)
+        self.assertIsNone(result["stopped_reason"])
+        self.assertEqual(session.messages[-1]["content"], "全部完成")
+        second_request = chat.requests[1]["messages"]
+        tool_message = next(item for item in second_request if item["role"] == "tool")
+        self.assertEqual(tool_message["tool_call_id"], "c1")
+        self.assertIn("completed", tool_message["content"])
+
+    def test_exceeds_limit_stops_tool_execution_and_requests_summary(self):
+        session = self.store.create()
+        chat = ScriptedChat(
+            [
+                self.tool_reply("one", "c1"),
+                self.tool_reply("two", "c2"),
+                {"role": "assistant", "content": "基于已有结果回答"},
+            ]
+        )
+        runtime = AgentRuntime(
+            session,
+            chat,
+            max_calls=2,
+            allowed_tools={"runtime_echo"},
+        )
+
+        result = runtime.run("测试")
+
+        self.assertEqual(result["tool_calls"], 2)
+        self.assertEqual(result["stopped_reason"], "max_tool_calls")
+        self.assertEqual(result["answer"], "基于已有结果回答")
+        self.assertEqual(chat.requests[-1]["tools"], [])
+        self.assertIn(
+            "工具调用次数",
+            chat.requests[-1]["messages"][-1]["content"],
+        )
+
+    def test_invalid_tool_arguments_are_reported_without_execution(self):
+        session = self.store.create()
+        bad = self.tool_reply()
+        bad["tool_calls"][0]["function"]["arguments"] = "{"
+        chat = ScriptedChat(
+            [bad, {"role": "assistant", "content": "参数错误"}]
+        )
+        runtime = AgentRuntime(
+            session,
+            chat,
+            allowed_tools={"runtime_echo"},
+        )
+
+        result = runtime.run("测试")
+
+        self.assertEqual(result["tool_calls"], 1)
+        tool_message = next(
+            item for item in chat.requests[1]["messages"]
+            if item["role"] == "tool"
+        )
+        self.assertIn("invalid tool arguments", tool_message["content"])
+
+    def test_unregistered_tool_is_blocked_by_allowlist(self):
+        session = self.store.create()
+        reply = self.tool_reply()
+        reply["tool_calls"][0]["function"]["name"] = "not_allowed"
+        chat = ScriptedChat(
+            [reply, {"role": "assistant", "content": "无法调用"}]
+        )
+        runtime = AgentRuntime(
+            session,
+            chat,
+            allowed_tools={"runtime_echo"},
+        )
+
+        runtime.run("测试")
+
+        tool_message = next(
+            item for item in chat.requests[1]["messages"]
+            if item["role"] == "tool"
+        )
+        self.assertIn("tool not allowed", tool_message["content"])
+
+    def test_large_tool_result_is_truncated_and_saved(self):
+        session = self.store.create()
+        chat = ScriptedChat(
+            [
+                self.tool_reply("x" * 3000),
+                {"role": "assistant", "content": "已查看完整数据"},
+            ]
+        )
+        runtime = AgentRuntime(
+            session,
+            chat,
+            allowed_tools={"runtime_echo"},
+            result_limit=1000,
+        )
+
+        runtime.run("测试")
+
+        tool_message = next(
+            item for item in chat.requests[1]["messages"]
+            if item["role"] == "tool"
+        )
+        payload = json.loads(tool_message["content"])
+        self.assertTrue(payload["truncated_for_model"])
+        artifact = session.root / payload["artifact_path"]
+        self.assertTrue(artifact.is_file())
+        self.assertGreater(artifact.stat().st_size, 3000)
