@@ -232,6 +232,19 @@ class AgentApiTests(unittest.TestCase):
         self.assertIn("<table", html)
         self.assertIn("同花顺", html)
 
+    def test_legacy_session_attaches_final_report_files_to_last_answer(self):
+        session = self.service.sessions.create(owner="browser-a")
+        session.append_message("assistant", "旧报告回答")
+        report = session.directory / "reports" / "report.md"
+        chart = session.directory / "reports" / "charts" / "valuation.svg"
+        chart.parent.mkdir(parents=True)
+        report.write_text("# 报告", encoding="utf-8")
+        chart.write_text("<svg></svg>", encoding="utf-8")
+        loaded = self.service.get_session(session.id, owner="browser-a")
+        artifacts = loaded["messages"][-1]["artifacts"]
+        self.assertTrue(any(item["path"] == "reports/report.md" for item in artifacts))
+        self.assertTrue(any(item["path"].endswith("valuation.svg") for item in artifacts))
+
     def test_report_artifact_render_rejects_traversal(self):
         session = self.service.sessions.create(owner="browser-a")
         with self.assertRaises(ValueError):
@@ -319,6 +332,26 @@ class AgentApiTests(unittest.TestCase):
                 time.sleep(0.01)
             self.assertEqual(state["state"], "done")
             self.assertIn("营收 100 万元", state["result"]["answer"])
+            session = self.service.sessions.load(session_id)
+            report = session.directory / "reports" / "report.md"
+            report.parent.mkdir(parents=True, exist_ok=True)
+            report.write_text("# 报告", encoding="utf-8")
+            with opener.open(
+                base
+                + f"/api/agent/sessions/{session_id}/files/reports/report.md?download=1"
+            ) as resp:
+                self.assertIn(
+                    "attachment",
+                    resp.headers.get("Content-Disposition", ""),
+                )
+            chart = session.directory / "reports" / "charts" / "valuation.svg"
+            chart.parent.mkdir(parents=True, exist_ok=True)
+            chart.write_text("<svg></svg>", encoding="utf-8")
+            with opener.open(
+                base
+                + f"/api/agent/sessions/{session_id}/files/reports/charts/valuation.svg"
+            ) as resp:
+                self.assertEqual(resp.headers.get_content_type(), "image/svg+xml")
         finally:
             httpd.shutdown()
             httpd.server_close()

@@ -135,6 +135,9 @@ class AgentServiceTests(unittest.TestCase):
         self.assertIn("## 行业价值链与商业模式", result["structure"]["markdown"])
         self.assertTrue(Path(result["tables_path"]).is_file())
         self.assertTrue(Path(result["structure_path"]).is_file())
+        paths = {item["path"] for item in result["artifacts"]}
+        self.assertIn("reports/report.md", paths)
+        self.assertTrue(any(path.endswith("valuation.svg") for path in paths))
 
     def test_report_tool_is_registered_and_query_reads_calculated_data(self):
         outcome = tools.call(

@@ -128,7 +128,11 @@ class AgentRuntime:
                     and result.get("report_markdown")
                 ):
                     answer = str(result["report_markdown"])
-                    self.session.append_message("assistant", answer)
+                    self.session.append_message(
+                        "assistant",
+                        answer,
+                        artifacts=result.get("artifacts") or [],
+                    )
                     self.session.update_state("idle")
                     self._emit(AgentEvent("completed", "固定同行分析报告已完成"))
                     return {

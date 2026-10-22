@@ -200,6 +200,9 @@ class AgentRuntimeTests(unittest.TestCase):
             handler=lambda: {
                 "final_answer_mode": "report",
                 "report_markdown": "# 固定报告\n\n|公司|营收|\n|---|---:|\n|同花顺|10|",
+                "artifacts": [
+                    {"label": "Markdown 报告", "path": "reports/report.md"},
+                ],
             },
         )
         tools.register(report_tool)
@@ -227,3 +230,4 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertEqual(result["answer"], "# 固定报告\n\n|公司|营收|\n|---|---:|\n|同花顺|10|")
         self.assertEqual(result["stopped_reason"], "report")
         self.assertEqual(len(chat.requests), 1)
+        self.assertEqual(session.messages[-1]["artifacts"][0]["path"], "reports/report.md")

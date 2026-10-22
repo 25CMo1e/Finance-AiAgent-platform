@@ -98,10 +98,19 @@ class AgentApiService:
     def get_session(self, session_id: str, owner: str) -> dict:
         session = self.sessions.load(session_id, owner=owner)
         summary = session.summary()
-        summary["messages"] = [
+        messages = [
             self._message_view(item, session) for item in session.messages
         ]
-        summary["artifacts"] = self._artifacts(session.directory)
+        artifacts = self._artifacts(session.directory)
+        summary["messages"] = messages
+        summary["artifacts"] = artifacts
+        if not any(message.get("artifacts") for message in messages):
+            attach = self._user_artifacts(artifacts)
+            if attach:
+                for message in reversed(messages):
+                    if message.get("role") == "assistant":
+                        message["artifacts"] = attach
+                        break
         return summary
 
     def render_artifact(self, session_id: str, path: str, owner: str) -> str:
@@ -264,7 +273,11 @@ class AgentApiService:
                     session.append_message("user", message)
                     session.append_event("tool_started", "调用 run_peer_analysis")
                     session.append_event("tool_finished", "run_peer_analysis：完成")
-                    session.append_message("assistant", result["report_markdown"])
+                    session.append_message(
+                        "assistant",
+                        result["report_markdown"],
+                        artifacts=result.get("artifacts") or [],
+                    )
                     session.update_state("idle")
                     return {
                         "answer": result["report_markdown"],
@@ -329,6 +342,36 @@ class AgentApiService:
                     {
                         "path": str(path.relative_to(directory)),
                         "bytes": path.stat().st_size,
+                    }
+                )
+        return out
+
+    @staticmethod
+    def _user_artifacts(artifacts: list[dict]) -> list[dict]:
+        out = []
+        for item in artifacts:
+            path = str(item.get("path") or "")
+            if (
+                path == "reports/report.md"
+                or path.startswith("reports/charts/")
+                or path.endswith("-tables.json")
+                or path.endswith("-structure.json")
+                or path.endswith((".docx", ".pdf"))
+            ):
+                label = Path(path).name
+                if path == "reports/report.md":
+                    label = "Markdown 同行报告"
+                elif path.endswith(".svg"):
+                    label = {
+                        "valuation.svg": "估值倍数柱状图",
+                        "rule_of_40.svg": "增长与利润率柱状图",
+                        "growth_valuation.svg": "增长-估值气泡图",
+                    }.get(Path(path).name, Path(path).stem)
+                out.append(
+                    {
+                        "label": label,
+                        "path": path,
+                        "bytes": item.get("bytes", 0),
                     }
                 )
         return out

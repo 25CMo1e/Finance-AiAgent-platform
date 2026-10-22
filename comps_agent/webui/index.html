@@ -404,8 +404,8 @@
 
   /* ---- 金融研究 Agent ---- */
   main#view-agent{display:block}
-  .agent-cols{display:grid;grid-template-columns:280px minmax(0,1fr) 300px;gap:18px;align-items:start}
-  @media (max-width:1180px){ .agent-cols{grid-template-columns:1fr} }
+  .agent-cols{display:grid;grid-template-columns:280px minmax(0,1fr);gap:18px;align-items:start}
+  @media (max-width:980px){ .agent-cols{grid-template-columns:1fr} }
   .agent-stack{display:flex;flex-direction:column;gap:14px;min-width:0}
   .agent-head{display:flex;align-items:center;gap:8px;margin-bottom:10px}
   .agent-head h2{margin:0;flex:1}
@@ -440,21 +440,14 @@
   .agent-file-chip button:hover{color:var(--err)}
   .agent-msg-attachments{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
   .agent-msg-attachments span{border:1px solid var(--line);border-radius:999px;padding:2px 7px;font-size:10.5px;color:var(--muted)}
+  .agent-msg-files{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+  .agent-msg-files a{border:1px solid var(--line);border-radius:8px;padding:5px 9px;font-size:11.5px;
+    text-decoration:none;background:var(--code);color:var(--accent);overflow-wrap:anywhere}
   .agent-events{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-direction:column;gap:5px;
     max-height:150px;overflow:auto}
   .agent-events li{font-size:12px;border-left:2px solid var(--accent);padding:3px 8px;color:var(--muted)}
   .agent-events .tool_finished{border-left-color:var(--ok)}
   .agent-events .completed{border-left-color:var(--ok)}
-  .agent-artifacts{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px}
-  .agent-artifacts a{display:block;border:1px solid var(--line);border-radius:8px;padding:7px 9px;
-    font-size:12px;text-decoration:none;overflow-wrap:anywhere}
-  .agent-report-preview{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
-  .agent-report-body{max-height:54vh;overflow:auto;font-size:12px;line-height:1.6;margin-top:8px}
-  .agent-report-body table{width:100%;border-collapse:collapse;margin:8px 0;font-size:11.5px}
-  .agent-report-body th,.agent-report-body td{border:1px solid var(--line);padding:5px 6px;text-align:left}
-  .agent-report-body th{background:var(--code)}
-  .agent-report-body h1{font-size:18px}.agent-report-body h2{font-size:15px;margin-top:16px}
-  .agent-report-body img{display:block;max-width:100%;height:auto;margin:10px auto;border:1px solid var(--line);border-radius:8px;background:#fff}
   .agent-error{color:var(--err);font-size:12px;margin-top:8px}
 
   @media print{
@@ -600,19 +593,6 @@
       <div class="agent-error" id="agent-error"></div>
     </section>
 
-    <aside class="agent-stack">
-      <section class="panel">
-        <h2>数据与报告</h2>
-        <ul class="agent-artifacts" id="agent-artifacts">
-          <li class="muted">暂无产物</li>
-        </ul>
-        <div class="agent-report-preview" id="agent-report-preview" hidden>
-          <h2>报告预览</h2>
-          <a id="agent-report-open" href="#" target="_blank">打开报告文件</a>
-          <div class="agent-report-body" id="agent-report-body"></div>
-        </div>
-      </section>
-    </aside>
   </div>
 </main>
 
@@ -1184,7 +1164,12 @@ function renderAgentSessions(){
   });
 }
 
-function agentAddMessage(role, content, contentHtml, attachments){
+function agentArtifactUrl(sessionId, path){
+  return `/api/agent/sessions/${encodeURIComponent(sessionId)}/files/`
+    + path.split("/").map(encodeURIComponent).join("/") + "?download=1";
+}
+
+function agentAddMessage(role, content, contentHtml, attachments, artifacts, sessionId){
   const box = $("agent-chat");
   const empty = box.querySelector(".muted");
   if(empty && !box.querySelector(".agent-msg")) box.innerHTML = "";
@@ -1195,6 +1180,14 @@ function agentAddMessage(role, content, contentHtml, attachments){
     + ((attachments || []).length
       ? '<div class="agent-msg-attachments">'
         + attachments.map(item=>`<span>${escapeHtml(item.name || "附件")}</span>`).join("")
+        + "</div>"
+      : "")
+    + ((artifacts || []).length
+      ? '<div class="agent-msg-files">'
+        + artifacts.map(item=>{
+            const href = agentArtifactUrl(sessionId, item.path);
+            return `<a href="${escapeHtml(href)}" download>${escapeHtml(item.label || item.path)}</a>`;
+          }).join("")
         + "</div>"
       : "");
   box.appendChild(el);
@@ -1210,7 +1203,8 @@ function agentRenderSession(data){
     box.innerHTML = '<div class="muted">可以直接问公司、财务、新闻、宏观和行情；要求时会生成同行比较报告。</div>';
   }else{
     visible.forEach(item=>agentAddMessage(
-      item.role, item.content, item.content_html, item.attachments
+      item.role, item.content, item.content_html, item.attachments,
+      item.artifacts, data.id
     ));
   }
 
@@ -1218,32 +1212,6 @@ function agentRenderSession(data){
   $("agent-events").innerHTML = events.slice(-12).map(item=>`
     <li class="${escapeHtml(item.kind || "")}">${escapeHtml(item.summary || "")}</li>
   `).join("");
-
-  const artifacts = data.artifacts || [];
-  $("agent-artifacts").innerHTML = artifacts.length
-    ? artifacts.map(item=>{
-        const href = `/api/agent/sessions/${encodeURIComponent(data.id)}/files/`
-          + item.path.split("/").map(encodeURIComponent).join("/");
-        return `<li><a href="${href}" download>${escapeHtml(item.path)}</a></li>`;
-      }).join("")
-    : '<li class="muted">暂无产物</li>';
-
-  const report = artifacts.find(item=>item.path.endsWith("reports/report.md"));
-  const preview = $("agent-report-preview");
-  if(report){
-    const href = `/api/agent/sessions/${encodeURIComponent(data.id)}/files/`
-      + report.path.split("/").map(encodeURIComponent).join("/");
-    const render = `/api/agent/sessions/${encodeURIComponent(data.id)}/render/`
-      + report.path.split("/").map(encodeURIComponent).join("/");
-    preview.hidden = false;
-    $("agent-report-open").href = href;
-    api(render).then(html=>{ $("agent-report-body").innerHTML = html; }).catch(()=>{
-      $("agent-report-body").innerHTML = '<span class="muted">报告预览加载失败，请打开报告文件。</span>';
-    });
-  }else{
-    preview.hidden = true;
-    $("agent-report-body").innerHTML = "";
-  }
 
   $("agent-status").innerHTML =
     `<div>会话：<b>${escapeHtml(data.id)}</b></div>` +
@@ -1314,7 +1282,7 @@ async function agentSend(){
     const id = await agentEnsureSession();
     const files = await agentCollectFiles();
     const attachmentMeta = agentAttachedFiles.map(file=>({name: file.name}));
-    agentAddMessage("user", message, "", attachmentMeta);
+    agentAddMessage("user", message, "", attachmentMeta, [], id);
     input.value = "";
     if(!agentSessions.find(item=>item.id === id)?.title ||
        agentSessions.find(item=>item.id === id)?.title === "新会话"){

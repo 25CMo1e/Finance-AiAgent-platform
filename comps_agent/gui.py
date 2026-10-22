@@ -905,7 +905,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authed:
             self._login_page()
             return
-        path = unquote(urlparse(self.path).path)
+        parsed_url = urlparse(self.path)
+        path = unquote(parsed_url.path)
+        query = parse_qs(parsed_url.query)
 
         if path in ("/", "/index.html"):
             if not INDEX_PATH.exists():
@@ -965,7 +967,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if (
             len(agent_parts) >= 6
-            and agent_parts[:4] == ["api", "agent", "sessions"]
+            and agent_parts[:3] == ["api", "agent", "sessions"]
             and agent_parts[4] == "files"
         ):
             try:
@@ -980,18 +982,28 @@ class Handler(BaseHTTPRequestHandler):
                 ctype = _MIME_TYPES.get(
                     target.suffix.lower(), "application/octet-stream"
                 )
-                extra = (
-                    {"Content-Disposition": f'attachment; filename="{target.name}"'}
-                    if target.suffix.lower() in (".docx", ".pdf")
-                    else None
+                force_download = (
+                    (query.get("download") or [""])[0].lower()
+                    in ("1", "true", "yes")
                 )
+                extra = None
+                if force_download or target.suffix.lower() in (".docx", ".pdf"):
+                    ascii_name = re.sub(
+                        r"[^0-9A-Za-z._-]+", "_", target.name
+                    ) or "artifact"
+                    extra = {
+                        "Content-Disposition": (
+                            f'attachment; filename="{ascii_name}"; '
+                            f"filename*=UTF-8''{quote(target.name)}"
+                        )
+                    }
                 self._send(200, target.read_bytes(), ctype, extra)
             except Exception as exc:  # noqa: BLE001
                 self._agent_error(exc)
             return
         if (
             len(agent_parts) >= 6
-            and agent_parts[:4] == ["api", "agent", "sessions"]
+            and agent_parts[:3] == ["api", "agent", "sessions"]
             and agent_parts[4] == "render"
         ):
             try:

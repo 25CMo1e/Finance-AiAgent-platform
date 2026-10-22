@@ -210,6 +210,44 @@ class ReportService:
         }
         if export:
             result.update(self.export(str(report_path), formats=("docx", "pdf")))
+        artifacts = [
+            {
+                "label": "Markdown 同行报告",
+                "kind": "markdown",
+                "path": str(latest_report.relative_to(self.session.directory)),
+            },
+            {
+                "label": "同行数据表",
+                "kind": "json",
+                "path": str(tables_path.relative_to(self.session.directory)),
+            },
+        ]
+        chart_labels = {
+            "valuation": "估值倍数柱状图",
+            "rule40": "增长与利润率柱状图",
+            "bubble": "增长-估值气泡图",
+        }
+        for kind, path in chart_files.items():
+            if path.is_file() and path.read_text(encoding="utf-8").strip():
+                artifacts.append(
+                    {
+                        "label": chart_labels[kind],
+                        "kind": "svg",
+                        "path": str(path.relative_to(self.session.directory)),
+                    }
+                )
+        if export:
+            for fmt in ("docx", "pdf"):
+                path = report_path.with_suffix("." + fmt)
+                if path.is_file():
+                    artifacts.append(
+                        {
+                            "label": "Word 报告" if fmt == "docx" else "PDF 报告",
+                            "kind": fmt,
+                            "path": str(path.relative_to(self.session.directory)),
+                        }
+                    )
+        result["artifacts"] = artifacts
         return result
 
     def export(self, report_md: str, formats=("docx",)) -> dict:
