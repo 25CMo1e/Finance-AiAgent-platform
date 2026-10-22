@@ -133,6 +133,31 @@ class AgentApiTests(unittest.TestCase):
                 session.id, "../session.json", owner="browser-a"
             )
 
+    def test_chart_images_resolve_to_session_artifact_urls(self):
+        session = self.service.sessions.create(owner="browser-a")
+        chart = session.directory / "reports" / "charts" / "valuation.svg"
+        chart.parent.mkdir(parents=True)
+        chart.write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+            encoding="utf-8",
+        )
+        report = session.directory / "reports" / "report.md"
+        report.write_text(
+            "![估值图](charts/valuation.svg)",
+            encoding="utf-8",
+        )
+        html = self.service.render_artifact(
+            session.id, "reports/report.md", owner="browser-a"
+        )
+        expected = (
+            f"/api/agent/sessions/{session.id}/files/reports/charts/valuation.svg"
+        )
+        self.assertIn(expected, html)
+
+        session.append_message("assistant", "![估值图](charts/valuation.svg)")
+        loaded = self.service.get_session(session.id, owner="browser-a")
+        self.assertIn(expected, loaded["messages"][0]["content_html"])
+
     def test_http_routes_create_session_and_start_chat(self):
         httpd = build_server(
             "127.0.0.1",

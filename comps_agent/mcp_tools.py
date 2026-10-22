@@ -20,6 +20,7 @@ AGENT_LOCAL_TOOLS = {
     "fetch_peer_dataset",
     "build_peer_tables",
     "analyze_peer_structure",
+    "build_peer_charts",
     "run_peer_analysis",
     "export_peer_report",
     "query_comps_result",

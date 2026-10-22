@@ -20,7 +20,8 @@ SYSTEM_PROMPT = """你是金融研究 Agent。根据用户目标选择工具，�
 4. 用户明确要求同行分析、可比公司报告时调用 run_peer_analysis；
    返回固定报告后不要改写成另一套结构。
 5. 只要求表格时调用 build_peer_tables；只要求架构分析时调用 analyze_peer_structure。
-6. 不要自行拼造报告数字。"""
+6. 只要求作图或柱状图时调用 build_peer_charts。
+7. 不要自行拼造报告数字。"""
 
 
 @dataclass(frozen=True)

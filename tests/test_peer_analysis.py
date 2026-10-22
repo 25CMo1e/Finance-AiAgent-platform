@@ -70,3 +70,35 @@ class PeerSkillTests(unittest.TestCase):
         )
         self.assertTrue(out["ok"], out)
         self.assertEqual(out["result"]["final_answer_mode"], "report")
+
+    def test_build_peer_charts_returns_three_svg_artifacts(self):
+        result = self.skills.run_peer_analysis(
+            target="300033.SZ",
+            peers=["300059.SZ"],
+            period="20260630",
+            trade_date="2026-10-21",
+        )
+        charts = self.skills.build_peer_charts(result["dataset_id"])
+        self.assertEqual(
+            {item["kind"] for item in charts["charts"]},
+            {"valuation", "rule40", "bubble"},
+        )
+        for item in charts["charts"]:
+            self.assertTrue(Path(item["path"]).is_file())
+            self.assertIn("<svg", Path(item["path"]).read_text(encoding="utf-8"))
+            self.assertIn("![", item["markdown"])
+
+    def test_registered_chart_tool_returns_svg(self):
+        result = self.skills.run_peer_analysis(
+            target="300033.SZ",
+            peers=["300059.SZ"],
+            period="20260630",
+            trade_date="2026-10-21",
+        )
+        out = tools.call(
+            "build_peer_charts",
+            dataset_id=result["dataset_id"],
+            chart_types=["valuation"],
+        )
+        self.assertTrue(out["ok"], out)
+        self.assertEqual(out["result"]["charts"][0]["kind"], "valuation")

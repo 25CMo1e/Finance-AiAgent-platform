@@ -58,6 +58,9 @@ class PeerAnalysisSkills:
     def analyze_peer_structure(self, dataset_id: str) -> dict:
         return self.service.structure_for(dataset_id)
 
+    def build_peer_charts(self, dataset_id: str, chart_types=None) -> dict:
+        return self.service.charts_for(dataset_id, chart_types)
+
     def run_peer_analysis(
         self,
         target: str,
@@ -164,6 +167,30 @@ def register_peer_analysis_tools() -> None:
             handler=lambda dataset_id: _skills().analyze_peer_structure(dataset_id),
             source="comps_agent/peer_analysis.py",
             tags=("业务Skill", "同行比较", "架构"),
+        ),
+        tools.Tool(
+            name="build_peer_charts",
+            title="制作同行比较图表",
+            description="从已计算数据集生成估值柱状图、增长利润率柱状图和增长估值气泡图。",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "dataset_id": {"type": "string"},
+                    "chart_types": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "enum": ["valuation", "rule40", "bubble"],
+                        },
+                    },
+                },
+                "required": ["dataset_id"],
+            },
+            handler=lambda dataset_id, chart_types=None:
+            _skills().build_peer_charts(dataset_id, chart_types),
+            read_only=False,
+            source="comps_agent/peer_analysis.py",
+            tags=("业务Skill", "同行比较", "图表"),
         ),
         tools.Tool(
             name="run_peer_analysis",

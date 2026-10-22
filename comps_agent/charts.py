@@ -19,6 +19,15 @@ def _svg(width: int, height: int, body: str) -> str:
     )
 
 
+def _empty_chart(out: Path, message: str) -> Path:
+    body = (
+        '<text x="360" y="180" font-size="14" fill="#5f6368" '
+        f'text-anchor="middle">{_escape(message)}</text>'
+    )
+    out.write_text(_svg(720, 240, body), encoding="utf-8")
+    return out
+
+
 def _h_bar_chart(
     labels: list[str],
     series: list[tuple[str, list[float], str]],
@@ -96,8 +105,7 @@ def valuation_bars(rows: list[dict], out: Path) -> Path:
         and r["ev_gross_profit"] is not None
     ]
     if not rows:
-        out.write_text("", encoding="utf-8")
-        return out
+        return _empty_chart(out, "无可用于估值图的 EV 倍数数据")
     labels = [f"{r['name']}" for r in rows]
     series = [
         ("EV / Revenue", [r["ev_revenue"] for r in rows], "#1a73e8"),
@@ -119,8 +127,7 @@ def rule_of_40_bars(rows: list[dict], out: Path) -> Path:
         and r["op_margin"] is not None
     ]
     if not rows:
-        out.write_text("", encoding="utf-8")
-        return out
+        return _empty_chart(out, "缺少营收增速或营业利润率数据")
     labels = [r["name"] for r in rows]
     series = [
         ("营收同比增速", [r["growth"] for r in rows], "#174ea6"),
@@ -143,8 +150,7 @@ def growth_valuation_bubble(rows: list[dict], out: Path) -> Path:
         and r["market_cap"] is not None
     ]
     if not rows:
-        out.write_text("", encoding="utf-8")
-        return out
+        return _empty_chart(out, "缺少增速、EV/Revenue 或市值数据")
     import math
 
     width, height = 720, 460

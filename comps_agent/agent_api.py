@@ -6,8 +6,10 @@ import secrets
 import threading
 import time
 import re
+import html
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import quote
 
 from . import llm, mdrender, tools
 from .agent_runtime import AgentRuntime
@@ -92,7 +94,7 @@ class AgentApiService:
         session = self.sessions.load(session_id, owner=owner)
         summary = session.summary()
         summary["messages"] = [
-            self._message_view(item) for item in session.messages
+            self._message_view(item, session) for item in session.messages
         ]
         summary["artifacts"] = self._artifacts(session.directory)
         return summary
@@ -111,7 +113,11 @@ class AgentApiService:
             raise FileNotFoundError("artifact not found")
         if target.stat().st_size > 2 * 1024 * 1024:
             raise ValueError("artifact is too large to preview")
-        return mdrender.render(target.read_text(encoding="utf-8", errors="replace"))
+        resolver = self._image_resolver(session, target.parent)
+        return mdrender.render(
+            target.read_text(encoding="utf-8", errors="replace"),
+            image_resolver=resolver,
+        )
 
     def start_chat(
         self,
@@ -203,14 +209,40 @@ class AgentApiService:
         finally:
             set_report_service(None)
 
-    @staticmethod
-    def _message_view(item: dict) -> dict:
+    @classmethod
+    def _message_view(cls, item: dict, session) -> dict:
         message = dict(item)
         if message.get("role") == "assistant":
             message["content_html"] = mdrender.render(
-                str(message.get("content") or "")
+                str(message.get("content") or ""),
+                image_resolver=cls._image_resolver(
+                    session, session.directory / "reports"
+                ),
             )
         return message
+
+    @staticmethod
+    def _image_resolver(session, base_dir: Path):
+        def resolve(src: str, alt: str) -> str:
+            if src.startswith(("http://", "https://", "data:")):
+                return (
+                    f'<img src="{html.escape(src, quote=True)}" '
+                    f'alt="{html.escape(alt, quote=True)}">'
+                )
+            target = (base_dir / src).resolve()
+            try:
+                relative = target.relative_to(session.directory.resolve())
+            except ValueError:
+                relative = Path(src)
+            url = (
+                f"/api/agent/sessions/{quote(session.id)}/files/"
+                + "/".join(quote(part) for part in relative.parts)
+            )
+            return (
+                f'<img src="{html.escape(url, quote=True)}" '
+                f'alt="{html.escape(alt, quote=True)}">'
+            )
+        return resolve
 
     @staticmethod
     def _artifacts(directory: Path) -> list[dict]:

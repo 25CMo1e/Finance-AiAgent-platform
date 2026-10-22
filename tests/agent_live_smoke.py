@@ -53,7 +53,14 @@ def main() -> int:
         assert "## 行业价值链与商业模式" in result["report_markdown"]
         assert "valuation_table" in result["tables"]
         assert result["final_answer_mode"] == "report"
+        charts = service.charts_for(result["dataset_id"])
+        assert {item["kind"] for item in charts["charts"]} == {
+            "valuation", "rule40", "bubble"
+        }
+        assert all(Path(item["path"]).read_text(encoding="utf-8").startswith("<svg")
+                   for item in charts["charts"])
         print("report:", report)
+        print("charts:", [item["path"] for item in charts["charts"]])
         print(
             "companies:",
             [(item["name"], item["ltm_revenue"], item["ev"]) for item in result["companies"]],

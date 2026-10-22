@@ -15,3 +15,4 @@ assert.match(html, /content_html/);
 assert.match(html, /\.agent-msg table/);
 assert.match(html, /agent-report-preview/);
 assert.match(html, /报告预览/);
+assert.match(html, /\.agent-msg img/);

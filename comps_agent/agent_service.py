@@ -269,6 +269,52 @@ class ReportService:
             raise FileNotFoundError(path)
         return path
 
+    def charts_for(self, dataset_id: str, chart_types=None) -> dict:
+        calculated = self.load_result(dataset_id)
+        rows = (calculated.get("metrics") or {}).get("rows") or []
+        builders = {
+            "valuation": (
+                "估值倍数柱状图",
+                lambda path: valuation_bars(rows, path),
+            ),
+            "rule40": (
+                "增长与利润率柱状图",
+                lambda path: rule_of_40_bars(rows, path),
+            ),
+            "bubble": (
+                "增长-估值气泡图",
+                lambda path: growth_valuation_bubble(rows, path),
+            ),
+        }
+        requested = list(chart_types or builders)
+        unknown = [kind for kind in requested if kind not in builders]
+        if unknown:
+            raise ValueError("unknown chart types: " + ", ".join(unknown))
+        chart_dir = self.session.directory / "reports" / "charts"
+        chart_dir.mkdir(parents=True, exist_ok=True)
+        charts = []
+        markdown = []
+        for kind in requested:
+            label, builder = builders[kind]
+            path = builder(chart_dir / f"{dataset_id}-{kind}.svg")
+            if not path.is_file() or not path.read_text(encoding="utf-8").strip():
+                continue
+            relative = str(path.relative_to(self.session.directory))
+            item = {
+                "kind": kind,
+                "label": label,
+                "path": str(path),
+                "artifact_path": relative,
+                "markdown": f"![{label}]({relative})",
+            }
+            charts.append(item)
+            markdown.append(item["markdown"])
+        return {
+            "dataset_id": dataset_id,
+            "charts": charts,
+            "markdown": "\n\n".join(markdown),
+        }
+
     @staticmethod
     def _scenarios(inp) -> list[Scenario]:
         target = inp.companies[0]
