@@ -7,6 +7,7 @@ import threading
 import time
 import re
 import html
+import hashlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import quote
@@ -198,7 +199,7 @@ class AgentApiService:
             log=lambda text: session.append_event("document", str(text).strip()),
         )
         attachments = []
-        for doc in docs:
+        for index, doc in enumerate(docs, start=1):
             meta = dict(doc.meta())
             match = next(
                 (path for path in paths if path.name == doc.name),
@@ -212,7 +213,10 @@ class AgentApiService:
                 f"{doc.name}：{'已解析' if doc.ok else '解析失败'}"
                 + (f"（{doc.note}）" if doc.note else ""),
             )
-            safe = re.sub(r"[^0-9A-Za-z\u4e00-\u9fff_.-]+", "_", doc.name)
+            digest = hashlib.sha256(
+                str(doc.name).encode("utf-8")
+            ).hexdigest()[:12]
+            safe = f"attachment-{index}-{digest}"
             session.save_artifact(
                 "uploads",
                 safe + "-parsed",

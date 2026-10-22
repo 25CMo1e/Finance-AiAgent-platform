@@ -180,6 +180,32 @@ class AgentApiTests(unittest.TestCase):
         self.assertIn("营业收入 100 万元", loaded["messages"][-1]["content"])
         ocr.assert_not_called()
 
+    def test_chinese_upload_name_uses_safe_artifact_id(self):
+        service = AgentApiService(
+            Path(self.tmp.name) / "chinese-upload",
+            turn_runner=fake_turn,
+            document_reader=lambda paths, log=None: [
+                DocText(
+                    name=Path(paths[0]).name,
+                    kind="txt",
+                    text="中文附件正文",
+                    ok=True,
+                )
+            ],
+            context_builder=lambda docs: docs[0].text,
+        )
+        session = service.create_session(owner="browser-a")
+        job = service.start_chat(
+            session.id,
+            "总结附件",
+            owner="browser-a",
+            uploads=[("谱析光晶23年度.txt", "中文附件正文".encode("utf-8"))],
+            run_async=False,
+        )
+        self.assertEqual(job.state, "done", job.error)
+        parsed = list((session.directory / "uploads").glob("*-parsed.json"))
+        self.assertEqual(len(parsed), 1)
+
     def test_assistant_messages_include_safe_rendered_html(self):
         session = self.service.sessions.create(owner="browser-a")
         session.append_message(
