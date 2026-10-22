@@ -17,7 +17,10 @@ SYSTEM_PROMPT = """你是金融研究 Agent。根据用户目标选择工具，�
 1. 财务数字必须来自工具，不得使用记忆自行计算或补全。
 2. 数据缺失时明确说明缺失字段和原因。
 3. 完成研究后直接给出有条理的中文回答，并说明使用的数据日期和来源。
-4. 用户要求报告时调用 generate_comps_report，不要自行拼造报告数字。"""
+4. 用户明确要求同行分析、可比公司报告时调用 run_peer_analysis；
+   返回固定报告后不要改写成另一套结构。
+5. 只要求表格时调用 build_peer_tables；只要求架构分析时调用 analyze_peer_structure。
+6. 不要自行拼造报告数字。"""
 
 
 @dataclass(frozen=True)
@@ -88,7 +91,7 @@ class AgentRuntime:
                     stopped_reason = "max_tool_calls"
                     break
                 call_count += 1
-                tool_message, used_internal = self._execute_tool_call(call)
+                tool_message, used_internal, outcome = self._execute_tool_call(call)
                 if used_internal:
                     scope = "internal"
                 self.session.append_message(
@@ -98,6 +101,22 @@ class AgentRuntime:
                     name=tool_message["name"],
                 )
                 messages.append(tool_message)
+                result = outcome.get("result") if outcome.get("ok") else None
+                if (
+                    isinstance(result, dict)
+                    and result.get("final_answer_mode") == "report"
+                    and result.get("report_markdown")
+                ):
+                    answer = str(result["report_markdown"])
+                    self.session.append_message("assistant", answer)
+                    self.session.update_state("idle")
+                    self._emit(AgentEvent("completed", "固定同行分析报告已完成"))
+                    return {
+                        "answer": answer,
+                        "tool_calls": call_count,
+                        "stopped_reason": "report",
+                        "events": list(self.session.events),
+                    }
 
             if call_count >= self.max_calls:
                 stopped_reason = "max_tool_calls"
@@ -152,7 +171,7 @@ class AgentRuntime:
             out["tool_calls"] = message["tool_calls"]
         return out
 
-    def _execute_tool_call(self, call: dict) -> tuple[dict, bool]:
+    def _execute_tool_call(self, call: dict) -> tuple[dict, bool, dict]:
         call_id = str(call.get("id") or "")
         function = call.get("function") or {}
         name = str(function.get("name") or "")
@@ -164,11 +183,11 @@ class AgentRuntime:
                 raise ValueError("tool arguments must be an object")
         except (TypeError, ValueError):
             outcome = {"ok": False, "error": "invalid tool arguments"}
-            return self._tool_message(call_id, name, outcome, False), False
+            return self._tool_message(call_id, name, outcome, False), False, outcome
 
         if name not in self.allowed_tools or tools.get(name) is None:
             outcome = {"ok": False, "error": f"tool not allowed: {name}"}
-            return self._tool_message(call_id, name, outcome, False), False
+            return self._tool_message(call_id, name, outcome, False), False, outcome
 
         outcome = tools.call(name, **arguments)
         tool = tools.get(name)
@@ -189,7 +208,11 @@ class AgentRuntime:
                 f"{name}：{'完成' if outcome.get('ok') else outcome.get('error', '失败')}",
             )
         )
-        return self._tool_message(call_id, name, outcome, True, artifact), used_internal
+        return (
+            self._tool_message(call_id, name, outcome, True, artifact),
+            used_internal,
+            outcome,
+        )
 
     def _tool_message(
         self,

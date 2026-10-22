@@ -190,3 +190,40 @@ class AgentRuntimeTests(unittest.TestCase):
         artifact = session.root / payload["artifact_path"]
         self.assertTrue(artifact.is_file())
         self.assertGreater(artifact.stat().st_size, 3000)
+
+    def test_terminal_report_skips_second_model_summary(self):
+        report_tool = tools.Tool(
+            name="terminal_report",
+            title="Terminal report",
+            description="returns a fixed report",
+            parameters={"type": "object", "properties": {}},
+            handler=lambda: {
+                "final_answer_mode": "report",
+                "report_markdown": "# 固定报告\n\n|公司|营收|\n|---|---:|\n|同花顺|10|",
+            },
+        )
+        tools.register(report_tool)
+        self.added.add("terminal_report")
+        session = self.store.create()
+        reply = {
+            "role": "assistant",
+            "tool_calls": [
+                {
+                    "id": "r1",
+                    "type": "function",
+                    "function": {"name": "terminal_report", "arguments": "{}"},
+                }
+            ],
+        }
+        chat = ScriptedChat([reply])
+        runtime = AgentRuntime(
+            session,
+            chat,
+            allowed_tools={"terminal_report"},
+        )
+
+        result = runtime.run("生成同行报告")
+
+        self.assertEqual(result["answer"], "# 固定报告\n\n|公司|营收|\n|---|---:|\n|同花顺|10|")
+        self.assertEqual(result["stopped_reason"], "report")
+        self.assertEqual(len(chat.requests), 1)
