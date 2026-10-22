@@ -13,3 +13,5 @@ assert.match(html, /function agentInit/);
 assert.match(html, /function agentSend/);
 assert.match(html, /content_html/);
 assert.match(html, /\.agent-msg table/);
+assert.match(html, /agent-report-preview/);
+assert.match(html, /报告预览/);

@@ -989,6 +989,19 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:  # noqa: BLE001
                 self._agent_error(exc)
             return
+        if (
+            len(agent_parts) >= 6
+            and agent_parts[:4] == ["api", "agent", "sessions"]
+            and agent_parts[4] == "render"
+        ):
+            try:
+                html = self.agent_service.render_artifact(
+                    agent_parts[3], str(Path(*agent_parts[5:])), owner=self.sid
+                )
+                self._text(html, "text/html; charset=utf-8")
+            except Exception as exc:  # noqa: BLE001
+                self._agent_error(exc)
+            return
 
         if path == "/api/kb/status":
             self._json(_kb_info())

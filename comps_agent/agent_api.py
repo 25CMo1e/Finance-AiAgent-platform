@@ -15,6 +15,7 @@ from .agent_session import AgentSessionStore
 from .mcp_client import MCPClient
 from .mcp_finance import MCPFinanceService
 from .mcp_tools import register_mcp_tools
+from .peer_analysis import register_peer_analysis_tools
 
 
 def agent_chat_payload(payload: dict) -> dict:
@@ -70,6 +71,22 @@ class AgentApiService:
         ]
         summary["artifacts"] = self._artifacts(session.directory)
         return summary
+
+    def render_artifact(self, session_id: str, path: str, owner: str) -> str:
+        session = self.sessions.load(session_id, owner=owner)
+        relative = Path(str(path or ""))
+        if relative.is_absolute() or ".." in relative.parts:
+            raise ValueError("invalid artifact path")
+        target = (session.directory / relative).resolve()
+        try:
+            target.relative_to(session.directory.resolve())
+        except ValueError as exc:
+            raise ValueError("invalid artifact path") from exc
+        if not target.is_file():
+            raise FileNotFoundError("artifact not found")
+        if target.stat().st_size > 2 * 1024 * 1024:
+            raise ValueError("artifact is too large to preview")
+        return mdrender.render(target.read_text(encoding="utf-8", errors="replace"))
 
     def start_chat(
         self,
@@ -128,6 +145,7 @@ class AgentApiService:
         register_mcp_tools(client)
         report_service = ReportService(MCPFinanceService(client), session)
         register_report_tools()
+        register_peer_analysis_tools()
         set_report_service(report_service)
         try:
             return AgentRuntime(session).run(message)

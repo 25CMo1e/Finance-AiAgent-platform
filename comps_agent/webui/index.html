@@ -440,6 +440,12 @@
   .agent-artifacts{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px}
   .agent-artifacts a{display:block;border:1px solid var(--line);border-radius:8px;padding:7px 9px;
     font-size:12px;text-decoration:none;overflow-wrap:anywhere}
+  .agent-report-preview{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+  .agent-report-body{max-height:54vh;overflow:auto;font-size:12px;line-height:1.6;margin-top:8px}
+  .agent-report-body table{width:100%;border-collapse:collapse;margin:8px 0;font-size:11.5px}
+  .agent-report-body th,.agent-report-body td{border:1px solid var(--line);padding:5px 6px;text-align:left}
+  .agent-report-body th{background:var(--code)}
+  .agent-report-body h1{font-size:18px}.agent-report-body h2{font-size:15px;margin-top:16px}
   .agent-error{color:var(--err);font-size:12px;margin-top:8px}
 
   @media print{
@@ -587,6 +593,11 @@
         <ul class="agent-artifacts" id="agent-artifacts">
           <li class="muted">暂无产物</li>
         </ul>
+        <div class="agent-report-preview" id="agent-report-preview" hidden>
+          <h2>报告预览</h2>
+          <a id="agent-report-open" href="#" target="_blank">打开报告文件</a>
+          <div class="agent-report-body" id="agent-report-body"></div>
+        </div>
       </section>
     </aside>
   </div>
@@ -1195,6 +1206,23 @@ function agentRenderSession(data){
         return `<li><a href="${href}" download>${escapeHtml(item.path)}</a></li>`;
       }).join("")
     : '<li class="muted">暂无产物</li>';
+
+  const report = artifacts.find(item=>item.path.endsWith("reports/report.md"));
+  const preview = $("agent-report-preview");
+  if(report){
+    const href = `/api/agent/sessions/${encodeURIComponent(data.id)}/files/`
+      + report.path.split("/").map(encodeURIComponent).join("/");
+    const render = `/api/agent/sessions/${encodeURIComponent(data.id)}/render/`
+      + report.path.split("/").map(encodeURIComponent).join("/");
+    preview.hidden = false;
+    $("agent-report-open").href = href;
+    api(render).then(html=>{ $("agent-report-body").innerHTML = html; }).catch(()=>{
+      $("agent-report-body").innerHTML = '<span class="muted">报告预览加载失败，请打开报告文件。</span>';
+    });
+  }else{
+    preview.hidden = true;
+    $("agent-report-body").innerHTML = "";
+  }
 
   $("agent-status").innerHTML =
     `<div>会话：<b>${escapeHtml(data.id)}</b></div>` +

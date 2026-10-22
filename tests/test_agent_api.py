@@ -91,6 +91,27 @@ class AgentApiTests(unittest.TestCase):
         self.assertIn("同花顺", html)
         self.assertNotIn("<script", html)
 
+    def test_report_artifact_can_be_rendered_safely(self):
+        session = self.service.sessions.create(owner="browser-a")
+        report = session.directory / "reports" / "report.md"
+        report.parent.mkdir(parents=True)
+        report.write_text(
+            "# 报告\n\n|公司|营收|\n|---|---:|\n|同花顺|10|",
+            encoding="utf-8",
+        )
+        html = self.service.render_artifact(
+            session.id, "reports/report.md", owner="browser-a"
+        )
+        self.assertIn("<table", html)
+        self.assertIn("同花顺", html)
+
+    def test_report_artifact_render_rejects_traversal(self):
+        session = self.service.sessions.create(owner="browser-a")
+        with self.assertRaises(ValueError):
+            self.service.render_artifact(
+                session.id, "../session.json", owner="browser-a"
+            )
+
     def test_http_routes_create_session_and_start_chat(self):
         httpd = build_server(
             "127.0.0.1",
