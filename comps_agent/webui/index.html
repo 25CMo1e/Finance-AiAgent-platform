@@ -402,6 +402,37 @@
   .kb-docs{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:6px;
     max-height:260px;overflow:auto}
 
+  /* ---- 金融研究 Agent ---- */
+  main#view-agent{display:block}
+  .agent-cols{display:grid;grid-template-columns:280px minmax(0,1fr) 300px;gap:18px;align-items:start}
+  @media (max-width:1180px){ .agent-cols{grid-template-columns:1fr} }
+  .agent-stack{display:flex;flex-direction:column;gap:14px;min-width:0}
+  .agent-head{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+  .agent-head h2{margin:0;flex:1}
+  .agent-sessions{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px}
+  .agent-sessions button{width:100%;text-align:left;justify-content:flex-start;overflow:hidden;
+    text-overflow:ellipsis;white-space:nowrap}
+  .agent-sessions button.active{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+  .agent-chat-log{display:flex;flex-direction:column;gap:12px;min-height:360px;max-height:62vh;
+    overflow:auto;padding:4px 2px 14px}
+  .agent-msg{border:1px solid var(--line);border-radius:11px;padding:10px 12px;font-size:13px;
+    white-space:pre-wrap;overflow-wrap:anywhere}
+  .agent-msg.user{margin-left:16%;border-color:color-mix(in srgb,var(--accent) 35%,var(--line));
+    background:var(--accent-soft)}
+  .agent-msg.assistant{margin-right:8%;background:var(--panel)}
+  .agent-msg .who{font-size:11px;color:var(--muted);font-weight:650;margin-bottom:5px}
+  .agent-composer{display:flex;gap:8px;align-items:flex-end;border-top:1px solid var(--line);padding-top:12px}
+  .agent-composer textarea{min-height:74px;max-height:220px;flex:1}
+  .agent-events{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-direction:column;gap:5px;
+    max-height:150px;overflow:auto}
+  .agent-events li{font-size:12px;border-left:2px solid var(--accent);padding:3px 8px;color:var(--muted)}
+  .agent-events .tool_finished{border-left-color:var(--ok)}
+  .agent-events .completed{border-left-color:var(--ok)}
+  .agent-artifacts{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px}
+  .agent-artifacts a{display:block;border:1px solid var(--line);border-radius:8px;padding:7px 9px;
+    font-size:12px;text-decoration:none;overflow-wrap:anywhere}
+  .agent-error{color:var(--err);font-size:12px;margin-top:8px}
+
   @media print{
     header.topbar,.left-col,.toolbar,.toc{display:none !important}
     main{display:block;padding:0}
@@ -422,6 +453,7 @@
   </div>
   <nav class="tabs" id="tabs" aria-label="模块切换">
     <button type="button" class="tab active" data-view="comps">同行比较</button>
+    <button type="button" class="tab" data-view="agent">金融研究 Agent</button>
     <button type="button" class="tab" data-view="kb">知识库问答</button>
     <button type="button" class="tab" data-view="ocr">OCR 测试</button>
     <button type="button" class="tab" data-view="desens">文件脱敏</button>
@@ -505,6 +537,49 @@
         <div>输出：Markdown 可比公司分析报告 + 估值倍数表 + 内联图表（倍数对比 / 盈利质量拆解 / 增长-估值定位）</div>
       </div>
     </article>
+  </div>
+</main>
+
+<main id="view-agent" hidden>
+  <div class="agent-cols">
+    <aside class="agent-stack">
+      <section class="panel">
+        <div class="agent-head">
+          <h2>研究会话</h2>
+          <button id="agent-new">新会话</button>
+        </div>
+        <ul class="agent-sessions" id="agent-sessions"></ul>
+      </section>
+      <section class="panel">
+        <h2>当前状态</h2>
+        <div class="kv" id="agent-status"><span class="muted">尚未创建会话</span></div>
+      </section>
+    </aside>
+
+    <section class="panel">
+      <div class="agent-head">
+        <h2>金融研究 Agent</h2>
+        <span class="muted" id="agent-session-label">新会话</span>
+      </div>
+      <ul class="agent-events" id="agent-events"></ul>
+      <div class="agent-chat-log" id="agent-chat">
+        <div class="muted">可以直接问公司、财务、新闻、宏观和行情；要求时会生成同行比较报告。</div>
+      </div>
+      <div class="agent-composer">
+        <textarea id="agent-message" placeholder="例如：同花顺最近三年收入趋势怎么样？它和东方财富的主要差异是什么？（Enter 发送，Shift + Enter 换行）"></textarea>
+        <button class="primary" id="agent-send">发送</button>
+      </div>
+      <div class="agent-error" id="agent-error"></div>
+    </section>
+
+    <aside class="agent-stack">
+      <section class="panel">
+        <h2>数据与报告</h2>
+        <ul class="agent-artifacts" id="agent-artifacts">
+          <li class="muted">暂无产物</li>
+        </ul>
+      </section>
+    </aside>
   </div>
 </main>
 
@@ -793,6 +868,9 @@ let desensOpts = null;    // /api/desens/options 的最新结果
 let desensResult = null;  // 最近一次 /api/desens/convert 的结果
 let desensBusy = false;   // 转换进行中（防重复提交）
 let desensLoaded = false; // 是否已经初始化过这一页
+let agentSessionId = "";  // 当前金融研究 Agent 会话
+let agentBusy = false;
+let agentSessions = [];
 
 async function api(path, opts){
   const res = await fetch(path, opts);
@@ -1002,13 +1080,15 @@ async function init(){
   tabsInit();
   kbInit();
   ocrInit();
+  agentInit();
 }
 
 // ---- 顶层模块切换：同行比较 / 知识库问答 -------------------------------
 function switchView(view){
-  const KNOWN = ["comps", "kb", "ocr", "desens"];
+  const KNOWN = ["comps", "agent", "kb", "ocr", "desens"];
   const target = KNOWN.includes(view) ? view : "comps";
   $("view-comps").hidden = target !== "comps";
+  $("view-agent").hidden = target !== "agent";
   $("view-kb").hidden = target !== "kb";
   $("view-ocr").hidden = target !== "ocr";
   $("view-desens").hidden = target !== "desens";
@@ -1017,6 +1097,7 @@ function switchView(view){
   });
   const SUBTITLE = {
     comps: "当前场景：可比公司分析 · 网页工作台（零依赖）",
+    agent: "当前场景：金融研究 Agent · MCP 数据 + 确定性计算",
     kb: "当前场景：知识库问答 · 本地检索 + 引用追溯",
     ocr: "当前场景：OCR 解析对照 · 远程 PP-StructureV3",
     desens: "当前场景：文件脱敏 · 结构化提取 → 可编辑 Word（版式还原）"
@@ -1028,8 +1109,199 @@ function switchView(view){
       ? (location.pathname + location.search) : ("#" + target));
   } catch(e){}
   if(target === "kb" && !kbLoaded) refreshKbStatus();
+  if(target === "agent" && !agentSessionId) agentRestoreSession();
   if(target === "ocr") refreshOcrStatus();
   if(target === "desens" && !desensLoaded) desensInit();
+}
+
+// ---- 金融研究 Agent ------------------------------------------------
+function agentSaveSessions(){
+  try{ localStorage.setItem("comps_agent_sessions", JSON.stringify(agentSessions.slice(0, 30))); }catch(e){}
+}
+
+function agentRemember(id, title){
+  if(!id) return;
+  const prior = agentSessions.find(item=>item.id === id);
+  if(prior){
+    if(title) prior.title = title;
+    prior.updated = Date.now();
+  }else{
+    agentSessions.unshift({id, title: title || "新会话", updated: Date.now()});
+  }
+  agentSessions.sort((a,b)=>(b.updated||0)-(a.updated||0));
+  try{ localStorage.setItem("comps_agent_session", id); }catch(e){}
+  agentSaveSessions();
+  renderAgentSessions();
+}
+
+function renderAgentSessions(){
+  const box = $("agent-sessions");
+  if(!agentSessions.length){
+    box.innerHTML = '<li class="muted" style="border:none">暂无会话</li>';
+    return;
+  }
+  box.innerHTML = agentSessions.map(item=>`
+    <li><button type="button" data-agent-session="${escapeHtml(item.id)}"
+      class="${item.id === agentSessionId ? "active" : ""}">
+      ${escapeHtml(item.title || "新会话")}
+    </button></li>`).join("");
+  box.querySelectorAll("button[data-agent-session]").forEach(btn=>{
+    btn.onclick = ()=> agentLoadSession(btn.dataset.agentSession);
+  });
+}
+
+function agentAddMessage(role, content){
+  const box = $("agent-chat");
+  const empty = box.querySelector(".muted");
+  if(empty && !box.querySelector(".agent-msg")) box.innerHTML = "";
+  const el = document.createElement("div");
+  el.className = "agent-msg " + role;
+  el.innerHTML = `<div class="who">${role === "user" ? "你" : "金融研究 Agent"}</div>`
+    + escapeHtml(content || "");
+  box.appendChild(el);
+  box.scrollTop = box.scrollHeight;
+}
+
+function agentRenderSession(data){
+  const messages = data.messages || [];
+  const box = $("agent-chat");
+  box.innerHTML = "";
+  const visible = messages.filter(item=>item.role === "user" || item.role === "assistant");
+  if(!visible.length){
+    box.innerHTML = '<div class="muted">可以直接问公司、财务、新闻、宏观和行情；要求时会生成同行比较报告。</div>';
+  }else{
+    visible.forEach(item=>agentAddMessage(item.role, item.content));
+  }
+
+  const events = data.events || [];
+  $("agent-events").innerHTML = events.slice(-12).map(item=>`
+    <li class="${escapeHtml(item.kind || "")}">${escapeHtml(item.summary || "")}</li>
+  `).join("");
+
+  const artifacts = data.artifacts || [];
+  $("agent-artifacts").innerHTML = artifacts.length
+    ? artifacts.map(item=>{
+        const href = `/api/agent/sessions/${encodeURIComponent(data.id)}/files/`
+          + item.path.split("/").map(encodeURIComponent).join("/");
+        return `<li><a href="${href}" download>${escapeHtml(item.path)}</a></li>`;
+      }).join("")
+    : '<li class="muted">暂无产物</li>';
+
+  $("agent-status").innerHTML =
+    `<div>会话：<b>${escapeHtml(data.id)}</b></div>` +
+    `<div>状态：${escapeHtml(data.state || "idle")}</div>` +
+    `<div>消息：${messages.length} · 事件：${events.length}</div>` +
+    (data.current_goal ? `<div>目标：${escapeHtml(data.current_goal)}</div>` : "");
+  $("agent-session-label").textContent = "会话 " + data.id;
+}
+
+async function agentLoadSession(id){
+  if(!id) return null;
+  try{
+    const data = await api("/api/agent/sessions/" + encodeURIComponent(id));
+    agentSessionId = id;
+    agentRemember(id, data.current_goal || "");
+    agentRenderSession(data);
+    return data;
+  }catch(err){
+    agentSessions = agentSessions.filter(item=>item.id !== id);
+    agentSaveSessions();
+    if(agentSessionId === id) agentSessionId = "";
+    renderAgentSessions();
+    return null;
+  }
+}
+
+async function agentCreateSession(){
+  const data = await api("/api/agent/sessions", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: "{}",
+  });
+  agentSessionId = data.session_id;
+  agentRemember(agentSessionId, "新会话");
+  agentRenderSession(data.session);
+  return agentSessionId;
+}
+
+async function agentEnsureSession(){
+  return agentSessionId || await agentCreateSession();
+}
+
+function agentSetBusy(value){
+  agentBusy = !!value;
+  $("agent-send").disabled = agentBusy;
+  $("agent-new").disabled = agentBusy;
+  $("agent-send").textContent = agentBusy ? "研究中…" : "发送";
+}
+
+async function agentPollJob(jobId){
+  while(true){
+    const job = await api("/api/agent/jobs/" + encodeURIComponent(jobId));
+    await agentLoadSession(agentSessionId);
+    if(job.state === "done") return job;
+    if(job.state === "error") throw new Error(job.error || "Agent 任务失败");
+    await new Promise(resolve=>setTimeout(resolve, 900));
+  }
+}
+
+async function agentSend(){
+  if(agentBusy) return;
+  const input = $("agent-message");
+  const message = (input.value || "").trim();
+  if(!message) return;
+  $("agent-error").textContent = "";
+  agentSetBusy(true);
+  try{
+    const id = await agentEnsureSession();
+    agentAddMessage("user", message);
+    input.value = "";
+    if(!agentSessions.find(item=>item.id === id)?.title ||
+       agentSessions.find(item=>item.id === id)?.title === "新会话"){
+      agentRemember(id, message.slice(0, 36));
+    }
+    const started = await api("/api/agent/chat", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({session_id: id, message}),
+    });
+    await agentPollJob(started.job_id);
+  }catch(err){
+    $("agent-error").textContent = err.message || String(err);
+  }finally{
+    agentSetBusy(false);
+  }
+}
+
+function agentQuestionKeydown(event){
+  if(event.key === "Enter" && !event.shiftKey){
+    event.preventDefault();
+    agentSend();
+  }
+}
+
+function agentRestoreSession(){
+  let saved = "";
+  try{
+    const raw = localStorage.getItem("comps_agent_sessions");
+    const parsed = raw ? JSON.parse(raw) : [];
+    agentSessions = Array.isArray(parsed)
+      ? parsed.filter(item=>item && typeof item.id === "string") : [];
+    saved = localStorage.getItem("comps_agent_session") || "";
+  }catch(e){}
+  renderAgentSessions();
+  if(saved) agentLoadSession(saved);
+}
+
+function agentInit(){
+  $("agent-send").onclick = agentSend;
+  $("agent-new").onclick = async ()=>{
+    if(agentBusy) return;
+    $("agent-error").textContent = "";
+    try{ await agentCreateSession(); }catch(err){ $("agent-error").textContent = err.message; }
+  };
+  $("agent-message").addEventListener("keydown", agentQuestionKeydown);
+  agentRestoreSession();
 }
 
 function tabsInit(){
@@ -1041,7 +1313,7 @@ function tabsInit(){
   if(location.hash === "#kb") saved = "kb";
   if(location.hash === "#ocr") saved = "ocr";
   if(location.hash === "#desens") saved = "desens";
-  switchView(["kb", "ocr", "desens"].includes(saved) ? saved : "comps");
+  switchView(["agent", "kb", "ocr", "desens"].includes(saved) ? saved : "comps");
 }
 
 // ---- OCR 测试页：本地解析 vs 远程 OCR ---------------------------------
