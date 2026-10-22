@@ -161,12 +161,28 @@ class MCPFinanceService:
             "stock", "get_stock_financials", {"query": query}
         )
         row = self.extract_row_for_code(payload, code)
+        values = self.financial_values(row)
+        missing = [name for name, value in values.items() if value is None]
+        if missing:
+            labels = "、".join(FINANCIAL_ALIASES[name][0] for name in missing)
+            try:
+                fallback = self._call(
+                    "stock",
+                    "get_stock_financials",
+                    {"query": f"{code}在{display}的{labels}"},
+                )
+                fallback_row = self.extract_row_for_code(fallback, code)
+                for name, value in self.financial_values(fallback_row).items():
+                    if value is not None:
+                        values[name] = value
+            except Exception:
+                pass
         return {
             "code": code,
             "name": str(_row_value(row, ("证券简称", "股票简称")) or ""),
             "currency": _currency(code),
             "period": period,
-            "fields": self.financial_values(row),
+            "fields": values,
             "raw_text": self._answer_text(payload),
             "sources": ["MCP:stock:get_stock_financials"],
         }

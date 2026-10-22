@@ -47,9 +47,9 @@ def _load_dotenv(path: str = ".env") -> None:
         # DEEPSEEK_* 是模型配置；KB_* 是知识库/数据边界配置（见 embedding.py）；
         # COMPS_* 是本机运行配置（COMPS_GUI_TOKEN 固定访问口令）。漏掉 COMPS_*
         # 会让"口令写进 .env 就不再变"失效——每次重启都会换成新口令。
-        # IFIND_* 是同花顺数据接口配置（见 ifind.py）。
         if (key.startswith("DEEPSEEK_") or key.startswith("KB_")
-                or key.startswith("COMPS_") or key.startswith("IFIND_")
+                or key.startswith("COMPS_")
+                or key == "IFIND_MCP_SKILL_DIR"
                 or key == "OPENAI_API_KEY"):
             os.environ.setdefault(key, value)
 
@@ -561,7 +561,7 @@ def extract_market_data(tickers: list[str], search_fn) -> dict:
 
     ``search_fn(query)`` must return a list of {title, url, snippet}. The model
     is asked to return ``null`` for anything it cannot verify, which keeps the
-    deterministic numbers (SEC-derived) authoritative and the market data honest.
+    deterministic numbers authoritative and the market data honest.
     """
 
     snippets: dict[str, str] = {}

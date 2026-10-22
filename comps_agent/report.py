@@ -408,13 +408,12 @@ def _valuation_caliber_block(metrics: dict) -> str:
                     f"（样本：{'、'.join(stat.get('present') or [])}）")
             if stat.get("missing"):
                 line += (f"。未取得样本的原因：{'、'.join(stat['missing'])} "
-                         "——当前只有同花顺 A 股链路提供 PE/PB，"
-                         "美股 SEC 链路与搜索路径不产出这两个字段")
+                         "——MCP 未返回该公司的 PE/PB 指标")
             out.append(line + "。")
     else:
         out.append(
             "- **PE / PB**：本次可比组内没有任何一家取得该指标，因此不给中位数；"
-            "当前只有同花顺 A 股链路提供 PE/PB，美股 SEC 链路与搜索路径不产出这两个字段。"
+            "本次 MCP 响应中没有可用于统计的 PE/PB 指标。"
         )
 
     return "\n".join(out)
@@ -484,17 +483,13 @@ def build_generic_report(
 > {target_name} 的数据来源：{target.get('data_quality') or '未获取到数据'}。
 """
 
-    # 口径说明要跟着数据源走：A 股走同花顺 iFinD 时，毛利率与营业利润率都是 **TTM** 口径，
-    # 不是美股的 GAAP / Non-GAAP「最新单季」口径，混着写会让人以为两者可以直接比。
-    _a_share = any(
-        ("同花顺" in (r.get("data_quality") or "")) or ("westock" in (r.get("data_quality") or ""))
-        for r in rows
-    )
+    # MCP 财务快照统一由本项目的确定性计算层生成。
+    _a_share = any("MCP" in (r.get("data_quality") or "") for r in rows)
     caliber = (
         "口径：EV = 市值 + 总债务 − 现金及短期投资；LTM 为最近 4 个已披露季度之和；"
         "增速为最新单季营收同比；Rule of 40 = 单季营收增速 + 营业利润率。"
-        "**美股**毛利率为 GAAP、利润率为 Non-GAAP（最新季）；"
-        "**A 股**（同花顺 iFinD）毛利率与营业利润率均为 **TTM 口径**。两者不可直接混用。"
+        "MCP 财务指标统一按报告期还原为 TTM；"
+        "无法确认口径的字段不参与计算。"
         if _a_share else
         "口径：EV = 市值 + 总债务 − 现金及短期投资；LTM 为最近 4 个已披露季度之和；"
         "毛利率为 GAAP 口径 LTM；增速为最新单季营收同比；"
@@ -605,7 +600,7 @@ def build_generic_report(
     )
     availability = f"""## 数据来源与缺口
 
-每个数字来自哪条链路都会标明：**SEC XBRL** 是公司自己申报的权威数据；**搜索 + 模型抽取** 是二手信息，需人工核对。
+每个数字来自哪条链路都会标明。本报告的结构化金融数据来自**同花顺 MCP**，计算由本地确定性代码完成。
 
 | 公司 | 数据来源 | 缺失字段 |
 |---|---|---|
@@ -614,10 +609,10 @@ def build_generic_report(
 
     sources = """## 数据来源与口径说明
 
-- 基本面（收入、毛利、增速、股本）：SEC EDGAR XBRL，最近 4 个 10-Q 季度之和计算 LTM。
-- 市值 / EV：优先 SEC 股本 × Nasdaq 收盘价；无覆盖时用联网搜索 + 模型抽取（见上表「数据来源」列）。
-- Non-GAAP 营业利润率：公司 8-K 财报稿 + 模型抽取；无覆盖时用搜索，属二手来源，需以公告核对。
-- 私有 / 并购锚点：联网搜索 + 模型抽取。
+- 基本面（收入、毛利、营业利润、股本）：同花顺 MCP 多报告期数据，按 TTM 公式计算。
+- 市值 / EV：同花顺 MCP 交易日价格、交易日股本、现金与带息债务。
+- 汇率：同花顺 MCP EDB；无法取得可靠汇率时不生成跨币种倍数。
+- 数据缺失或口径无法确认时保留为空，不做模型推测。
 
 ## 免责声明
 
@@ -651,7 +646,7 @@ def _fmt_number(value) -> str:
 
 
 def _dynamics_block(inp: AnalysisInput, target_name: str) -> str:
-    """公司动态：近期公告 + 卖方研报评级（数据来自腾讯自选股）。"""
+    """Company events and source excerpts supplied by MCP research tools."""
 
     data = inp.dynamics or {}
     notices = data.get("notices") or []
@@ -680,7 +675,7 @@ def _dynamics_block(inp: AnalysisInput, target_name: str) -> str:
             "| 日期 | 评级 | 类型 | 标题 |\n|---|---|---|---|\n" + rows
         )
     parts.append(
-        "> 来源：腾讯自选股（公告原文与研报全文需在各交易所/研究机构处核对）。"
+        "> 来源：同花顺 MCP（公告原文与研报全文需在各交易所/研究机构处核对）。"
     )
     return "\n\n".join(parts)
 
@@ -723,7 +718,7 @@ def _industry_block(inp: AnalysisInput) -> str:
         "用于判断行业景气方向：\n\n"
         "| 指标 | 最新数据日期 | 最新值 |\n|---|---|---:|\n"
         f"{rows}\n\n"
-        "> 来源：腾讯自选股行业经营数据。口径与单位以指标名中的「同比 / 累计值 / 当期值」为准，"
+        "> 来源：同花顺 MCP 行业经营数据。口径与单位以指标名中的「同比 / 累计值 / 当期值」为准，"
         "绝对值类指标为数据源原始数值，未做单位换算；同比/环比类为百分比。"
     )
 
@@ -894,12 +889,11 @@ def _target_profile_block(target_name: str, target: dict, profile: dict) -> str:
         head = (
             heading + "\n\n"
             + (
-                "以下信息来自**目标公司提供的材料（一手）+ 公开搜索与模型抽取（二手）**；"
+                "以下信息来自**目标公司提供的材料（一手）+ MCP 研究数据**；"
                 "材料口径优先，冲突处以材料为准，使用前请核对原文。\n\n"
                 if from_doc
                 else
-                "目标公司不在 SEC / 美股行情覆盖范围内时，以下信息来自公开搜索与模型抽取，"
-                "属二手口径，使用前请核对原文。\n\n"
+                "MCP 未覆盖的字段不补猜；以下信息使用前请核对原始披露。\n\n"
             )
             +
             "| 项目 | 内容 |\n|---|---|\n" + "\n".join(found)
@@ -908,8 +902,7 @@ def _target_profile_block(target_name: str, target: dict, profile: dict) -> str:
         head = (
             heading + "\n\n"
             f"**未检索到 {target_name} 的任何公开财务数据。**"
-            "该目标既没有 SEC / 行情覆盖，公开报道里也没有可用的估值或收入数字——"
-            "这通常意味着它是未上市、体量较小的公司。"
+            "本次 MCP 数据与上传材料都没有提供可用的估值或收入数字。"
         )
 
     queries = profile.get("queries") or []

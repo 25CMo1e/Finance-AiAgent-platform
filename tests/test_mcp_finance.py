@@ -60,6 +60,35 @@ class FakeMCP:
         raise AssertionError((server_type, tool_name, query))
 
 
+class MissingOnceMCP(FakeMCP):
+    def __init__(self):
+        super().__init__()
+        self.calls = []
+
+    def call_tool(self, server_type, tool_name, params, timeout=60):
+        query = params.get("query", "")
+        self.calls.append((server_type, tool_name, params))
+        if tool_name == "get_stock_financials" and query.endswith(
+            "毛利、营业利润、归属于母公司所有者的净利润"
+        ):
+            return mcp_answer(
+                "|证券代码|证券简称|毛利（单位：元）|营业利润（单位：元）|"
+                "归属于母公司所有者的净利润（单位：元）|\n"
+                "|---|---|---|---|---|\n"
+                "|300033.SZ|同花顺|23.5387亿|9.01亿|9.5231亿|"
+            )
+        if tool_name == "get_stock_financials":
+            return mcp_answer(
+                "|证券代码|证券简称|营业收入（单位：元）|营业总收入（单位：元）|"
+                "资产总计（单位：元）|负债合计（单位：元）|"
+                "货币资金（单位：元）|带息债务（单位：元）|净债务（单位：元）|\n"
+                "|---|---|---|---|---|---|---|---|\n"
+                "|300033.SZ|同花顺|26.4565亿|26.4565亿|143.0835亿|"
+                "66.358亿|124.4882亿|0|-12448817873.68|"
+            )
+        return super().call_tool(server_type, tool_name, params, timeout)
+
+
 class McpFinanceTests(unittest.TestCase):
     def setUp(self):
         self.fake = FakeMCP()
@@ -117,3 +146,14 @@ class McpFinanceTests(unittest.TestCase):
             {"证券代码": "300033.SZ", "营业收入（单位：元）": "--"}
         )
         self.assertIsNone(result["revenue"])
+
+    def test_missing_metrics_are_retried_in_one_smaller_query(self):
+        fake = MissingOnceMCP()
+        service = MCPFinanceService(fake)
+        result = service.fetch_period("300033.SZ", "20260630")
+        self.assertAlmostEqual(result["fields"]["gross_profit"], 2_353_870_000.0)
+        self.assertAlmostEqual(result["fields"]["op_profit"], 901_000_000.0)
+        self.assertEqual(
+            len([call for call in fake.calls if call[1] == "get_stock_financials"]),
+            2,
+        )

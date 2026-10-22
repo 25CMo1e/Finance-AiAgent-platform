@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Optional
 
 from .metrics import compute_metrics
@@ -13,6 +14,32 @@ QUARTER_PREVIOUS = {
     "0930": "0630",
     "1231": "0930",
 }
+_DISCLOSURE_DEADLINE = {
+    "0331": (4, 30, 0),
+    "0630": (8, 31, 0),
+    "0930": (10, 31, 0),
+    "1231": (4, 30, 1),
+}
+
+
+def latest_report_period(today: str = "") -> str:
+    """Return the latest report period whose legal disclosure deadline passed."""
+
+    if not today:
+        today = time.strftime("%Y-%m-%d")
+    year, month, day = (int(item) for item in today.split("-")[:3])
+    best = ""
+    for candidate_year in (year - 1, year):
+        for suffix, (deadline_month, deadline_day, year_offset) in (
+            _DISCLOSURE_DEADLINE.items()
+        ):
+            if (year, month, day) >= (
+                candidate_year + year_offset,
+                deadline_month,
+                deadline_day,
+            ):
+                best = max(best, f"{candidate_year}{suffix}")
+    return best
 
 
 def ttm_from_periods(

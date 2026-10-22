@@ -3,6 +3,7 @@ import unittest
 from comps_agent.finance_math import (
     build_comps_dataset,
     calculate_comps,
+    latest_report_period,
     latest_single_quarter,
     ttm_from_periods,
 )
@@ -82,6 +83,12 @@ class FinanceMathTests(unittest.TestCase):
             "20260630",
         )
         self.assertEqual(value, 60.0)
+
+    def test_latest_report_period_waits_for_disclosure_deadline(self):
+        self.assertEqual(latest_report_period("2026-10-13"), "20260630")
+        self.assertEqual(latest_report_period("2026-11-01"), "20260930")
+        self.assertEqual(latest_report_period("2026-05-01"), "20260331")
+        self.assertEqual(latest_report_period("2026-03-01"), "20250930")
 
     def test_build_dataset_converts_and_calculates(self):
         dataset = build_comps_dataset(

@@ -7,12 +7,13 @@ import contextvars
 import json
 import re
 import secrets
+import time
 from pathlib import Path
 
 from . import export, tools
 from .agent_session import AgentSession
 from .charts import growth_valuation_bubble, rule_of_40_bars, valuation_bars
-from .finance_math import build_comps_dataset, calculate_comps
+from .finance_math import build_comps_dataset, calculate_comps, latest_report_period
 from .metrics import scenario_implied_values
 from .models import Scenario
 from .report import build_generic_report
@@ -108,8 +109,8 @@ class ReportService:
         trade_date: str = "",
         export: bool = False,
     ) -> dict:
-        period = str(period or "20260630").replace("-", "")[:8]
-        trade_date = str(trade_date or "2026-10-21")
+        period = str(period or latest_report_period()).replace("-", "")[:8]
+        trade_date = str(trade_date or time.strftime("%Y-%m-%d"))
         dataset = self.fetch_comps_data(target, peers, period, trade_date)
         calculated = calculate_comps(dataset)
         inp = calculated["analysis_input"]

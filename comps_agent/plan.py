@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from . import llm, web
+from . import llm
 
 # --------------------------------------------------------------------------- #
 # Model
@@ -332,27 +332,10 @@ def parse(prompt: str, use_llm: bool = True) -> Plan:
 
 
 def _finalise(plan: Plan) -> Plan:
-    """Resolve missing US tickers against the SEC registrant list.
-
-    走工具注册表（``us_ticker_lookup``），因此这次外部校验同样会留下审计记录。
-    """
-
-    from . import tools
+    """Normalize the ticker formats produced by the model and parser."""
 
     for entity in [plan.target, *plan.peers]:
         entity.ticker = _normalise_ticker(entity.ticker)
-
-    if plan.target.ticker is None and plan.target.name:
-        ticker = tools.value("us_ticker_lookup", name=plan.target.name)
-        if ticker:
-            plan.target.ticker = ticker
-            plan.target.market = plan.target.market or "US"
-    for peer in plan.peers:
-        if peer.ticker is None and peer.name:
-            ticker = tools.value("us_ticker_lookup", name=peer.name)
-            if ticker:
-                peer.ticker = ticker
-                peer.market = peer.market or "US"
     return plan
 
 
@@ -362,8 +345,8 @@ _CN_SUFFIX = {"SZ": "sz", "SH": "sh", "BJ": "bj"}
 def _normalise_ticker(ticker: str | None) -> str | None:
     """统一代码格式：Wind 风格 ``002230.SZ`` / ``600519.SH`` / ``00700.HK`` → 平台格式。
 
-    模型常给出带后缀的代码（Wind/Choice 习惯），而 SEC 只认裸代码、腾讯自选股
-    只认带市场前缀的代码；这里统一成后者，避免同一家公司在不同链路里互相错位。
+    模型常给出带后缀的代码（Wind/Choice 习惯），而 MCP 接受标准证券代码。
+    这里保留规范格式，避免同一家公司在不同提示里互相错位。
     """
 
     if not ticker:
