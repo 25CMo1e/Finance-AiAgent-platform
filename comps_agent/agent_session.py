@@ -42,6 +42,7 @@ class AgentSession:
     state: str = "idle"
     created_at: str = ""
     current_goal: str = ""
+    owner: str = ""
     messages: list[dict] = field(default_factory=list)
     events: list[dict] = field(default_factory=list)
     _lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
@@ -62,6 +63,7 @@ class AgentSession:
                     "state": self.state,
                     "created_at": self.created_at,
                     "current_goal": self.current_goal,
+                    "owner": self.owner,
                 },
             )
 
@@ -105,6 +107,7 @@ class AgentSession:
             "state": self.state,
             "created_at": self.created_at,
             "current_goal": self.current_goal,
+            "owner": self.owner,
             "messages": self.messages,
             "events": self.events,
         }
@@ -115,7 +118,7 @@ class AgentSessionStore:
         self.root = Path(root).expanduser().resolve()
         self.root.mkdir(parents=True, exist_ok=True)
 
-    def create(self) -> AgentSession:
+    def create(self, owner: str = "") -> AgentSession:
         session_id = secrets.token_hex(6)
         directory = self.root / session_id
         directory.mkdir(mode=0o700, parents=False, exist_ok=False)
@@ -127,6 +130,7 @@ class AgentSessionStore:
                 "state": "idle",
                 "created_at": created_at,
                 "current_goal": "",
+                "owner": str(owner or ""),
             },
         )
         return AgentSession(
@@ -134,9 +138,10 @@ class AgentSessionStore:
             root=self.root,
             state="idle",
             created_at=created_at,
+            owner=str(owner or ""),
         )
 
-    def load(self, session_id: str) -> AgentSession:
+    def load(self, session_id: str, owner: str | None = None) -> AgentSession:
         session_id = str(session_id or "")
         if not SESSION_ID.fullmatch(session_id):
             raise ValueError("invalid session id")
@@ -145,6 +150,9 @@ class AgentSessionStore:
         if not state_path.is_file():
             raise FileNotFoundError(f"unknown session: {session_id}")
         state = json.loads(state_path.read_text(encoding="utf-8"))
+        saved_owner = str(state.get("owner") or "")
+        if owner is not None and saved_owner and saved_owner != str(owner):
+            raise PermissionError("session belongs to another browser session")
         messages = self._read_jsonl(directory / "messages.jsonl")
         events = self._read_jsonl(directory / "events.jsonl")
         return AgentSession(
@@ -153,6 +161,7 @@ class AgentSessionStore:
             state=str(state.get("state") or "idle"),
             created_at=str(state.get("created_at") or ""),
             current_goal=str(state.get("current_goal") or ""),
+            owner=saved_owner,
             messages=messages,
             events=events,
         )

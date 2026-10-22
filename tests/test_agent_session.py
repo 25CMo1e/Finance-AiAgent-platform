@@ -49,3 +49,9 @@ class AgentSessionTests(unittest.TestCase):
     def test_missing_session_has_actionable_error(self):
         with self.assertRaises(FileNotFoundError):
             self.store.load("abcdef123456")
+
+    def test_owner_is_enforced_when_requested(self):
+        session = self.store.create(owner="browser-a")
+        self.assertEqual(self.store.load(session.id, owner="browser-a").id, session.id)
+        with self.assertRaises(PermissionError):
+            self.store.load(session.id, owner="browser-b")
