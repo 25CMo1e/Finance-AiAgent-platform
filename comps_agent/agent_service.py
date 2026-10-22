@@ -16,6 +16,7 @@ from .charts import growth_valuation_bubble, rule_of_40_bars, valuation_bars
 from .finance_math import build_comps_dataset, calculate_comps, latest_report_period
 from .metrics import scenario_implied_values
 from .models import Scenario
+from .peer_tables import build_peer_structure, build_peer_tables
 from .report import build_generic_report
 
 
@@ -125,9 +126,18 @@ class ReportService:
             "companies": [dataclasses.asdict(item) for item in inp.companies],
             "scenarios": scenarios,
             "missing_fx": dataset.get("missing_fx") or [],
+            "dataset": dataset,
         }
+        tables = build_peer_tables(calc_payload)
+        structure = build_peer_structure(calc_payload, tables)
         calculated_path = self.session.save_artifact(
             "datasets", dataset_id + "-calculated", calc_payload
+        )
+        tables_path = self.session.save_artifact(
+            "datasets", dataset_id + "-tables", tables
+        )
+        structure_path = self.session.save_artifact(
+            "datasets", dataset_id + "-structure", structure
         )
 
         report_dir = self.session.directory / "reports"
@@ -153,14 +163,38 @@ class ReportService:
             chart_rel,
             plan_summary=summary,
         )
+        details = (
+            "\n\n## 同行比较明细表\n\n"
+            + tables["scope_table"]
+            + "\n\n"
+            + tables["valuation_table"]
+            + "\n\n"
+            + tables["operating_table"]
+            + "\n\n"
+            + tables["data_quality_table"]
+            + "\n\n"
+            + structure["markdown"]
+        )
+        marker = "\n\n## 私有 / 并购估值锚点"
+        if marker in markdown:
+            markdown = markdown.replace(marker, details + marker, 1)
+        else:
+            markdown += details
         report_path = report_dir / "report.md"
         report_path.write_text(markdown, encoding="utf-8")
 
         result = {
             "status": "ok",
             "dataset": str(dataset_path),
+            "dataset_id": dataset_id,
             "calculated": str(calculated_path),
+            "tables_path": str(tables_path),
+            "structure_path": str(structure_path),
             "report_md": str(report_path),
+            "report_markdown": markdown,
+            "tables": tables,
+            "structure": structure,
+            "final_answer_mode": "report",
             "metrics": metrics,
             "companies": [dataclasses.asdict(item) for item in inp.companies],
             "scenarios": scenarios,
@@ -188,10 +222,31 @@ class ReportService:
         return out
 
     def query_result(self, dataset_id: str) -> dict:
+        return self.load_result(dataset_id)
+
+    def load_result(self, dataset_id: str) -> dict:
         safe = str(dataset_id or "").strip()
         if not safe or not re.fullmatch(r"[A-Za-z0-9_.-]+", safe):
             raise ValueError("invalid dataset id")
         path = self.session.directory / "datasets" / f"{safe}-calculated.json"
+        if not path.is_file():
+            raise FileNotFoundError(path)
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def tables_for(self, dataset_id: str) -> dict:
+        safe = str(dataset_id or "").strip()
+        if not safe or not re.fullmatch(r"[A-Za-z0-9_.-]+", safe):
+            raise ValueError("invalid dataset id")
+        path = self.session.directory / "datasets" / f"{safe}-tables.json"
+        if not path.is_file():
+            raise FileNotFoundError(path)
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def structure_for(self, dataset_id: str) -> dict:
+        safe = str(dataset_id or "").strip()
+        if not safe or not re.fullmatch(r"[A-Za-z0-9_.-]+", safe):
+            raise ValueError("invalid dataset id")
+        path = self.session.directory / "datasets" / f"{safe}-structure.json"
         if not path.is_file():
             raise FileNotFoundError(path)
         return json.loads(path.read_text(encoding="utf-8"))

@@ -122,6 +122,20 @@ class AgentServiceTests(unittest.TestCase):
         self.assertIn("同花顺", text)
         self.assertIn("东方财富", text)
 
+    def test_report_result_contains_markdown_tables_and_structure(self):
+        result = self.service.generate(
+            target="300033.SZ",
+            peers=["300059.SZ"],
+            period="20260630",
+            trade_date="2026-10-21",
+        )
+        self.assertIn("EV / LTM Revenue", result["report_markdown"])
+        self.assertIn("valuation_table", result["tables"])
+        self.assertEqual(result["final_answer_mode"], "report")
+        self.assertIn("## 行业价值链与商业模式", result["structure"]["markdown"])
+        self.assertTrue(Path(result["tables_path"]).is_file())
+        self.assertTrue(Path(result["structure_path"]).is_file())
+
     def test_report_tool_is_registered_and_query_reads_calculated_data(self):
         outcome = tools.call(
             "generate_comps_report",
