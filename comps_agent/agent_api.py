@@ -8,7 +8,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import tools
+from . import mdrender, tools
 from .agent_runtime import AgentRuntime
 from .agent_service import ReportService, register_report_tools, set_report_service
 from .agent_session import AgentSessionStore
@@ -65,6 +65,9 @@ class AgentApiService:
     def get_session(self, session_id: str, owner: str) -> dict:
         session = self.sessions.load(session_id, owner=owner)
         summary = session.summary()
+        summary["messages"] = [
+            self._message_view(item) for item in session.messages
+        ]
         summary["artifacts"] = self._artifacts(session.directory)
         return summary
 
@@ -130,6 +133,15 @@ class AgentApiService:
             return AgentRuntime(session).run(message)
         finally:
             set_report_service(None)
+
+    @staticmethod
+    def _message_view(item: dict) -> dict:
+        message = dict(item)
+        if message.get("role") == "assistant":
+            message["content_html"] = mdrender.render(
+                str(message.get("content") or "")
+            )
+        return message
 
     @staticmethod
     def _artifacts(directory: Path) -> list[dict]:

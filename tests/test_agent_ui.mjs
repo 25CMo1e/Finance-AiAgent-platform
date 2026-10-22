@@ -11,3 +11,5 @@ assert.match(html, /\/api\/agent\/chat/);
 assert.match(html, /\/api\/agent\/sessions/);
 assert.match(html, /function agentInit/);
 assert.match(html, /function agentSend/);
+assert.match(html, /content_html/);
+assert.match(html, /\.agent-msg table/);

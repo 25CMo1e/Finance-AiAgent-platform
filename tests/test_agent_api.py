@@ -79,6 +79,18 @@ class AgentApiTests(unittest.TestCase):
         loaded = self.service.get_session(session.id, owner="browser-a")
         self.assertEqual(loaded["artifacts"][0]["path"], "reports/report.json")
 
+    def test_assistant_messages_include_safe_rendered_html(self):
+        session = self.service.sessions.create(owner="browser-a")
+        session.append_message(
+            "assistant",
+            "|公司|营收|\n|---|---:|\n|同花顺|10|\n<script>alert(1)</script>",
+        )
+        loaded = self.service.get_session(session.id, owner="browser-a")
+        html = loaded["messages"][0]["content_html"]
+        self.assertIn("<table", html)
+        self.assertIn("同花顺", html)
+        self.assertNotIn("<script", html)
+
     def test_http_routes_create_session_and_start_chat(self):
         httpd = build_server(
             "127.0.0.1",

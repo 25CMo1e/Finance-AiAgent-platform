@@ -421,6 +421,15 @@
     background:var(--accent-soft)}
   .agent-msg.assistant{margin-right:8%;background:var(--panel)}
   .agent-msg .who{font-size:11px;color:var(--muted);font-weight:650;margin-bottom:5px}
+  .agent-msg p{margin:0 0 8px}
+  .agent-msg p:last-child{margin-bottom:0}
+  .agent-msg h1,.agent-msg h2,.agent-msg h3{margin:12px 0 7px;line-height:1.35}
+  .agent-msg h1{font-size:19px}.agent-msg h2{font-size:16px}.agent-msg h3{font-size:14px}
+  .agent-msg table{width:100%;border-collapse:collapse;margin:9px 0;font-size:12px;background:var(--panel)}
+  .agent-msg th,.agent-msg td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+  .agent-msg th{background:var(--code);font-weight:650}
+  .agent-msg ul,.agent-msg ol{margin:6px 0 8px;padding-left:20px}
+  .agent-msg code{background:var(--code);padding:1px 4px;border-radius:4px;font-size:12px}
   .agent-composer{display:flex;gap:8px;align-items:flex-end;border-top:1px solid var(--line);padding-top:12px}
   .agent-composer textarea{min-height:74px;max-height:220px;flex:1}
   .agent-events{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-direction:column;gap:5px;
@@ -1150,14 +1159,14 @@ function renderAgentSessions(){
   });
 }
 
-function agentAddMessage(role, content){
+function agentAddMessage(role, content, contentHtml){
   const box = $("agent-chat");
   const empty = box.querySelector(".muted");
   if(empty && !box.querySelector(".agent-msg")) box.innerHTML = "";
   const el = document.createElement("div");
   el.className = "agent-msg " + role;
   el.innerHTML = `<div class="who">${role === "user" ? "你" : "金融研究 Agent"}</div>`
-    + escapeHtml(content || "");
+    + (contentHtml || escapeHtml(content || ""));
   box.appendChild(el);
   box.scrollTop = box.scrollHeight;
 }
@@ -1170,7 +1179,7 @@ function agentRenderSession(data){
   if(!visible.length){
     box.innerHTML = '<div class="muted">可以直接问公司、财务、新闻、宏观和行情；要求时会生成同行比较报告。</div>';
   }else{
-    visible.forEach(item=>agentAddMessage(item.role, item.content));
+    visible.forEach(item=>agentAddMessage(item.role, item.content, item.content_html));
   }
 
   const events = data.events || [];
