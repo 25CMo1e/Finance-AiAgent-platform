@@ -16,6 +16,12 @@ AGENT_LOCAL_TOOLS = {
     "write_table",
     "make_chart",
     "generate_comps_report",
+    "resolve_peer_set",
+    "fetch_peer_dataset",
+    "build_peer_tables",
+    "analyze_peer_structure",
+    "run_peer_analysis",
+    "export_peer_report",
     "query_comps_result",
     "export_report",
 }

@@ -101,6 +101,11 @@ class ReportService:
             fx[currency] = self.finance.fetch_fx(currency, trade_date)
         return build_comps_dataset(companies, fx)
 
+    def save_dataset(self, dataset: dict) -> dict:
+        dataset_id = "comps-" + secrets.token_hex(4)
+        path = self.session.save_artifact("datasets", dataset_id, dataset)
+        return {"dataset_id": dataset_id, "dataset": str(path)}
+
     def generate(
         self,
         target: str,
@@ -119,8 +124,9 @@ class ReportService:
         inp.scenarios = self._scenarios(inp)
         scenarios = scenario_implied_values(inp)
 
-        dataset_id = "comps-" + secrets.token_hex(4)
-        dataset_path = self.session.save_artifact("datasets", dataset_id, dataset)
+        dataset_info = self.save_dataset(dataset)
+        dataset_id = dataset_info["dataset_id"]
+        dataset_path = Path(dataset_info["dataset"])
         calc_payload = {
             "metrics": metrics,
             "companies": [dataclasses.asdict(item) for item in inp.companies],
@@ -180,8 +186,10 @@ class ReportService:
             markdown = markdown.replace(marker, details + marker, 1)
         else:
             markdown += details
-        report_path = report_dir / "report.md"
+        report_path = report_dir / f"{dataset_id}.md"
         report_path.write_text(markdown, encoding="utf-8")
+        latest_report = report_dir / "report.md"
+        latest_report.write_text(markdown, encoding="utf-8")
 
         result = {
             "status": "ok",
@@ -191,6 +199,7 @@ class ReportService:
             "tables_path": str(tables_path),
             "structure_path": str(structure_path),
             "report_md": str(report_path),
+            "report_latest": str(latest_report),
             "report_markdown": markdown,
             "tables": tables,
             "structure": structure,
@@ -251,6 +260,15 @@ class ReportService:
             raise FileNotFoundError(path)
         return json.loads(path.read_text(encoding="utf-8"))
 
+    def report_for(self, dataset_id: str) -> Path:
+        safe = str(dataset_id or "").strip()
+        if not safe or not re.fullmatch(r"[A-Za-z0-9_.-]+", safe):
+            raise ValueError("invalid dataset id")
+        path = self.session.directory / "reports" / f"{safe}.md"
+        if not path.is_file():
+            raise FileNotFoundError(path)
+        return path
+
     @staticmethod
     def _scenarios(inp) -> list[Scenario]:
         target = inp.companies[0]
@@ -278,11 +296,15 @@ def set_report_service(service: ReportService | None) -> None:
     _REPORT_SERVICE.set(service)
 
 
-def _current_service() -> ReportService:
+def current_report_service() -> ReportService:
     service = _REPORT_SERVICE.get()
     if service is None:
         raise RuntimeError("report service is not configured for this Agent session")
     return service
+
+
+def _current_service() -> ReportService:
+    return current_report_service()
 
 
 def register_report_tools() -> None:
@@ -307,13 +329,15 @@ def register_report_tools() -> None:
                     "required": ["target", "peers"],
                 },
                 handler=lambda target, peers, prompt="", period="", trade_date="":
-                _current_service().generate(
+                __import__(
+                    "comps_agent.peer_analysis",
+                    fromlist=["PeerAnalysisSkills"],
+                ).PeerAnalysisSkills(_current_service()).run_peer_analysis(
                     target=target,
                     peers=peers,
                     prompt=prompt,
                     period=period,
                     trade_date=trade_date,
-                    export=False,
                 ),
                 read_only=False,
                 source="comps_agent/agent_service.py",

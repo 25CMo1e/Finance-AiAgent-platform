@@ -7,8 +7,13 @@ import http.cookiejar
 import urllib.request
 from pathlib import Path
 
-from comps_agent.agent_api import AgentApiService, agent_chat_payload
+from comps_agent.agent_api import (
+    AgentApiService,
+    agent_chat_payload,
+    peer_report_request,
+)
 from comps_agent.gui import build_server
+from comps_agent.plan import Entity, Plan
 
 
 def fake_turn(session, message):
@@ -36,6 +41,22 @@ class AgentApiTests(unittest.TestCase):
             {"session_id": "abcdef123456", "message": "查同花顺"}
         )
         self.assertEqual(payload["message"], "查同花顺")
+
+    def test_formal_report_request_extracts_target_and_peers(self):
+        def fake_parse(prompt, use_llm=True):
+            return Plan(
+                target=Entity("同花顺", ticker="300033.SZ"),
+                peers=[Entity("东方财富", ticker="300059.SZ")],
+                sector="金融信息服务",
+            )
+
+        request = peer_report_request(
+            "对同花顺做同行分析，可比公司包括东方财富",
+            parse_fn=fake_parse,
+        )
+        self.assertEqual(request["target"], "300033.SZ")
+        self.assertEqual(request["peers"], ["300059.SZ"])
+        self.assertIsNone(peer_report_request("同花顺最近有什么新闻"))
 
     def test_sync_chat_creates_resumable_session_and_job(self):
         session = self.service.create_session(owner="browser-a")

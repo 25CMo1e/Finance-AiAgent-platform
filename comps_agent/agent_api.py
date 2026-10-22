@@ -5,10 +5,11 @@ from __future__ import annotations
 import secrets
 import threading
 import time
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import mdrender, tools
+from . import llm, mdrender, tools
 from .agent_runtime import AgentRuntime
 from .agent_service import ReportService, register_report_tools, set_report_service
 from .agent_session import AgentSessionStore
@@ -16,6 +17,12 @@ from .mcp_client import MCPClient
 from .mcp_finance import MCPFinanceService
 from .mcp_tools import register_mcp_tools
 from .peer_analysis import register_peer_analysis_tools
+from .plan import parse as parse_plan
+
+
+_PEER_REPORT_INTENT = re.compile(
+    r"同行分析|同业分析|可比公司分析|同行比较|可比公司报告|竞品分析|竞争格局分析"
+)
 
 
 def agent_chat_payload(payload: dict) -> dict:
@@ -24,6 +31,24 @@ def agent_chat_payload(payload: dict) -> dict:
     if not session_id or not message:
         raise ValueError("session_id and message are required")
     return {"session_id": session_id, "message": message}
+
+
+def peer_report_request(prompt: str, parse_fn=None):
+    text = str(prompt or "").strip()
+    if not text or not _PEER_REPORT_INTENT.search(text):
+        return None
+    parser = parse_fn or parse_plan
+    plan = parser(text, use_llm=llm.available())
+    target = plan.target.ticker or plan.target.name
+    peers = [item.ticker or item.name for item in plan.peers]
+    if not target or not peers:
+        return None
+    return {
+        "target": target,
+        "peers": peers,
+        "sector": plan.sector,
+        "prompt": text,
+    }
 
 
 @dataclass
@@ -148,6 +173,32 @@ class AgentApiService:
         register_peer_analysis_tools()
         set_report_service(report_service)
         try:
+            routed = peer_report_request(message)
+            if routed:
+                outcome = tools.call(
+                    "run_peer_analysis",
+                    target=routed["target"],
+                    peers=routed["peers"],
+                    sector=routed["sector"],
+                    prompt=routed["prompt"],
+                )
+                result = outcome.get("result") if outcome.get("ok") else None
+                if (
+                    isinstance(result, dict)
+                    and result.get("final_answer_mode") == "report"
+                    and result.get("report_markdown")
+                ):
+                    session.append_message("user", message)
+                    session.append_event("tool_started", "调用 run_peer_analysis")
+                    session.append_event("tool_finished", "run_peer_analysis：完成")
+                    session.append_message("assistant", result["report_markdown"])
+                    session.update_state("idle")
+                    return {
+                        "answer": result["report_markdown"],
+                        "tool_calls": 1,
+                        "stopped_reason": "report",
+                        "events": list(session.events),
+                    }
             return AgentRuntime(session).run(message)
         finally:
             set_report_service(None)
