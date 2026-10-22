@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -46,9 +47,9 @@ def _load_dotenv(path: str = ".env") -> None:
         # DEEPSEEK_* 是模型配置；KB_* 是知识库/数据边界配置（见 embedding.py）；
         # COMPS_* 是本机运行配置（COMPS_GUI_TOKEN 固定访问口令）。漏掉 COMPS_*
         # 会让"口令写进 .env 就不再变"失效——每次重启都会换成新口令。
-        # IFIND_* 是同花顺数据接口配置（见 ifind.py）。
         if (key.startswith("DEEPSEEK_") or key.startswith("KB_")
-                or key.startswith("COMPS_") or key.startswith("IFIND_")
+                or key.startswith("COMPS_")
+                or key == "IFIND_MCP_SKILL_DIR"
                 or key == "OPENAI_API_KEY"):
             os.environ.setdefault(key, value)
 
@@ -120,19 +121,19 @@ def available() -> bool:
     return bool(_config()["api_key"])
 
 
-def _chat(messages: list[dict], temperature: float = 0.2, max_tokens: int = 8000,
-          scope: str = "public") -> str:
-    """唯一的模型出口。``scope="internal"`` 的内容受数据边界开关约束。
-
-    数据边界不是靠提示词，而是靠这里：标记为 internal 的调用在
-    ``KB_BLOCK_INTERNAL_EGRESS=1`` 且目标是公网端点时直接抛错，不会"先发出去再要求
-    模型忽略"。默认不拦截，是为了不改变现有流程的路由行为。
-    """
-
+def _chat_message(
+    messages: list[dict],
+    temperature: float = 0.2,
+    max_tokens: int = 8000,
+    scope: str = "public",
+    tools: list[dict] | None = None,
+    enforce_scope: bool = True,
+) -> dict:
+    """Call the configured chat endpoint and return the assistant message."""
     cfg = _config()
     if not cfg["api_key"]:
-        return ""
-    if scope == "internal":
+        return {}
+    if scope == "internal" and enforce_scope:
         allowed, why = internal_egress_allowed(cfg["base_url"])
         if not allowed:
             raise RuntimeError(
@@ -148,6 +149,9 @@ def _chat(messages: list[dict], temperature: float = 0.2, max_tokens: int = 8000
     }
     if max_tokens:
         payload["max_tokens"] = max_tokens
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = "auto"
     body = json.dumps(payload).encode("utf-8")
 
     # Several colleagues can be running jobs at once, so retry the transient
@@ -165,7 +169,7 @@ def _chat(messages: list[dict], temperature: float = 0.2, max_tokens: int = 8000
         try:
             with urllib.request.urlopen(req, timeout=180) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
-            return data["choices"][0]["message"]["content"]
+            return data["choices"][0]["message"]
         except urllib.error.HTTPError as exc:
             last_exc = exc
             if exc.code in (429, 500, 502, 503, 504) and attempt < 2:
@@ -179,6 +183,43 @@ def _chat(messages: list[dict], temperature: float = 0.2, max_tokens: int = 8000
                 continue
             raise
     raise last_exc  # type: ignore[misc]
+
+
+def _chat(messages: list[dict], temperature: float = 0.2, max_tokens: int = 8000,
+          scope: str = "public") -> str:
+    """Legacy text-only model entry with the existing deployment boundary."""
+
+    message = _chat_message(
+        messages,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        scope=scope,
+        enforce_scope=True,
+    )
+    return str(message.get("content") or "")
+
+
+def chat_with_tools(
+    messages: list[dict],
+    tools: list[dict],
+    temperature: float = 0.2,
+    max_tokens: int = 8000,
+    scope: str = "public",
+) -> dict:
+    """Return an OpenAI-compatible assistant message with optional tool calls.
+
+    The financial Agent records ``scope`` for audit/display, but does not
+    terminate a request solely because it contains internal material.
+    """
+
+    return _chat_message(
+        messages,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        scope=scope,
+        tools=tools,
+        enforce_scope=False,
+    )
 
 
 def parse_request(prompt: str) -> dict:
@@ -293,7 +334,7 @@ def extract_company_profile(
     deep: bool = False,
     ticker: str | None = None,
 ) -> dict:
-    """Best-effort profile (listing status, valuation, revenue) from the web.
+    """Best-effort profile extraction from supplied research snippets.
 
     ``deep=True`` widens the query set (funding rounds, revenue, registry info,
     news) - used when the first pass came back empty, which is the normal case
@@ -520,7 +561,7 @@ def extract_market_data(tickers: list[str], search_fn) -> dict:
 
     ``search_fn(query)`` must return a list of {title, url, snippet}. The model
     is asked to return ``null`` for anything it cannot verify, which keeps the
-    deterministic numbers (SEC-derived) authoritative and the market data honest.
+    deterministic numbers authoritative and the market data honest.
     """
 
     snippets: dict[str, str] = {}

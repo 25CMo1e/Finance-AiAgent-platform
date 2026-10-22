@@ -1,32 +1,22 @@
-"""CLI entry point for the comps agent.
-
-Usage:
-    python agent.py "帮我做 XX 公司的同行分析" [--out DIR] [--llm]
-    python agent.py --gui
-
-The agent:
-    1. parses the request into a plan (target company + comparable set),
-    2. loads data for exactly that target through a pluggable DataSource,
-    3. computes valuation metrics and benchmarks,
-    4. renders SVG charts,
-    5. writes a Markdown report (with an optional LLM polish pass).
-"""
+"""Command-line entry point for the MCP-backed financial research system."""
 
 from __future__ import annotations
 
 import argparse
-import os
+import shutil
 import sys
+import time
 from pathlib import Path
 from typing import Callable, Optional
 
-from comps_agent.charts import growth_valuation_bubble, rule_of_40_bars, valuation_bars
-from comps_agent import documents, tools
-from comps_agent.live_data import PlannedDataSource
+from comps_agent import documents
+from comps_agent.agent_service import ReportService
+from comps_agent.agent_session import AgentSessionStore
+from comps_agent.finance_math import latest_report_period
 from comps_agent.llm import available, generate_report
-from comps_agent.metrics import compute_metrics, scenario_implied_values
+from comps_agent.mcp_client import MCPClient
+from comps_agent.mcp_finance import MCPFinanceService
 from comps_agent.plan import apply_document_insight, parse as parse_plan
-from comps_agent.report import build_generic_report
 
 
 DEFAULT_PROMPT = (
@@ -43,176 +33,96 @@ def run(
     meta: Optional[dict] = None,
     files: Optional[list] = None,
 ) -> Path:
-    """Analyse *prompt*."""
-
     emit = log if log is not None else print
-    files = [f for f in (files or []) if f]
+    files = [item for item in (files or []) if item]
     if not (prompt or "").strip() and files:
         prompt = "根据目标公司提供的材料，完成一份可比公司分析。"
 
+    out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    charts_dir = out_dir / "charts"
-    charts_dir.mkdir(parents=True, exist_ok=True)
-
-    total = 6 if files else 5
-    step = 0
-
-    def stamp(text: str) -> None:
-        nonlocal step
-        step += 1
-        emit(f"[{step}/{total}] {text}")
-
-    plan_summary = ""
-    # 1. Read whatever the target provided, *before* fixing the plan, so the
-    #    material can name the target and contribute same-industry peers.
+    emit("[1/4] 读取目标公司材料并解析研究计划…")
     doc_insight = None
     if files:
-        stamp("收集并解读目标公司提供的材料…")
-        emit(f"        共 {len(files)} 个文件")
-        doc_insight = documents.load(
-            files, target_hint=prompt, log=lambda m: emit(m)
-        )
-        readable = sum(1 for f in (doc_insight.files or []) if f.get("ok"))
-        emit(f"        可读文件：{readable}/{len(doc_insight.files or [])}")
-        if doc_insight.target.get("name"):
-            emit(f"        材料中的目标公司：{doc_insight.target.get('name')}")
-        if doc_insight.companies:
-            emit(f"        材料提到的同行业公司：{len(doc_insight.companies)} 家")
-        for warning in doc_insight.warnings:
-            emit(f"        注意：{warning}")
-        if meta is not None:
-            meta["documents"] = {
-                "files": doc_insight.files,
-                "target": doc_insight.target,
-                "companies": [c.get("name") for c in doc_insight.companies],
-            }
+        doc_insight = documents.load(files, target_hint=prompt, log=emit)
 
-    # 2. Turn the request into an explicit plan, then fetch data for *it*.
-    stamp("解析需求（目标公司 / 可比组）…")
     plan = parse_plan(prompt, use_llm=available())
     if doc_insight is not None and not doc_insight.empty:
         plan = apply_document_insight(plan, doc_insight)
-    plan_summary = plan.summary()
-    emit(f"        {plan_summary}")
-    for warning in plan.warnings:
-        emit(f"        注意：{warning}")
+    target = plan.target.ticker or plan.target.name
+    peers = [item.ticker or item.name for item in plan.peers]
+    if not target:
+        raise ValueError("未能从需求中识别目标公司，请写明公司名称或代码。")
+    if not peers:
+        raise ValueError(
+            "未识别到可比公司。请使用“金融研究 Agent”页进行开放式选股，"
+            "或在需求中明确列出可比公司。"
+        )
+    emit(f"        目标：{target}；可比组：{'、'.join(peers)}")
     if meta is not None:
         meta["plan"] = {
-            "target": plan.target.label,
-            "target_name": plan.target.name,
-            "target_ticker": plan.target.ticker or "",
+            "target": target,
             "sector": plan.sector,
-            "peers": [p.label for p in plan.peers],
+            "peers": peers,
             "source": plan.source,
             "warnings": list(plan.warnings),
         }
 
-    # 3. Data acquisition for that target only.
-    stamp("采集数据…（美股 SEC + 行情｜A股 同花顺 iFinD；其余用搜索 + 模型抽取）")
-    inp = PlannedDataSource(plan, log=lambda m: emit(m)).load()
-    # Keep the material reading on the analysis input even if a custom data
-    # source did not carry it through (the report renders it separately).
-    if doc_insight is not None and not doc_insight.empty and not inp.documents:
-        inp.documents = doc_insight.to_dict()
-    sources = sorted({c.data_quality for c in inp.companies if c.data_quality})
-    emit(f"        目标：{inp.target_name or inp.target_ticker}｜可比对象 {len(inp.companies) - 1} 家")
-    for s in sources:
-        emit(f"        数据来源：{s}")
-    # 「没取到 SEC」不等于「全是二手」：A 股走同花顺/腾讯自选股同样是一手源，
-    # 所以判据是"有没有任何非搜索来源"，而不是"有没有 SEC"。
-    authoritative = [c for c in inp.companies
-                     if c.data_quality and "搜索" not in c.data_quality]
-    if inp.companies and not authoritative:
-        emit("        注意：本次没有取到权威数据源（SEC / 同花顺 iFinD / 腾讯自选股），"
-             "全部为搜索 + 模型二手口径。")
-
-    # 4. Valuation math.
-    stamp("计算估值倍数（EV/Revenue、EV/Gross Profit、Rule of 40、增长调整倍数）…")
-    metrics = compute_metrics(inp)
-    scenarios = scenario_implied_values(inp)
-
-    # 5. Charts.
-    stamp("渲染 SVG 图表…")
-    chart_files = {
-        "valuation": valuation_bars(metrics["rows"], charts_dir / "valuation.svg"),
-        "rule40": rule_of_40_bars(metrics["rows"], charts_dir / "rule_of_40.svg"),
-        "bubble": growth_valuation_bubble(metrics["rows"], charts_dir / "growth_valuation.svg"),
-    }
-    chart_rel = {k: f"charts/{v.name}" for k, v in chart_files.items()}
-    for p in chart_files.values():
-        emit(f"        {p.relative_to(out_dir)}")
-
-    # 6. Deterministic base report (numbers and tables are authoritative here).
-    stamp("生成报告底稿（数字与表格由确定性引擎计算）…")
-    base_report = build_generic_report(
-        inp, metrics, scenarios, chart_rel, plan_summary=plan_summary
+    emit("[2/4] 通过同花顺 MCP 获取财务、行情和行业数据…")
+    session = AgentSessionStore(out_dir / "agent_sessions").create()
+    service = ReportService(MCPFinanceService(MCPClient()), session)
+    result = service.generate(
+        target=target,
+        peers=peers,
+        prompt=prompt,
+        period=latest_report_period(),
+        trade_date=time.strftime("%Y-%m-%d"),
     )
+    emit(f"        已生成数据集：{result['dataset']}")
 
-    # 6. Optional LLM narrative (summary / analysis / judgement only).
-    if available():
-        emit("[llm] 调用 DeepSeek 重写结论摘要 / 分析性文字 / 综合判断（数字表格保持不变）…")
+    report_md = Path(result["report_md"])
+    text = report_md.read_text(encoding="utf-8")
+    if use_llm and available():
+        emit("[3/4] 调用模型重写分析叙述（数字保持不变）…")
         try:
-            report_md = generate_report(base_report, prompt)
-            emit("[llm] 叙述层完成。")
-        except Exception as exc:  # noqa: BLE001 - 限流/超时不该毁掉整份报告
-            emit(f"[llm] 叙述层失败（{type(exc).__name__}: {exc}），已回退到确定性底稿。"
-                 "多个同事同时使用时遇到限流属正常，底稿数字不受影响。")
-            report_md = base_report
-    else:
-        report_md = base_report
-        if not available():
-            emit("[llm] 未检测到 DEEPSEEK_API_KEY，已使用确定性模板输出。")
+            text = generate_report(text, prompt)
+        except Exception as exc:  # noqa: BLE001
+            emit(f"        叙述层失败，保留确定性底稿：{exc}")
 
-    report_path = out_dir / "report.md"
-    report_path.write_text(report_md, encoding="utf-8")
+    output_report = out_dir / "report.md"
+    output_report.write_text(text, encoding="utf-8")
+    charts_src = report_md.parent / "charts"
+    if charts_src.is_dir():
+        shutil.copytree(charts_src, out_dir / "charts", dirs_exist_ok=True)
 
-    # 产出物：Word（标准库生成，必然可用）+ PDF（有 reportlab 运行时时产出）
-    for fmt in ("docx", "pdf"):
-        outcome = tools.call(
-            "export_report", markdown=report_md,
-            out_path=str(out_dir / f"report.{fmt}"), format=fmt, title=prompt[:60],
-        )
-        if outcome.get("ok"):
-            info = outcome.get("result") or {}
-            extra = ""
-            if fmt == "pdf":
-                extra = (f" / 字体 {info.get('font')}"
-                         f"{'（已嵌入）' if info.get('font_embedded') else '（未嵌入，字距可能异常）'}")
-            elif info.get("images"):
-                extra = f" / 嵌入图 {info['images']} 张"
-            emit(f"        已导出 report.{fmt}（{info.get('blocks')} 块 / {info.get('bytes')} 字节{extra}）")
-        else:
-            emit(f"        跳过 report.{fmt}：{outcome.get('error')}")
-
-    emit(f"完成：{report_path.relative_to(out_dir.parent)}（{len(report_md)} 字符）")
-    return report_path
+    emit("[4/4] 导出 Word / PDF…")
+    exported = service.export(str(output_report), formats=("docx", "pdf"))
+    for fmt, path in exported.items():
+        emit(f"        已导出 {fmt}: {path}")
+    emit(f"完成：{output_report}")
+    return output_report
 
 
 def main() -> None:
-    # ``--gui`` hands the (remaining) arguments straight to the GUI server, so
-    # GUI-only flags such as ``--port`` are not rejected by this parser.
     if "--gui" in sys.argv[1:]:
         from comps_agent.gui import main as gui_main
 
-        gui_main([a for a in sys.argv[1:] if a != "--gui"])
+        gui_main([item for item in sys.argv[1:] if item != "--gui"])
         return
 
-    parser = argparse.ArgumentParser(description="Comps / peer analysis agent")
-    parser.add_argument("prompt", nargs="?", default=DEFAULT_PROMPT, help="comps request")
-    parser.add_argument("--out", default="output", help="output directory")
-    parser.add_argument("--llm", action="store_true", help="use DeepSeek narrative when available")
-    parser.add_argument("--gui", action="store_true", help="launch the local web GUI instead of running once")
-    parser.add_argument("--files", nargs="*", default=[],
-                        help="目标公司提供的材料（公司介绍 / 业务说明等），先由模型解读")
+    parser = argparse.ArgumentParser(description="MCP financial research agent")
+    parser.add_argument("prompt", nargs="?", default=DEFAULT_PROMPT)
+    parser.add_argument("--out", default="output")
+    parser.add_argument("--llm", action="store_true")
+    parser.add_argument("--gui", action="store_true")
+    parser.add_argument("--files", nargs="*", default=[])
     args = parser.parse_args()
-
-    report_path = run(
+    report = run(
         args.prompt,
         Path(args.out),
         use_llm=args.llm,
-        files=[Path(p) for p in args.files],
+        files=[Path(item) for item in args.files],
     )
-    print(f"Report written to {report_path.resolve()}")
+    print(f"Report written to {report.resolve()}")
 
 
 if __name__ == "__main__":

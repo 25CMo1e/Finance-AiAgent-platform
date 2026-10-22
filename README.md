@@ -18,23 +18,22 @@ Markdown 报告和 SVG 图表；目标公司与可比组由需求解析得出，
 | 目标公司材料解读 | 收集目标公司发来的文件（公司介绍 / 业务说明 / 财务摘要等），先由模型读出目标公司与材料中提到的同行业公司 | `documents.py` + `llm.interpret_documents` |
 | 扫描件 / 图片 OCR 兜底 | 本地抽不出可用文字时，把原始 PDF/图片交给内网 Windows 上的 PP-StructureV3 服务重试；知识库入库与同行比较的材料读取共用同一套 | `ocr.py` + `documents.py`（见 3.5） |
 | 需求解析 | 从一句话里抽出目标公司 / 可比组 / 赛道 / 关注指标（LLM + 规则兜底） | `plan.py` |
-| 可比公司选择 | 按解析结果分层：核心 / 邻近 / 未上市锚点，并给出数据来源 | `live_data.py` |
-| 金融数据采集 | 市值、EV、收入、毛利、增速、利润率 | `DataSource` 协议；美股 SEC/Nasdaq，A股 同花顺 iFinD（`ifind.py`）/ 腾讯自选股（`westock.py`），其余搜索 + 模型 |
-| 宏观 / 选股 / 公告（同花顺） | EDB 宏观、问财语义选股、板块成分、公告 | `ifind.py`（9 个 `ifind_*` 工具，见第四节 4.1） |
+| 金融研究 Agent | 模型自主选择工具、读取结果、继续追问，需要时生成报告 | `agent_runtime.py` + `agent_api.py` |
+| 金融数据采集 | A股、港美股、基金、债券、指数、宏观、公告新闻 | 同花顺 MCP + `mcp_finance.py` |
 | 口径对齐 | LTM 跨财年归一、GAAP/Non-GAAP 区分、剔除退市标的 | `data.py` / `report.py` |
 | 估值计算 | EV/Revenue、EV/GP、Rule of 40、增长调整倍数、中位数 | `metrics.py` |
 | 情景估值 | 隐含 EV / 每股价值 / 相对现价 | `metrics.scenario_implied_values` |
 | 可视化 | 倍数对比图、Rule of 40 拆解图、增长-估值气泡图 | `charts.py`（纯 SVG，零依赖） |
 | 报告撰写 | 结构化中文投行风格报告 + 来源与免责声明 | `report.py` |
-| 公司动态 / 行业数据 | 报告内含「近期公告 + 卖方研报评级」与「行业经营数据（价格/产量/销量）」两节 | `report.py` + `westock.py` 数据工具 |
+| 公司动态 / 行业数据 | 通过 MCP 公告、新闻和 EDB 工具按需查询 | `mcp_tools.py` + `report.py` |
 | 语言/推理（可选） | 结论摘要、分析性文字、综合判断的生成 | `llm.py`（有 `DEEPSEEK_API_KEY` 时启用） |
 | 文档转可编辑 Word（版式还原 + 可选脱敏） | PDF / 图片 / Word → `.docx`：数字版 PDF 按逐行坐标还原版式（页边距 / 字号 / 居中标题 / 缩进 / 表格 / 图片），扫描件走 OCR 按结构还原；导出前可遮掉手机号 / 身份证 / 银行卡 / 邮箱 / 统一社会信用代码 / 金额与自定义关键词 | `page_layout.py` + `desens.py`（见 3.6） |
-| 交互界面 | 本地网页控制台：输入需求 → 实时日志 → 报告 + 图表在线预览 → 导出 Markdown / PDF；另有知识库问答、OCR 对照、文件脱敏三个 Tab | `gui.py` + `comps_agent/webui/index.html` |
+| 交互界面 | 本地网页控制台：金融研究 Agent、同行比较、知识库问答、OCR 对照、文件脱敏 | `gui.py` + `comps_agent/webui/index.html` |
 
 ## 二、架构
 
 ```
-prompt ──► [可选 LLM 解析] ──► DataSource ──► metrics 计算 ──► charts(SVG) ──► report.md
+prompt ──► Agent tool loop ──► 同花顺 MCP ──► 确定性计算 ──► charts(SVG) ──► report.md
                                    │
                                    ├── 浏览器 GUI（本地 http.server + 任务线程 + 内联 SVG）
                                    └── 生产环境替换为行情/财报 API 适配器
@@ -44,7 +43,11 @@ prompt ──► [可选 LLM 解析] ──► DataSource ──► metrics 计�
 - `comps_agent/documents.py`：目标公司材料的收集与解读（纯标准库解析 PDF / Word / Excel / PPT / 文本，交给模型抽取结构化信息）。
 - `comps_agent/data.py`：数据源接口 + 离线样例数据（复现参考报告的数字）。
 - `comps_agent/plan.py`：需求 → 分析计划（目标公司、可比组、赛道、关注指标）。
-- `comps_agent/live_data.py`：按计划取数：SEC XBRL / Nasdaq 行情 / 搜索 + 模型抽取，并标注每行的数据来源。
+- `comps_agent/mcp_client.py` / `mcp_tools.py`：连接官方 iFinD Skill，并把工具注册进统一审计层。
+- `comps_agent/mcp_finance.py`：MCP 公司资料、财务、行情、行业与汇率的标准化。
+- `comps_agent/finance_math.py`：TTM、市值、EV 和估值倍数计算。
+- `comps_agent/agent_runtime.py`：有调用上限的模型工具调用循环。
+- `comps_agent/agent_api.py` / `agent_session.py`：会话、后台任务与产物持久化。
 - `comps_agent/metrics.py`：纯函数估值计算，结果可审计。
 - `comps_agent/charts.py`：零依赖 SVG 图表。
 - `comps_agent/report.py`：确定性报告生成。
@@ -124,8 +127,7 @@ macOS 直接双击 **`启动网页版.command`**，Windows 双击 **`start-web-w
 
 1. **整个项目文件夹**，包括 `.env`（里面是 DeepSeek key，别外传；多人共享使用建议单独申请一个 key）；
 2. 该机器上有 **Python 3.9+**（Windows 安装时记得勾选 *Add python.exe to PATH*）；
-3. 可选：`westock` CLI（A 股数据源）。没有也能跑，只是 A 股会退回「搜索 + 模型抽取」。
-   重建方式：安装 `westock-data` 技能后执行其 `scripts/setup.sh`；
+3. 同花顺 `ifind-finance-data` Skill 和 Node.js；MCP 密钥保存在该 Skill 自己的配置文件中；
 4. 不需要拷 `.cache/` 和 `output/`，程序会自动生成。
 
 长期挂在办公室机器上：
@@ -416,144 +418,96 @@ HTTP 接口（GUI 用的就是它们）：
   里写明有几处——不猜字形，免得把内容改错。
 - 只处理**单份文件**：一次一份，避免产出物与来源对不上号。
 
-## 四、接入真实数据
+## 四、同花顺 MCP 数据链路
 
-联网取数由 `PlannedDataSource`（`comps_agent/live_data.py`）完成，按解析出的目标公司/可比组抓取：
+当前版本的外部金融数据只来自同花顺 iFinD MCP。旧的 HTTP iFinD、腾讯自选股、
+SEC EDGAR、Nasdaq 行情和 DuckDuckGo 搜索适配器均已删除。
 
-- 基本面（收入/毛利/增速/股本/净债务）：SEC EDGAR XBRL（`web.sec_fundamentals`）
-- 实时股价：Nasdaq 免费行情接口（`web.nasdaq_price`）
-- **A 股基本面与行情（主）：同花顺 iFinD**（`comps_agent/ifind.py`，走 HTTP 接口）——TTM 营收、
-  毛利、营业利润(TTM)、净债务、总股本与收盘价，换算成美元十亿后与美股同表。取数失败或未覆盖时
-  自动退回腾讯自选股，来源标签逐行写明走的是哪条链路
-- **A 股基本面与行情（备选）：腾讯自选股**（`comps_agent/westock.py` 调用 `westock` CLI）
-  ——营收 TTM、毛利率、单季增速、有息负债/现金、注册资本与股价；人民币按**实时汇率**
-  （`westock kline fxUSDCNY`，如 2026-10-09 为 1 美元=6.6971 元）折算成美元口径，汇率查不到时
-  回退默认值并在来源标签里注明
-- 搜索：DuckDuckGo HTML（`web.search`）
-- Non-GAAP 营业利润率：公司 8-K 财报稿（EX-99.1）+ 模型抽取，未覆盖时用搜索兜底
-- 非美股 / 未上市公司画像、私有与并购锚点：搜索 + 模型抽取
+前置条件：
 
-```bash
-python agent.py "帮我做 Snowflake (SNOW) 的同行分析，可比公司包括 MongoDB (MDB)、Elastic (ESTC)" --out output_live
+- Node.js 14+；
+- 安装官方 `ifind-finance-data` Skill；
+- 在 Skill 的 `mcp_config.json` 中配置 MCP 密钥。
+
+默认 Skill 目录：
+
+```text
+~/.codex/skills/ifind-finance-data
 ```
 
-> GUI 里默认就是这条路径（「实时联网数据」默认勾选）。每一行数据在报告里都会标注来源：
-> `SEC XBRL + Nasdaq 行情（权威口径）` / `搜索 + 模型抽取（二手口径，需核对）` / `未找到公开数据`，
-> 缺失字段也会在「数据来源与缺口」表里逐项列出。
-
-> **腾讯自选股（A 股数据源）为可选依赖**：安装
-> [`@tencent-adm/westock-data`](https://skillhub.cn) 技能（含 `westock` CLI）后，
-> A 股可比公司会自动走这条权威链路并把来源标注为 `腾讯自选股 westock`；
-> 未安装时自动回退到「搜索 + 模型抽取」，功能不受影响，只是 A 股精度会下降。
-> 安装后若 `westock` 不在 PATH，`comps_agent/westock.py` 会尝试 `~/.local/bin/westock`。
-
-### 4.1 同花顺 iFinD 数据接口
-
-官方「数据接口」有两条路，**这里只能走 HTTP**：SDK 依赖本地二进制，官方 pip 包
-（`iFinDAPI`）只带 `Linux/bin64/*.so` 与 `Windows/bin/x64/*.dll`，没有 macOS 版本，
-而 `iFinDPy.py` 全程用 ctypes 加载它们。HTTP 接口无需初始化，只需一个 `refresh_token`。
-
-配置（写进 `.env`，`IFIND_*` 由 `llm._load_dotenv` 统一加载）：
+如果安装在别处，在 `.env` 设置：
 
 ```bash
-# 获取方式：Windows 版超级命令客户端「工具 → refresh_token 查询」，
-# 或网页版超级命令 → 账号详情（https://quantapi.10jqka.com.cn/gwstatic/static/ds_web/super-command-web/index.html）
-# 账号续期或权限变更后必须重取；重取后所有环境旧的 token 全部失效。
-IFIND_REFRESH_TOKEN=
-IFIND_BASE_URL=https://quantapi.51ifind.com   # 可选
-IFIND_CACHE_TTL=3600                          # 幂等接口缓存秒数，0 = 关闭
+IFIND_MCP_SKILL_DIR=/absolute/path/to/ifind-finance-data
 ```
 
-`access_token` 有效期 7 天，`ifind.py` 自动换取、缓存到 `output/.ifind_token.json`，
-401 时自动续期并重试一次；单个 token 最多绑 20 个 IP（报 `Device exceed limit` 时刷新可重置绑定）。
-公司网络若限制出网，需放行 `quantapi.51ifind.com:443`（备用域名 `ft.10jqka.com.cn`）或配置代理。
+### 4.1 Agent 与 MCP 工具
 
-已注册 9 个工具（`python -m comps_agent.tools` 可查）：`ifind_fundamentals`（A股财务估值快照）、
-`ifind_basic_data`（任意指标）、`ifind_series`（日期序列）、`ifind_quotes`（历史行情）、
-`ifind_realtime`（实时行情/日内快照）、`ifind_edb`（宏观，补上路线图缺的宏观数据工具）、
-`ifind_wencai`（问财语义选股，给可比组做外部校验）、`ifind_block`（板块成分）、
-`ifind_notices`（公告，与 `cn_notices` 互为双源）。
+网页顶部「金融研究 Agent」提供自然语言研究入口。运行路径：
 
-> **配额**：真实额度看超级命令「账号详情」。实测这个正式版账号：
-> 行情数据 1.5 亿条、基本面数据 500 万条、EDB 500 万条、公告查询 100 万次、
-> 智能选股 1.5 万次、公告下载 100 次。
->
-> **不同类别计法不同**：行情（实时/高频/历史/快照）与基本面（基础数据/日期序列/专题报表）
-> 按**条**计，`ifind_block` 取全部 A 股一次就是 10776 条；而**智能选股按"次"计**
-> （实测调 5 次记 5 次，与单次返回 1073 只股票无关）。示例文档说问财"不消耗流量"，
-> 指的是不占行情/基本面额度，但它有自己的次数配额，别当免费接口刷。
->
-> `ifind.usage()` 按端点累计本进程的 `dataVol`，仅供自查，**不是官方额度口径**；
-> 官方额度查询 `THS_DataStatistics` 手册里只有 SDK 版本、没有 HTTP 端点，只能看网页。
+```text
+用户问题
+→ 模型选择工具
+→ 同花顺 MCP
+→ 标准化数据与确定性计算
+→ 模型基于结果回答
+→ 需要时生成同行比较报告
+```
 
-真实联调（需要联网 + 有效 token，会消耗配额，不参与 `unittest discover`）：
+MCP 当前提供 38 个只读工具，覆盖：
+
+- A 股选股、财务、行情、股东、事件、风险和 ESG；
+- 港股和美股；
+- 基金、债券、指数板块、期货；
+- 公告、新闻和热点事件语义搜索；
+- 宏观及行业 EDB 数据。
+
+每个问题最多执行 8 次工具调用。完整工具结果保存到
+`output/agent_sessions/<session-id>/raw/`，模型只接收摘要，避免上下文过载。
+
+同行业务能力分为六个 Skill：
+
+1. `resolve_peer_set`：确认目标与候选可比公司；
+2. `fetch_peer_dataset`：批量获取并标准化 MCP 数据；
+3. `build_peer_tables`：生成估值、经营、可比范围和数据质量表；
+4. `analyze_peer_structure`：生成固定七段行业架构分析；
+5. `run_peer_analysis`：一次完成取数、计算、制表和固定报告；
+6. `export_peer_report`：按数据集导出 Word/PDF。
+
+用户明确要求“同行分析”或“可比公司报告”时，Agent 直接返回
+`run_peer_analysis` 的固定报告，不再另写一套替代结构。只要求表格或架构分析时，
+可以分别调用 `build_peer_tables` 和 `analyze_peer_structure`。
+
+聊天回答由服务端安全渲染 Markdown，因此表格会显示为 HTML 表格；原始 Markdown
+仍保留用于复制和导出。会话右侧同时提供报告预览和文件下载。
+
+### 4.2 口径：TTM 与时点值
+
+- 利润表使用 TTM：`本期累计 + 上年全年 − 上年同期累计`；
+- 资产负债表使用最新报告期时点值；
+- 市值使用交易日价格 × 交易日股本；
+- 汇率来自 MCP EDB，取不到可靠汇率时不生成跨币种倍数；
+- TTM、EV 和估值倍数由 `finance_math.py` 计算，不交给模型做算术。
+
+报告期由 `latest_report_period()` 按法定披露截止日选择。没有数据或字段无法解析时
+保留为空并说明原因，不通过模型记忆补全。
+
+### 4.3 调试与测试
+
+离线测试：
 
 ```bash
-.venv/bin/python tests/ifind_live_smoke.py    # 9 个工具逐个打通，并打印本次配额消耗
+.venv/bin/python -m unittest discover -s tests -t . -v
+node tests/test_agent_ui.mjs
 ```
 
-### 4.2 口径：流量项 TTM、存量项时点值
+真实 MCP 冒烟测试会消耗少量 MCP 请求额度：
 
-同一套接口里，三类字段的正确读法完全不同，混用会直接把估值倍数算错：
+```text
+.venv/bin/python tests/agent_live_smoke.py
+```
 
-| 口径 | 包含 | 取法 | 参数形态（实测） |
-|---|---|---|---|
-| `flow` | 利润表 / 现金流量表：收入、毛利、归母净利润、EBITDA | **TTM 滚动 12 个月** | 报告期，如 `20240930` |
-| `stock` | 资产负债表：总资产、负债、货币资金、短期借款、应付债券 | **最新报告期时点值** | `报告期,1`（1=合并口径） |
-| `market` | 市盈率、市净率、总股本、收盘价 | **交易日当天** | `交易日,100,交易日` |
-
-**为什么利润表必须做 TTM**：A 股定期报告披露的是**年初至今累计值**——三季报是 9 个月、
-一季报是 3 个月，直接拿去当估值分母会少算一个季度。`ifind.ttm()` 的算法是
-`TTM = 本期累计 + 上年全年 − 上年同期累计`（报告期是年末时自动退化成"本年全年"）。
-实测 300033.SZ：H1'26 26.46 亿 + FY'25 60.29 亿 − H1'25 17.79 亿 = **68.95 亿**。
-
-**为什么资产负债表不能做 TTM**：现金、债务本来就是时点存量，做 12 个月滚动没有业务含义；
-而且它们是**净债务/EV 的减项**，用错期间会和分子（市值，时点数）错配。
-
-**报告期怎么选**：不能用"上一个已结束的季末"。10 月 13 日时 9 月末刚过、三季报还没披露，
-会取回一串 null。`latest_report_period()` 按法定披露截止日判断（一季报 4/30、中报 8/31、
-三季报 10/31、年报次年 4/30），取最后一个已到期的报告期。
-
-**指标 ID 从哪来**：手册没有全量列表，猜名字的命中率很低（猜错返回 `-4210`）。
-权威来源是超级命令 →「基础函数」→ 指标选择里的搜索框，选中后会显示指标代码和参数提示。
-已确认的清单：
-
-| 口径 | 名称 | 指标代码 | 参数 |
-|---|---|---|---|
-| flow | 营业收入 | `ths_revenue_stock` | 报告期 |
-| flow | 毛利 | `ths_gross_profit_stock` | 报告期 |
-| flow | 归母净利润 | `ths_np_atoopc_stock` | 报告期 |
-| flow | EBITDA | `ths_ebitda_stock` | 报告期 |
-| flow | 营业收入(TTM) / 营业利润(TTM) | `ths_or_ttm_stock` / `ths_op_ttm_stock` | 交易日,100 |
-| stock | 资产总计 / 负债合计 / 货币资金 | `ths_total_assets_stock` / `ths_total_liab_stock` / `ths_currency_fund_stock` | 报告期,1 |
-| stock | 带息债务 / 净债务 / 股东权益(MRQ) | `ths_interest_bearing_debt_stock` / `ths_net_debt_stock` / `ths_holder_equity_mrq_stock` | 报告期,1 |
-| market | 市盈率 / 市净率 / 总股本 / 收盘价 | `ths_pe_stock` / `ths_pb_stock` / `ths_total_shares_stock` / `ths_close_price_stock` | 交易日,100,交易日 |
-
-> 目录给衍生指标（带息债务/净债务）的参数提示是 `8`（自动取最新报告期）。
-> 实测 `报告期,1` 同样有效，代码里统一用后者——结果不会随"今天"漂移。
-
-**自算 TTM 有独立交叉校验**：同花顺自带 `ths_or_ttm_stock`，实测与自算值
-**相对差异 0.0000%**（2025-10-13：都是 51.1294 亿），说明"本期累计 + 上年全年 −
-上年同期累计"与它的口径一致。`ttm_check` 会把两者逐行比对，差异 >0.5% 时标 `mismatch`。
-
-另一组实测一致性佐证：`净债务 −124.49 亿 = 带息债务 0 − 货币资金 124.49 亿`；
-`股东权益(MRQ) 76.73 亿 = 总资产 143.08 − 负债 66.36 亿`。
-
-**接进流水线时的四个口径细节**（都在 `ifind.to_metrics()` 里）：
-
-1. **营收分母用「营业总收入」而不是「营业收入」**。实测东方财富 TTM 营业收入只有 42.34 亿、
-   营业总收入 197.17 亿——券商/金融平台的利息净收入与投资收益计入营业总收入但不计入营业收入。
-   用错行会算出**营业利润率 403%**（比"收入"还大的利润）；换成营业总收入是 86.57%。
-   其余四家（同花顺/中信证券/科大讯飞/中国平安）两种口径数值完全相同，换过来没有副作用。
-2. **单季同比要先还原单季**。报告里的"增速"是**最新单季 YoY**，而披露值是年初至今累计，
-   所以要先做 `本期累计 − 上一季累计`，再和去年同季比；直接拿累计值比出来的是"年初至今同比"。
-3. **净债务缺失时用 `带息债务 − 货币资金` 兜底**，并标 `net_debt_derived=True`。
-   这个等式在东方财富（4013.62−1537.32=2476.30 vs 同花顺给的 2476.29）和
-   同花顺（0−124.49=−124.49）上都精确成立；中信证券这类同花顺不给净债务的标的就是靠它补齐 EV。
-4. **比率越界就置空并标 `suspect`**。营业利润率超过 ±150% 在正常报表里不可能出现，
-   遇到就说明口径错配（而不是"公司特殊"），此时宁可留空并在来源标签里写"需复核"。
-
-### 4.3 金融业的 EV 倍数排除规则
+### 4.4 金融业的 EV 倍数排除规则
 
 银行、券商、保险的资产负债表与工商企业不可比：负债端主要是客户存款、客户保证金、
 卖出回购与同业拆借，资产端有大量客户资金与自营金融资产——这些是它们的**经营标的**，
@@ -562,8 +516,8 @@ IFIND_CACHE_TTL=3600                          # 幂等接口缓存秒数，0 = �
 
 规则（`models.classify_financial` + `metrics.median_by_group`）：
 
-- **分类依据优先用行业标签**，复用项目已有的 28 个行业命名（`westock` 的
-  `profile.industry`，如 非银金融 / 银行），缺失时才退回公司名关键字。
+- **分类依据优先用行业标签**，使用 MCP 公司资料返回的行业分类（如 非银金融 / 银行），
+  缺失时才退回公司名关键字。
   **有标签时绝不用关键词推翻它**——否则「财富趋势」（做证券行情交易软件，行业=计算机）
   会因为业务描述里有"证券"被误伤成券商。
 - **任何 `ev_` 前缀的指标都排除金融企业**（不只是 EV/Revenue、EV/Gross Profit；
@@ -577,34 +531,16 @@ IFIND_CACHE_TTL=3600                          # 幂等接口缓存秒数，0 = �
 报告里新增「估值口径说明」一节，内容全部从实际计算结果生成：点名列出被排除的公司与
 子行业、解释结构差异、给出 PE/PB 的样本量与中位数及缺失原因。
 
-**已知覆盖缺口**：行业标签只在 `westock` 装了、或同花顺链路能顺带取到时有值
-（本次案例 6/7 家）；没有任何行业依据时不作金融判定，宁可不排除也不误伤。
-美股走 SEC 链路时没有行业标签，只有公司名带「银行/证券/保险」字样才会被识别。
+**已知覆盖缺口**：部分小市值或新上市标的可能没有完整行业字段；没有任何行业依据时
+不作金融判定，宁可不排除也不误伤。
 
-> **一个已实测的口径坑**：同花顺自带的 `ths_pe_stock` / `ths_pb_stock` 与
+> **一个已实测的口径坑**：MCP 返回的 PE / PB 与
 > "市值 ÷ 我们自己算的 TTM 归母"**对不上**——同一交易日它给 PE=82.4，而
 > 1502 亿市值 ÷ 36.56 亿 TTM 归母 = 41.1，正好差 2 倍，说明它用的是另一套口径
 > （大概率扣非归母或不同年化方式）。所以报告里不要把它和我们自算的倍数混在一张表里。
-> 另外 `ths_total_shares_stock` 实测从 5.376 亿股（2025-01-13）变成 7.5264 亿股
-> （2026-10-12，期间 10 送 4），算市值必须取**交易日当天**的股本，不能拿报告期的。
+> 另外实测总股本会因送转变化，算市值必须取**交易日当天**的股本，不能拿报告期的。
 
-> 注意：Non-GAAP 营业利润率来自「新闻稿 + 模型抽取」，是当前最不可靠的字段，落地前应人工核对；
-> 部分公司的股本/净债务在 SEC XBRL 中缺失时，对应市值/EV 会显示 n/a。若要生产级精度，建议接入
-> 付费数据源（如 Financial Modeling Prep / Alpha Vantage / 行情终端）。
-
-也可以自定义实现 `DataSource` 协议并替换：
-
-```python
-from comps_agent.data import DataSource
-from comps_agent.models import AnalysisInput
-
-class LiveDataSource(DataSource):
-    def load(self) -> AnalysisInput:
-        # 1) 行情 API 拉市值/股本/净债务
-        # 2) 财报 API 拉 LTM 收入/毛利/增速/Non-GAAP 营业利润率
-        # 3) 新闻/并购 API 拉私有与交易锚点
-        ...
-```
+> 注意：MCP 未返回的字段会保持为空，对应市值/EV 可能显示 n/a。
 
 ## 五、输出示例
 

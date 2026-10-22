@@ -14,7 +14,7 @@ from typing import Optional
 # 算出来的数不能横向比。项目里中信证券就是活例子：EV/Revenue 8.4x 看着便宜，
 # 其实只是口径不适用。
 #
-# 标签直接复用项目已有的行业命名（westock 的 28 个行业 / live_data._INDUSTRY_KEYWORDS），
+# 标签使用 MCP 返回的行业分类（如计算机 / 非银金融），
 # 不新造一套分类法。
 FINANCIAL_INDUSTRIES = ("银行", "非银金融")
 
@@ -46,7 +46,7 @@ def classify_financial(industry: str = "", name: str = "",
                        business: str = "") -> str:
     """是否金融企业，并尽量给出子行业。非金融返回空串。
 
-    **行业标签优先于关键词**：源数据给了行业（如 westock 的 28 个行业标签），就以它
+    **行业标签优先于关键词**：源数据给了行业（如 MCP 返回的行业标签），就以它
     为准，绝不用名称/业务里的字眼去推翻它——否则「财富趋势」（做证券行情交易软件，
     行业=计算机）会因为业务描述里有"证券"被误判成券商。
 
@@ -85,7 +85,7 @@ class Company:
     op_margin: Optional[float] = None  # latest quarter Non-GAAP, fraction
     est_gross_margin: bool = False  # LTM GM estimated from quarterly
     notes: str = ""
-    data_quality: str = ""  # where the numbers came from, e.g. "SEC 10-Q + 行情"
+    data_quality: str = ""  # where the numbers came from, e.g. "同花顺 MCP"
     industry: str = ""  # 数据源给的行业标签（如 计算机 / 非银金融）
     financial_sector: str = ""  # 非空 = 金融企业，值为子行业分类
     # EV 倍数（EV/Revenue、EV/EBITDA 等）是否适用于这家公司。

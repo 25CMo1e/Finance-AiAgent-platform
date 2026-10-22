@@ -34,6 +34,7 @@ from typing import Optional
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from . import mdrender, tools
+from .agent_api import agent_chat_payload
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:  # allow "python comps_agent/gui.py" too
@@ -76,7 +77,7 @@ IDLE_CONNECTION_TIMEOUT = 75.0
 
 # Bumped whenever the frontend/backend contract changes; shown in the UI so it
 # is obvious whether the running process is the current code.
-GUI_BUILD = "v10 · AI 平台 Demo"   # v10：新增「文件脱敏」页（版式还原 → 可编辑 Word）
+GUI_BUILD = "v11 · AI 平台 Demo"   # v11：新增金融研究 Agent 与 MCP 单一数据源
 
 
 def lan_ips() -> list[str]:
@@ -625,7 +626,7 @@ class JobStore:
         self.runs_dir = runs_dir
         # Several colleagues share one server: cap how many analyses run at the
         # same time, and let the rest wait in the queue instead of hammering
-        # the LLM / SEC endpoints (and getting rate-limited).
+        # external model and MCP endpoints (and getting rate-limited).
         self.max_concurrent = max(1, int(max_concurrent))
         self._slots = threading.Semaphore(self.max_concurrent)
         self._waiting = 0
@@ -719,6 +720,7 @@ class Handler(BaseHTTPRequestHandler):
     # closed instead of blocking a thread until the client comes back.
     timeout = IDLE_CONNECTION_TIMEOUT
     store: JobStore  # injected by build_server
+    agent_service: object
     token: str = ""  # shared access token; empty = open access
 
     # -- sessions / access control ---------------------------------------
@@ -888,6 +890,16 @@ class Handler(BaseHTTPRequestHandler):
             self._error(404, f"未知任务：{job_id}")
         return job
 
+    def _agent_error(self, exc: Exception) -> None:
+        if isinstance(exc, FileNotFoundError):
+            self._error(404, str(exc))
+        elif isinstance(exc, PermissionError):
+            self._error(403, str(exc))
+        elif isinstance(exc, ValueError):
+            self._error(400, str(exc))
+        else:
+            self._error(500, f"{type(exc).__name__}: {exc}")
+
     def do_GET(self) -> None:  # noqa: N802
         self._prepare()
         if not self.authed:
@@ -935,6 +947,60 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/tools":
             self._json([t.schema() for t in _platform_tools()])
+            return
+
+        agent_parts = [p for p in path.split("/") if p]
+        if len(agent_parts) == 4 and agent_parts[:3] == ["api", "agent", "sessions"]:
+            try:
+                self._json(self.agent_service.get_session(agent_parts[3], self.sid))
+            except Exception as exc:  # noqa: BLE001 - mapped to HTTP status
+                self._agent_error(exc)
+            return
+        if len(agent_parts) == 4 and agent_parts[:3] == ["api", "agent", "jobs"]:
+            try:
+                job = self.agent_service.get_job(agent_parts[3], self.sid)
+                self._json(job.snapshot())
+            except Exception as exc:  # noqa: BLE001
+                self._agent_error(exc)
+            return
+        if (
+            len(agent_parts) >= 6
+            and agent_parts[:4] == ["api", "agent", "sessions"]
+            and agent_parts[4] == "files"
+        ):
+            try:
+                session = self.agent_service.sessions.load(
+                    agent_parts[3], owner=self.sid
+                )
+                base = session.directory.resolve()
+                target = (base / Path(*agent_parts[5:])).resolve()
+                target.relative_to(base)
+                if not target.is_file():
+                    raise FileNotFoundError("artifact not found")
+                ctype = _MIME_TYPES.get(
+                    target.suffix.lower(), "application/octet-stream"
+                )
+                extra = (
+                    {"Content-Disposition": f'attachment; filename="{target.name}"'}
+                    if target.suffix.lower() in (".docx", ".pdf")
+                    else None
+                )
+                self._send(200, target.read_bytes(), ctype, extra)
+            except Exception as exc:  # noqa: BLE001
+                self._agent_error(exc)
+            return
+        if (
+            len(agent_parts) >= 6
+            and agent_parts[:4] == ["api", "agent", "sessions"]
+            and agent_parts[4] == "render"
+        ):
+            try:
+                html = self.agent_service.render_artifact(
+                    agent_parts[3], str(Path(*agent_parts[5:])), owner=self.sid
+                )
+                self._text(html, "text/html; charset=utf-8")
+            except Exception as exc:  # noqa: BLE001
+                self._agent_error(exc)
             return
 
         if path == "/api/kb/status":
@@ -1066,6 +1132,35 @@ class Handler(BaseHTTPRequestHandler):
             self._error(400, "请求体不是合法 JSON。")
             return
 
+        if path == "/api/agent/sessions":
+            try:
+                session = self.agent_service.create_session(self.sid)
+                self._json(
+                    {
+                        "session_id": session.id,
+                        "session": self.agent_service.get_session(
+                            session.id, self.sid
+                        ),
+                    },
+                    code=201,
+                )
+            except Exception as exc:  # noqa: BLE001
+                self._agent_error(exc)
+            return
+
+        if path == "/api/agent/chat":
+            try:
+                request = agent_chat_payload(payload)
+                job = self.agent_service.start_chat(
+                    request["session_id"],
+                    request["message"],
+                    owner=self.sid,
+                )
+                self._json({"job_id": job.id}, code=202)
+            except Exception as exc:  # noqa: BLE001
+                self._agent_error(exc)
+            return
+
         if path == "/api/run":
             prompt = str(payload.get("prompt") or "").strip()
             uploads = _decode_uploads(payload.get("files"))
@@ -1172,9 +1267,17 @@ def _platform_tools():
 
 def build_server(host: str = "127.0.0.1", port: int = 8765,
                  runs_dir: Path = DEFAULT_RUNS_DIR, token: str = "",
-                 max_concurrent: int = 3) -> ThreadingHTTPServer:
+                 max_concurrent: int = 3, agent_service=None) -> ThreadingHTTPServer:
     store = JobStore(Path(runs_dir), max_concurrent=max_concurrent)
-    handler = type("BoundHandler", (Handler,), {"store": store, "token": token})
+    if agent_service is None:
+        from .agent_api import AgentApiService
+
+        agent_service = AgentApiService(ROOT / "output" / "agent_sessions")
+    handler = type(
+        "BoundHandler",
+        (Handler,),
+        {"store": store, "token": token, "agent_service": agent_service},
+    )
     httpd = _QuietThreadingHTTPServer((host, port), handler)
     httpd.daemon_threads = True
     return httpd
@@ -1239,7 +1342,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     host, port = httpd.server_address[0], httpd.server_address[1]
     url = f"http://{host}:{port}/"
 
-    print("AI 平台 Demo 已启动（场景：可比公司分析）")
+    print("AI 平台 Demo 已启动（场景：金融研究 Agent）")
     print(f"  · 本机地址：http://127.0.0.1:{port}/")
     if args.lan or host == "0.0.0.0":
         ips = lan_ips()

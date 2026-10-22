@@ -89,7 +89,7 @@ The old files stay in place until Task 11 verifies the new path end to end.
   - `MCPClient.call_tool(server_type: str, tool_name: str, params: dict, timeout: int = 60) -> dict`
   - `MCPError` with `message`, `status_code`, and `raw`.
 
-- [ ] **Step 1: Write the failing MCP client tests**
+- [x] **Step 1: Write the failing MCP client tests**
 
 ```python
 import json
@@ -131,7 +131,7 @@ class McpClientTests(unittest.TestCase):
                 client.call_tool("stock", "get_stock_info", {"query": "同花顺"})
 ```
 
-- [ ] **Step 2: Run the test and verify it fails**
+- [x] **Step 2: Run the test and verify it fails**
 
 Run:
 
@@ -141,7 +141,7 @@ Run:
 
 Expected: import failure because `comps_agent.mcp_client` does not exist.
 
-- [ ] **Step 3: Implement the fixed Node bridge and Python client**
+- [x] **Step 3: Implement the fixed Node bridge and Python client**
 
 `comps_agent/mcp_bridge.js`:
 
@@ -218,7 +218,7 @@ class MCPClient:
 
 Implement `status()`, `list_tools()`, and `call_tool()` as thin `_run()` wrappers.
 
-- [ ] **Step 4: Run tests and the live status check**
+- [x] **Step 4: Run tests and the live status check**
 
 Run:
 
@@ -230,7 +230,7 @@ node --check comps_agent/mcp_bridge.js
 
 Expected: unit tests pass; live command prints `10`.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add comps_agent/mcp_bridge.js comps_agent/mcp_client.py tests/test_mcp_client.py
@@ -252,7 +252,7 @@ git commit -m "feat: add MCP client bridge"
   - `parse_quantity(value: str | int | float | None) -> float | None`
   - `parse_percent(value) -> float | None`
 
-- [ ] **Step 1: Write failing parser tests**
+- [x] **Step 1: Write failing parser tests**
 
 ```python
 import unittest
@@ -277,7 +277,7 @@ class McpParserTests(unittest.TestCase):
         self.assertEqual(parse_percent("48.6819%"), 0.486819)
 ```
 
-- [ ] **Step 2: Run the failing tests**
+- [x] **Step 2: Run the failing tests**
 
 ```bash
 .venv/bin/python -m unittest tests.test_mcp_parser -v
@@ -285,7 +285,7 @@ class McpParserTests(unittest.TestCase):
 
 Expected: import failure.
 
-- [ ] **Step 3: Implement deterministic parsing**
+- [x] **Step 3: Implement deterministic parsing**
 
 ```python
 _UNITS = {
@@ -313,7 +313,7 @@ def parse_quantity(value):
 
 Implement table parsing by grouping consecutive lines beginning with `|`, splitting cells, and keying each row by its header. Preserve all tables because one MCP answer can contain duplicate or mixed-column tables.
 
-- [ ] **Step 4: Run tests**
+- [x] **Step 4: Run tests**
 
 ```bash
 .venv/bin/python -m unittest tests.test_mcp_parser -v
@@ -321,7 +321,7 @@ Implement table parsing by grouping consecutive lines beginning with `|`, splitt
 
 Expected: all parser tests pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add comps_agent/mcp_parser.py tests/test_mcp_parser.py
@@ -344,7 +344,7 @@ git commit -m "feat: parse MCP financial responses"
   - `register_mcp_tools(client) -> int`
   - `agent_tool_names() -> list[str]`
 
-- [ ] **Step 1: Write failing registration tests**
+- [x] **Step 1: Write failing registration tests**
 
 ```python
 import unittest
@@ -379,7 +379,7 @@ class McpToolsTests(unittest.TestCase):
         self.assertTrue(out["ok"])
 ```
 
-- [ ] **Step 2: Run it and verify failure**
+- [x] **Step 2: Run it and verify failure**
 
 ```bash
 .venv/bin/python -m unittest tests.test_mcp_tools -v
@@ -387,7 +387,7 @@ class McpToolsTests(unittest.TestCase):
 
 Expected: import failure.
 
-- [ ] **Step 3: Implement dynamic registration and Agent allowlist**
+- [x] **Step 3: Implement dynamic registration and Agent allowlist**
 
 Register each returned MCP tool with:
 
@@ -417,7 +417,7 @@ AGENT_LOCAL_TOOLS = {
 }
 ```
 
-- [ ] **Step 4: Run registry tests and inspect live count**
+- [x] **Step 4: Run registry tests and inspect live count**
 
 ```bash
 .venv/bin/python -m unittest tests.test_mcp_tools -v
@@ -426,7 +426,7 @@ AGENT_LOCAL_TOOLS = {
 
 Expected: tests pass and live registration prints `38`.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add comps_agent/mcp_tools.py comps_agent/tools.py tests/test_mcp_tools.py
@@ -450,7 +450,7 @@ git commit -m "feat: register MCP tools"
   - `AgentSession.append_event(kind, summary, **fields)`
   - `AgentSession.save_artifact(namespace, call_id, payload) -> Path`
 
-- [ ] **Step 1: Write failing session tests**
+- [x] **Step 1: Write failing session tests**
 
 ```python
 import tempfile
@@ -480,7 +480,7 @@ class AgentSessionTests(unittest.TestCase):
                 store.load("../../secret")
 ```
 
-- [ ] **Step 2: Run the failing tests**
+- [x] **Step 2: Run the failing tests**
 
 ```bash
 .venv/bin/python -m unittest tests.test_agent_session -v
@@ -488,7 +488,7 @@ class AgentSessionTests(unittest.TestCase):
 
 Expected: import failure.
 
-- [ ] **Step 3: Implement atomic JSON/JSONL persistence**
+- [x] **Step 3: Implement atomic JSON/JSONL persistence**
 
 Use 12 lowercase hex characters for IDs:
 
@@ -500,7 +500,7 @@ SESSION_ID = re.compile(r"^[a-f0-9]{12}$")
 
 Never serialize environment variables or `mcp_config.json`.
 
-- [ ] **Step 4: Run tests**
+- [x] **Step 4: Run tests**
 
 ```bash
 .venv/bin/python -m unittest tests.test_agent_session -v
@@ -508,7 +508,7 @@ Never serialize environment variables or `mcp_config.json`.
 
 Expected: all session tests pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add comps_agent/agent_session.py tests/test_agent_session.py
@@ -529,7 +529,7 @@ git commit -m "feat: persist agent sessions"
 - The response is an OpenAI-compatible assistant message containing either `content` or `tool_calls`.
 - Existing `_chat()` remains unchanged in behavior.
 
-- [ ] **Step 1: Write failing request/response tests**
+- [x] **Step 1: Write failing request/response tests**
 
 ```python
 import json
@@ -592,7 +592,7 @@ class LlmToolCallTests(unittest.TestCase):
         self.assertIn("tool_calls", message)
 ```
 
-- [ ] **Step 2: Run test and verify failure**
+- [x] **Step 2: Run test and verify failure**
 
 ```bash
 .venv/bin/python -m unittest tests.test_llm_tool_calls -v
@@ -600,7 +600,7 @@ class LlmToolCallTests(unittest.TestCase):
 
 Expected: `chat_with_tools` missing.
 
-- [ ] **Step 3: Refactor the HTTP request without changing `_chat()` behavior**
+- [x] **Step 3: Refactor the HTTP request without changing `_chat()` behavior**
 
 Add a private helper that builds the same payload as `_chat()` and returns the first `message` object. Add `tools` and `tool_choice="auto"` only when tools are supplied.
 
@@ -620,7 +620,7 @@ only because `scope="internal"`; the scope may be retained for audit and display
 but it does not trigger an automatic termination in the Agent path. Existing
 legacy callers of `_chat()` may keep their current deployment configuration.
 
-- [ ] **Step 4: Run the new test and existing LLM boundary tests**
+- [x] **Step 4: Run the new test and existing LLM boundary tests**
 
 ```bash
 .venv/bin/python -m unittest tests.test_llm_tool_calls tests.test_llm_boundary -v
@@ -628,7 +628,7 @@ legacy callers of `_chat()` may keep their current deployment configuration.
 
 Expected: all tests pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add comps_agent/llm.py tests/test_llm_tool_calls.py
@@ -653,7 +653,7 @@ git commit -m "feat: support model tool calls"
   - `AgentRuntime(session, chat_fn, event_fn=None, max_calls=8, result_limit=12000)`
   - `AgentRuntime.run(user_message: str) -> dict`
 
-- [ ] **Step 1: Write failing loop tests**
+- [x] **Step 1: Write failing loop tests**
 
 ```python
 import unittest
@@ -712,7 +712,7 @@ class AgentRuntimeTests(unittest.TestCase):
 
 The test setup must register a test-only `echo` tool and restore the registry in `tearDown`.
 
-- [ ] **Step 2: Run tests and verify failure**
+- [x] **Step 2: Run tests and verify failure**
 
 ```bash
 .venv/bin/python -m unittest tests.test_agent_runtime -v
@@ -720,7 +720,7 @@ The test setup must register a test-only `echo` tool and restore the registry in
 
 Expected: import failure.
 
-- [ ] **Step 3: Implement the loop and context handling**
+- [x] **Step 3: Implement the loop and context handling**
 
 The loop appends exact protocol messages:
 
@@ -751,7 +751,7 @@ For each call:
 When the model returns no `tool_calls`, append and return the final assistant answer.
 When the limit is reached, make one final `chat_fn` call without tools requesting a grounded summary.
 
-- [ ] **Step 4: Run runtime and tool tests**
+- [x] **Step 4: Run runtime and tool tests**
 
 ```bash
 .venv/bin/python -m unittest tests.test_agent_runtime tests.test_mcp_tools -v
@@ -759,7 +759,7 @@ When the limit is reached, make one final `chat_fn` call without tools requestin
 
 Expected: all tests pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add comps_agent/agent_runtime.py tests/test_agent_runtime.py
@@ -786,7 +786,7 @@ git commit -m "feat: add bounded agent runtime"
 - Snapshot output contains `code`, `name`, `currency`, `period`, `trade_date`,
   `flow`, `balance`, `market`, `industry`, and `sources`.
 
-- [ ] **Step 1: Write failing adapter tests with canned MCP output**
+- [x] **Step 1: Write failing adapter tests with canned MCP output**
 
 ```python
 import unittest
@@ -818,7 +818,7 @@ class McpFinanceTests(unittest.TestCase):
         self.assertAlmostEqual(row["营业收入（单位：元）"], 2_645_650_000.0)
 ```
 
-- [ ] **Step 2: Run test and verify failure**
+- [x] **Step 2: Run test and verify failure**
 
 ```bash
 .venv/bin/python -m unittest tests.test_mcp_finance -v
@@ -826,7 +826,7 @@ class McpFinanceTests(unittest.TestCase):
 
 Expected: import failure.
 
-- [ ] **Step 3: Implement MCP query templates and normalization**
+- [x] **Step 3: Implement MCP query templates and normalization**
 
 Limited to five companies per MCP stock call. Query templates:
 
@@ -846,7 +846,7 @@ Chunk requests into groups of at most five MCP subjects. Record every raw respon
 
 For HK/US companies, use `global_stock_financial`, `global_stock_profile`, and `global_stock_quotes` with the same normalized output schema.
 
-- [ ] **Step 4: Run adapter tests**
+- [x] **Step 4: Run adapter tests**
 
 ```bash
 .venv/bin/python -m unittest tests.test_mcp_finance -v
@@ -854,7 +854,7 @@ For HK/US companies, use `global_stock_financial`, `global_stock_profile`, and `
 
 Expected: canned-output and missing-field tests pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add comps_agent/mcp_finance.py tests/test_mcp_finance.py
@@ -878,7 +878,7 @@ git commit -m "feat: normalize MCP financial snapshots"
 - `build_comps_dataset()` returns rows with market cap, EV, margins, growth,
   multiples, financial-sector exclusions, and explicit missing fields.
 
-- [ ] **Step 1: Write failing formula tests**
+- [x] **Step 1: Write failing formula tests**
 
 ```python
 import unittest
@@ -900,7 +900,7 @@ class FinanceMathTests(unittest.TestCase):
         self.assertIsNone(value)
 ```
 
-- [ ] **Step 2: Run tests and verify failure**
+- [x] **Step 2: Run tests and verify failure**
 
 ```bash
 .venv/bin/python -m unittest tests.test_finance_math -v
@@ -908,7 +908,7 @@ class FinanceMathTests(unittest.TestCase):
 
 Expected: import failure.
 
-- [ ] **Step 3: Implement deterministic calculations**
+- [x] **Step 3: Implement deterministic calculations**
 
 Reuse validated formulas from the current calculation modules where possible:
 
@@ -927,7 +927,7 @@ Implement currency conversion only when a dated FX record exists. If FX is missi
 
 Do not duplicate financial-sector logic. Reuse `models.classify_financial()` and `metrics` helpers.
 
-- [ ] **Step 4: Run calculation and existing metric tests**
+- [x] **Step 4: Run calculation and existing metric tests**
 
 ```bash
 .venv/bin/python -m unittest tests.test_finance_math tests.test_financial_exclusion -v
@@ -935,7 +935,7 @@ Do not duplicate financial-sector logic. Reuse `models.classify_financial()` and
 
 Expected: all tests pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add comps_agent/finance_math.py tests/test_finance_math.py
@@ -962,7 +962,7 @@ git commit -m "feat: add deterministic comps calculations"
   - `ReportService.export(report_md: str, formats: tuple[str, ...]) -> dict`
   - registered tools named `generate_comps_report` and `query_comps_result`
 
-- [ ] **Step 1: Write failing report service tests**
+- [x] **Step 1: Write failing report service tests**
 
 ```python
 import tempfile
@@ -1002,7 +1002,7 @@ class AgentServiceTests(unittest.TestCase):
             self.assertTrue(Path(exported["docx"]).is_file())
 ```
 
-- [ ] **Step 2: Run report tests and verify failure**
+- [x] **Step 2: Run report tests and verify failure**
 
 ```bash
 .venv/bin/python -m unittest tests.test_agent_service -v
@@ -1010,7 +1010,7 @@ class AgentServiceTests(unittest.TestCase):
 
 Expected: import failure.
 
-- [ ] **Step 3: Implement report orchestration**
+- [x] **Step 3: Implement report orchestration**
 
 The report service must:
 
@@ -1051,7 +1051,7 @@ Tool(
 )
 ```
 
-- [ ] **Step 4: Run service and report tests**
+- [x] **Step 4: Run service and report tests**
 
 ```bash
 .venv/bin/python -m unittest tests.test_agent_service tests.test_mcp_finance tests.test_finance_math -v
@@ -1059,7 +1059,7 @@ Tool(
 
 Expected: equivalent-value report fixture produces a Markdown and DOCX file.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add comps_agent/agent_service.py comps_agent/tools.py tests/test_agent_service.py
@@ -1083,7 +1083,7 @@ git commit -m "feat: add MCP research report tool"
 - Uses the existing web token/session authentication.
 - Agent jobs run in a background thread and reuse the current thread-safe server.
 
-- [ ] **Step 1: Write failing endpoint tests**
+- [x] **Step 1: Write failing endpoint tests**
 
 ```python
 import unittest
@@ -1101,7 +1101,7 @@ class AgentApiTests(unittest.TestCase):
         })["message"], "查同花顺")
 ```
 
-- [ ] **Step 2: Run endpoint tests and verify failure**
+- [x] **Step 2: Run endpoint tests and verify failure**
 
 ```bash
 .venv/bin/python -m unittest tests.test_agent_api -v
@@ -1109,7 +1109,7 @@ class AgentApiTests(unittest.TestCase):
 
 Expected: import failure.
 
-- [ ] **Step 3: Implement handlers and routing**
+- [x] **Step 3: Implement handlers and routing**
 
 Add `AgentJobStore` with:
 
@@ -1130,7 +1130,7 @@ Use `tools.set_caller(sid)` inside the worker thread.
 
 Do not expose MCP credentials, environment values, or the absolute Skill config path in API responses.
 
-- [ ] **Step 4: Run endpoint and server tests**
+- [x] **Step 4: Run endpoint and server tests**
 
 ```bash
 .venv/bin/python -m unittest tests.test_agent_api -v
@@ -1139,7 +1139,7 @@ Do not expose MCP credentials, environment values, or the absolute Skill config 
 
 Expected: tests pass and compilation exits 0.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add comps_agent/gui.py tests/test_agent_api.py
@@ -1159,7 +1159,7 @@ git commit -m "feat: add agent web APIs"
 - Uses Task 10 endpoints.
 - Displays messages, events, artifacts, report links, and session history.
 
-- [ ] **Step 1: Write a failing static UI test**
+- [x] **Step 1: Write a failing static UI test**
 
 ```javascript
 import assert from "node:assert/strict";
@@ -1172,7 +1172,7 @@ assert.match(html, /\/api\/agent\/chat/);
 assert.match(html, /\/api\/agent\/sessions/);
 ```
 
-- [ ] **Step 2: Run the test and verify failure**
+- [x] **Step 2: Run the test and verify failure**
 
 ```bash
 node tests/test_agent_ui.mjs
@@ -1180,7 +1180,7 @@ node tests/test_agent_ui.mjs
 
 Expected: assertion failure because the Agent tab does not exist.
 
-- [ ] **Step 3: Implement the workspace**
+- [x] **Step 3: Implement the workspace**
 
 Add a chat layout with:
 
@@ -1202,7 +1202,7 @@ On submit:
 
 Update the view switch list, subtitles, hash routing, and initialization.
 
-- [ ] **Step 4: Run static and UI tests**
+- [x] **Step 4: Run static and UI tests**
 
 ```bash
 node tests/test_agent_ui.mjs
@@ -1211,7 +1211,7 @@ node tests/test_agent_ui.mjs
 
 Expected: both pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add comps_agent/webui/index.html tests/test_agent_ui.mjs
@@ -1241,7 +1241,7 @@ git commit -m "feat: add financial research agent workspace"
 - Consumes: Task 9 `generate_comps_report`.
 - Produces: no production references to HTTP iFinD, Tencent, SEC/Nasdaq, or public web search.
 
-- [ ] **Step 1: Write failing source-boundary tests**
+- [x] **Step 1: Write failing source-boundary tests**
 
 ```python
 import pathlib
@@ -1261,7 +1261,7 @@ class SourceBoundaryTests(unittest.TestCase):
                                   "us_fundamentals", "web_search", "fx_rate"})
 ```
 
-- [ ] **Step 2: Run the test and verify failure**
+- [x] **Step 2: Run the test and verify failure**
 
 ```bash
 .venv/bin/python -m unittest tests.test_source_boundary -v
@@ -1269,7 +1269,7 @@ class SourceBoundaryTests(unittest.TestCase):
 
 Expected: failure because the legacy files and tools still exist.
 
-- [ ] **Step 3: Remove legacy imports and routes**
+- [x] **Step 3: Remove legacy imports and routes**
 
 Rewrite `agent.py` report mode to call `ReportService.generate()`.
 Remove legacy tool registrations from `tools.py`.
@@ -1277,7 +1277,7 @@ Replace `plan._finalise()` SEC ticker lookup with MCP symbol-confirmation handle
 Update data-quality strings and report footnotes to say `同花顺 MCP`.
 Remove the old data-source tests and replace their coverage with Tasks 7-9.
 
-- [ ] **Step 4: Run full verification**
+- [x] **Step 4: Run full verification**
 
 ```bash
 rg -n "westock|腾讯自选股|ifind_|sec_fundamentals|nasdaq_price|web_search|DuckDuckGo" comps_agent agent.py || true
@@ -1291,7 +1291,7 @@ Expected:
 - all Python tests pass;
 - Node UI test passes.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add agent.py comps_agent README.md ROADMAP.md tests
@@ -1310,7 +1310,7 @@ git commit -m "refactor: make MCP the only market data source"
 - Consumes: live MCP client and Agent service.
 - Produces: a manually run smoke script that consumes a small, documented amount of MCP quota.
 
-- [ ] **Step 1: Write the smoke test skeleton**
+- [x] **Step 1: Write the smoke test skeleton**
 
 ```python
 from comps_agent.agent_service import ReportService
@@ -1333,7 +1333,7 @@ def main():
     print(result)
 ```
 
-- [ ] **Step 2: Run the smoke test and inspect every output**
+- [x] **Step 2: Run the smoke test and inspect every output**
 
 ```bash
 .venv/bin/python tests/agent_live_smoke.py
@@ -1347,7 +1347,7 @@ Expected:
 - missing values are explicit;
 - report and DOCX are readable.
 
-- [ ] **Step 3: Add operational documentation**
+- [x] **Step 3: Add operational documentation**
 
 Document:
 
@@ -1360,7 +1360,7 @@ Document:
 - how to run offline and live tests;
 - the 8-call Agent limit.
 
-- [ ] **Step 4: Run final regression suite**
+- [x] **Step 4: Run final regression suite**
 
 ```bash
 .venv/bin/python -m unittest discover -s tests -t . -v
@@ -1369,7 +1369,7 @@ node tests/test_agent_ui.mjs
 
 Expected: all offline tests and the UI test pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add tests/agent_live_smoke.py README.md
