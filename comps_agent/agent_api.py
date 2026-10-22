@@ -8,6 +8,8 @@ import time
 import re
 import html
 import hashlib
+import base64
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import quote
@@ -26,6 +28,8 @@ from .plan import parse as parse_plan
 _PEER_REPORT_INTENT = re.compile(
     r"同行分析|同业分析|可比公司分析|同行比较|可比公司报告|竞品分析|竞争格局分析"
 )
+_MARKDOWN_IMAGE = re.compile(r"!\[[^\]]*\]\(([^)]+)\)")
+LEGACY_CHART_ROOT = Path(__file__).resolve().parent.parent / "charts"
 
 
 def agent_chat_payload(payload: dict) -> dict:
@@ -97,6 +101,7 @@ class AgentApiService:
 
     def get_session(self, session_id: str, owner: str) -> dict:
         session = self.sessions.load(session_id, owner=owner)
+        self._materialize_legacy_charts(session)
         summary = session.summary()
         messages = [
             self._message_view(item, session) for item in session.messages
@@ -248,6 +253,7 @@ class AgentApiService:
         attachments=None,
     ) -> dict:
         tools.set_caller(session.id)
+        tools.set_artifact_root(session.directory)
         client = MCPClient()
         register_mcp_tools(client)
         report_service = ReportService(MCPFinanceService(client), session)
@@ -292,6 +298,7 @@ class AgentApiService:
             )
         finally:
             set_report_service(None)
+            tools.set_artifact_root(None)
 
     @classmethod
     def _message_view(cls, item: dict, session) -> dict:
@@ -314,6 +321,19 @@ class AgentApiService:
                     f'alt="{html.escape(alt, quote=True)}">'
                 )
             target = (base_dir / src).resolve()
+            if target.is_file() and target.suffix.lower() == ".svg":
+                raw = target.read_bytes()
+                lowered = raw.lower()
+                if (
+                    len(raw) <= 2 * 1024 * 1024
+                    and b"<script" not in lowered
+                    and b"foreignobject" not in lowered
+                ):
+                    encoded = base64.b64encode(raw).decode("ascii")
+                    return (
+                        f'<img src="data:image/svg+xml;base64,{encoded}" '
+                        f'alt="{html.escape(alt, quote=True)}">'
+                    )
             try:
                 relative = target.relative_to(session.directory.resolve())
             except ValueError:
@@ -327,6 +347,30 @@ class AgentApiService:
                 f'alt="{html.escape(alt, quote=True)}">'
             )
         return resolve
+
+    @staticmethod
+    def _materialize_legacy_charts(session) -> None:
+        """Copy charts referenced by old answers from the former root folder."""
+
+        target_root = session.directory / "reports" / "charts"
+        for message in session.messages:
+            if message.get("role") != "assistant":
+                continue
+            for match in _MARKDOWN_IMAGE.finditer(str(message.get("content") or "")):
+                source = match.group(1).strip().split(maxsplit=1)[0].strip("<>")
+                if not source.startswith("charts/"):
+                    continue
+                relative = Path(source)
+                if len(relative.parts) != 2:
+                    continue
+                name = relative.parts[1]
+                if name in {"", ".", ".."} or Path(name).name != name:
+                    continue
+                legacy = LEGACY_CHART_ROOT / name
+                target = target_root / name
+                if legacy.is_file() and not target.exists():
+                    target_root.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(legacy, target)
 
     @staticmethod
     def _artifacts(directory: Path) -> list[dict]:
@@ -352,11 +396,17 @@ class AgentApiService:
         for item in artifacts:
             path = str(item.get("path") or "")
             if (
-                path == "reports/report.md"
-                or path.startswith("reports/charts/")
-                or path.endswith("-tables.json")
-                or path.endswith("-structure.json")
-                or path.endswith((".docx", ".pdf"))
+                not path.startswith("uploads/")
+                and (
+                    path == "reports/report.md"
+                    or path.startswith("reports/charts/")
+                    or path.endswith("-tables.json")
+                    or path.endswith("-structure.json")
+                    or (
+                        path.startswith("reports/")
+                        and path.endswith((".docx", ".pdf"))
+                    )
+                )
             ):
                 label = Path(path).name
                 if path == "reports/report.md":

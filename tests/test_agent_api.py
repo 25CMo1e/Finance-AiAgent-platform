@@ -4,6 +4,7 @@ import unittest
 import json
 import threading
 import http.cookiejar
+import urllib.error
 import urllib.request
 import base64
 from pathlib import Path
@@ -240,10 +241,14 @@ class AgentApiTests(unittest.TestCase):
         chart.parent.mkdir(parents=True)
         report.write_text("# 报告", encoding="utf-8")
         chart.write_text("<svg></svg>", encoding="utf-8")
+        upload = session.directory / "uploads" / "用户附件.docx"
+        upload.parent.mkdir(parents=True)
+        upload.write_bytes(b"x")
         loaded = self.service.get_session(session.id, owner="browser-a")
         artifacts = loaded["messages"][-1]["artifacts"]
         self.assertTrue(any(item["path"] == "reports/report.md" for item in artifacts))
         self.assertTrue(any(item["path"].endswith("valuation.svg") for item in artifacts))
+        self.assertFalse(any(item["path"].startswith("uploads/") for item in artifacts))
 
     def test_report_artifact_render_rejects_traversal(self):
         session = self.service.sessions.create(owner="browser-a")
@@ -252,7 +257,7 @@ class AgentApiTests(unittest.TestCase):
                 session.id, "../session.json", owner="browser-a"
             )
 
-    def test_chart_images_resolve_to_session_artifact_urls(self):
+    def test_chart_images_embed_as_data_uri(self):
         session = self.service.sessions.create(owner="browser-a")
         chart = session.directory / "reports" / "charts" / "valuation.svg"
         chart.parent.mkdir(parents=True)
@@ -268,20 +273,58 @@ class AgentApiTests(unittest.TestCase):
         html = self.service.render_artifact(
             session.id, "reports/report.md", owner="browser-a"
         )
-        expected = (
-            f"/api/agent/sessions/{session.id}/files/reports/charts/valuation.svg"
-        )
-        self.assertIn(expected, html)
+        self.assertIn("data:image/svg+xml;base64,", html)
 
         session.append_message("assistant", "![估值图](charts/valuation.svg)")
         loaded = self.service.get_session(session.id, owner="browser-a")
-        self.assertIn(expected, loaded["messages"][0]["content_html"])
+        self.assertIn(
+            "data:image/svg+xml;base64,",
+            loaded["messages"][0]["content_html"],
+        )
+
+    def test_make_chart_writes_under_session_artifact_root(self):
+        session = self.service.sessions.create(owner="browser-a")
+        tools.set_artifact_root(session.directory)
+        try:
+            out = tools.call(
+                "make_chart",
+                kind="bar",
+                categories=["A", "B"],
+                series=[{"name": "值", "values": [1, 2]}],
+                out_path="charts/session_chart.svg",
+                title="会话图表",
+            )
+        finally:
+            tools.set_artifact_root(None)
+        self.assertTrue(out["ok"], out)
+        self.assertTrue(
+            (session.directory / "reports" / "charts" / "session_chart.svg").is_file()
+        )
+
+    def test_legacy_root_chart_is_materialized_into_session(self):
+        legacy_root = Path(self.tmp.name) / "legacy-charts"
+        legacy_root.mkdir()
+        (legacy_root / "legacy.svg").write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+            encoding="utf-8",
+        )
+        session = self.service.sessions.create(owner="browser-a")
+        session.append_message(
+            "assistant",
+            "![旧图](charts/legacy.svg)",
+        )
+        with mock.patch("comps_agent.agent_api.LEGACY_CHART_ROOT", legacy_root):
+            loaded = self.service.get_session(session.id, owner="browser-a")
+        self.assertTrue(
+            (session.directory / "reports" / "charts" / "legacy.svg").is_file()
+        )
+        self.assertIn("data:image/svg+xml;base64,", loaded["messages"][0]["content_html"])
 
     def test_http_routes_create_session_and_start_chat(self):
         httpd = build_server(
             "127.0.0.1",
             0,
-            runs_dir=Path(self.tmp.name) / "runs",
+            session_root=Path(self.tmp.name) / "sessions",
             token="",
             agent_service=self.service,
         )
@@ -352,6 +395,16 @@ class AgentApiTests(unittest.TestCase):
                 + f"/api/agent/sessions/{session_id}/files/reports/charts/valuation.svg"
             ) as resp:
                 self.assertEqual(resp.headers.get_content_type(), "image/svg+xml")
+
+            legacy = urllib.request.Request(
+                base + "/api/run",
+                data=b"{}",
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with self.assertRaises(urllib.error.HTTPError) as raised:
+                opener.open(legacy)
+            self.assertEqual(raised.exception.code, 404)
         finally:
             httpd.shutdown()
             httpd.server_close()

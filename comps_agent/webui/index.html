@@ -46,18 +46,14 @@
   .badge.off{color:var(--muted)}
 
   main{
-    display:grid; grid-template-columns:388px minmax(0,1fr); gap:18px;
-    padding:18px 22px 40px; align-items:start; max-width:1680px; margin:0 auto;
+    display:block; padding:18px 22px 40px;
+    max-width:1680px; margin:0 auto;
   }
-  @media (max-width:1080px){ main{grid-template-columns:1fr} }
 
   .panel{
     background:var(--panel); border:1px solid var(--line); border-radius:var(--radius);
     box-shadow:var(--shadow); padding:16px;
   }
-  .left-col{position:sticky; top:74px; display:flex; flex-direction:column; gap:14px}
-  @media (max-width:1080px){ .left-col{position:static} }
-
   .panel h2{font-size:13px;margin:0 0 10px;font-weight:650;letter-spacing:.3px;color:var(--muted);text-transform:none}
   textarea{
     width:100%; min-height:132px; resize:vertical; padding:11px 12px; font:inherit; line-height:1.6;
@@ -65,14 +61,6 @@
   }
   textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
   textarea::placeholder{color:var(--muted);opacity:.8}
-  .chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 2px}
-  .chip{
-    font-size:12px;padding:4px 9px;border-radius:999px;border:1px solid var(--line);background:transparent;
-    color:var(--muted);cursor:pointer
-  }
-  .chip:hover{border-color:var(--accent);color:var(--accent)}
-
-  .mats{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
   .mat-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:8px}
   .mat-head > span:first-child{font-weight:550}
   .mat-head .muted{font-size:11.5px;text-align:right}
@@ -85,6 +73,8 @@
   .dropzone input{display:none}
   .dz-title{font-size:12.5px;font-weight:600}
   .dz-sub{font-size:11px;color:var(--muted)}
+  .kb-folder-row{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:11.5px;color:var(--muted)}
+  .kb-folder-row button{padding:5px 10px;font-size:12px}
   .mat-list{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:5px}
   .mat-list li{display:flex;align-items:center;gap:8px;font-size:12px;border:1px solid var(--line);
     border-radius:8px;padding:5px 9px}
@@ -93,21 +83,7 @@
   .mat-list .rm{border:none;background:none;color:var(--muted);cursor:pointer;padding:0 2px;font-size:15px;line-height:1}
   .mat-list .rm:hover{color:var(--err)}
 
-  .opts{display:flex;flex-direction:column;gap:10px;margin:14px 0 4px;padding-top:12px;border-top:1px solid var(--line)}
-  .opt{display:flex;gap:10px;align-items:flex-start;cursor:pointer}
-  .opt input{margin-top:3px;accent-color:var(--accent);width:15px;height:15px;flex:0 0 auto}
-  .opt .t{font-weight:550}
-  .opt .d{font-size:12px;color:var(--muted)}
-  .opt code{font-size:11px;background:var(--code);padding:1px 4px;border-radius:4px}
-
   .actions{display:flex;gap:8px;margin-top:14px}
-  /* 上传进度：让「卡住」和「在上传」一眼可区分 */
-  .upbar{height:6px;border-radius:999px;background:var(--accent-soft);margin-top:12px;overflow:hidden}
-  .upbar[hidden]{display:none}
-  .upbar > i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s ease}
-  .upnote{margin-top:6px;font-size:11.5px;color:var(--muted)}
-  .upnote[hidden]{display:none}
-  .upnote.err{color:var(--err)}
   button{
     font:inherit;font-weight:600;border-radius:9px;border:1px solid var(--line);background:var(--panel);
     color:var(--ink);padding:9px 14px;cursor:pointer;display:inline-flex;align-items:center;gap:7px;
@@ -122,16 +98,6 @@
     width:13px;height:13px;border-radius:50%;border:2px solid rgba(255,255,255,.45);
     border-top-color:#fff;animation:spin .7s linear infinite
   }
-  .spinner.dark{
-    width:18px;height:18px;border-width:3px;flex:0 0 auto;
-    border-color:color-mix(in srgb,var(--accent) 25%,transparent);border-top-color:var(--accent)
-  }
-  .running-card{
-    display:flex;gap:14px;align-items:flex-start;padding:26px 24px;border:1px dashed var(--line);
-    border-radius:10px;background:color-mix(in srgb,var(--accent-soft) 55%,transparent)
-  }
-  .running-card .big{font-size:15px;font-weight:650;margin-bottom:6px}
-  .running-card .muted{margin-top:2px}
   @keyframes spin{to{transform:rotate(360deg)}}
 
   .log{
@@ -142,86 +108,15 @@
   .log .l-err{color:var(--err)}
   .log .l-ok{color:var(--ok)}
 
-  .history{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;max-height:230px;overflow:auto}
-  .history li{
-    padding:8px 10px;border:1px solid var(--line);border-radius:9px;cursor:pointer;font-size:12.5px
-  }
-  .history li:hover{border-color:var(--accent)}
-  .history li.active{border-color:var(--accent);background:var(--accent-soft)}
-  .history .meta{color:var(--muted);font-size:11.5px;display:flex;gap:6px;align-items:center;margin-top:2px}
-  .dot{width:7px;height:7px;border-radius:50%;background:var(--muted);flex:0 0 auto}
-  .dot.done{background:var(--ok)} .dot.running{background:var(--warn)} .dot.error{background:var(--err)}
   .muted{color:var(--muted)}
-
-  .report-col{display:flex;flex-direction:column;gap:12px;min-width:0}
-  .toolbar{
-    display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--panel);
-    border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;box-shadow:var(--shadow)
-  }
-  .toolbar .title{font-weight:650;margin-right:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .toolbar button{padding:6px 11px;font-size:12.5px}
-
-  .plan-bar{
-    display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;background:var(--panel);
-    border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:var(--radius);
-    padding:9px 14px;box-shadow:var(--shadow);font-size:12.5px
-  }
-  .plan-bar .k{font-weight:650;color:var(--accent)}
-  .plan-bar .warn{color:var(--warn)}
-  .toc{
-    background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:10px 14px;
-    box-shadow:var(--shadow);display:none
-  }
-  .toc.show{display:block}
-  .toc h3{margin:0 0 6px;font-size:12px;color:var(--muted);font-weight:650}
-  .toc ol{margin:0;padding-left:18px;columns:2;column-gap:24px}
-  @media (max-width:720px){ .toc ol{columns:1} }
-  .toc li{font-size:12.5px;margin:2px 0}
-  .toc a{text-decoration:none;color:var(--ink)}
-  .toc a:hover{color:var(--accent)}
-
-  .report{
-    background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
-    box-shadow:var(--shadow);padding:34px 40px 46px;min-height:420px;overflow-wrap:break-word
-  }
-  @media (max-width:720px){ .report{padding:20px 18px 30px} }
-  .report .empty{color:var(--muted);text-align:center;padding:80px 10px}
-  .report .empty .big{font-size:15px;color:var(--ink);margin-bottom:6px;font-weight:600}
-  .report h1{font-size:23px;margin:0 0 6px;letter-spacing:-.2px}
-  .report h1 + p{margin-top:0;color:var(--muted);font-size:13.5px;line-height:1.7}
-  .report h1 + p::first-line{color:var(--ink);font-weight:650;font-size:15px}
-  .report h2{font-size:17px;margin:34px 0 12px;padding-bottom:6px;border-bottom:1px solid var(--line)}
-  .report h3{font-size:14.5px;margin:22px 0 8px}
-  .report h4{font-size:13.5px;margin:18px 0 6px;color:var(--muted)}
-  .report p{margin:9px 0}
-  .report ul,.report ol{padding-left:22px;margin:9px 0}
-  .report li{margin:4px 0}
-  .report hr{border:none;border-top:1px solid var(--line);margin:26px 0}
-  .report blockquote{
-    margin:14px 0;padding:11px 16px;border-left:3px solid var(--accent);
-    background:var(--accent-soft);border-radius:0 8px 8px 0
-  }
-  .report blockquote p{margin:0}
-  .report code{background:var(--code);padding:1.5px 5px;border-radius:5px;font-size:12.5px;
-    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-  .report pre{background:var(--code);border:1px solid var(--line);border-radius:10px;padding:12px 14px;overflow:auto}
-  .report pre code{background:none;padding:0}
   .table-wrap{overflow-x:auto;margin:14px 0}
-  .report table{border-collapse:collapse;width:100%;font-size:13px;min-width:520px}
-  .report th,.report td{border:1px solid var(--line);padding:7px 10px;vertical-align:top}
-  .report thead th{background:var(--code);font-weight:650;white-space:nowrap;position:sticky;top:0}
-  .report tbody tr:nth-child(even){background:color-mix(in srgb,var(--code) 45%,transparent)}
-  .report tbody tr.group-row td{background:var(--accent-soft);font-weight:650;color:var(--ink)}
-  .report figure{margin:18px 0;background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px}
-  .report figure svg{width:100%;height:auto;display:block}
-  .report figcaption{font-size:12px;color:#4b5563;text-align:center;margin-top:8px}
   .error-card{
     background:color-mix(in srgb,var(--err) 10%,var(--panel));border:1px solid var(--err);
     color:var(--err);border-radius:10px;padding:12px 14px;white-space:pre-wrap;
     font-family:ui-monospace,Menlo,monospace;font-size:12.5px
   }
 
-  /* ---- 顶层模块切换（同行比较 / 知识库问答） ---- */
+  /* ---- 顶层模块切换 ---- */
   .tabs{display:flex;gap:4px;background:color-mix(in srgb,var(--code) 55%,transparent);
         padding:3px;border-radius:10px;border:1px solid var(--line);flex:0 0 auto}
   .tabs button{
@@ -439,7 +334,7 @@
   .agent-file-chip button{border:none;background:none;padding:0;color:var(--muted);font-size:14px;line-height:1}
   .agent-file-chip button:hover{color:var(--err)}
   .agent-msg-attachments{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
-  .agent-msg-attachments span{border:1px solid var(--line);border-radius:999px;padding:2px 7px;font-size:10.5px;color:var(--muted)}
+  .agent-msg-attachments a{border:1px solid var(--line);border-radius:999px;padding:2px 7px;font-size:10.5px;color:var(--accent);text-decoration:none}
   .agent-msg-files{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
   .agent-msg-files a{border:1px solid var(--line);border-radius:8px;padding:5px 9px;font-size:11.5px;
     text-decoration:none;background:var(--code);color:var(--accent);overflow-wrap:anywhere}
@@ -450,13 +345,6 @@
   .agent-events .completed{border-left-color:var(--ok)}
   .agent-error{color:var(--err);font-size:12px;margin-top:8px}
 
-  @media print{
-    header.topbar,.left-col,.toolbar,.toc{display:none !important}
-    main{display:block;padding:0}
-    .report{border:none;box-shadow:none;padding:0}
-    .report figure{break-inside:avoid}
-    body{background:#fff}
-  }
 </style>
 </head>
 <body>
@@ -465,97 +353,17 @@
     <div class="logo">C</div>
     <div>
       <h1>AI 平台 Demo</h1>
-      <p id="brand-sub">当前场景：可比公司分析 · 网页工作台（零依赖）</p>
+      <p id="brand-sub">当前场景：金融研究 Agent · MCP 数据 + 确定性计算</p>
     </div>
   </div>
   <nav class="tabs" id="tabs" aria-label="模块切换">
-    <button type="button" class="tab active" data-view="comps">同行比较</button>
-    <button type="button" class="tab" data-view="agent">金融研究 Agent</button>
+    <button type="button" class="tab active" data-view="agent">金融研究 Agent</button>
     <button type="button" class="tab" data-view="kb">知识库问答</button>
     <button type="button" class="tab" data-view="ocr">OCR 测试</button>
     <button type="button" class="tab" data-view="desens">文件脱敏</button>
   </nav>
   <div class="badges" id="badges"></div>
 </header>
-
-<main id="view-comps">
-  <div class="left-col">
-    <section class="panel">
-      <h2>需求（一句话）</h2>
-      <textarea id="prompt" placeholder="例如：帮我做一个【目标公司/代码】的可比公司分析，重点关注【赛道或业务】的同业公司，包含 EV/Revenue、EV/Gross Profit、增长率、利润率等关键指标。"></textarea>
-      <div class="chips" id="presets"></div>
-
-      <div class="mats">
-        <div class="mat-head">
-          <span>目标公司材料（可选）</span>
-          <span class="muted">公司介绍 / 业务说明 / 财务摘要</span>
-        </div>
-        <label class="dropzone" id="dropzone" for="files">
-          <input type="file" id="files" multiple
-                 accept=".pdf,.docx,.doc,.txt,.md,.markdown,.csv,.tsv,.xlsx,.pptx,.json,.html,.htm">
-          <span class="dz-title">点击或拖拽文件到此处</span>
-          <span class="dz-sub">支持 PDF / Word / Excel / PPT / 文本 / Markdown / HTML；模型会先解读这些材料，再确定目标公司与可比组</span>
-        </label>
-        <ul class="mat-list" id="mat-list"></ul>
-      </div>
-
-      <div class="opts">
-        <label class="opt">
-          <input type="checkbox" id="opt-llm">
-          <span><span class="t">用 DeepSeek 生成叙述</span><br>
-          <span class="d">只重写结论摘要 / 分析文字 / 综合判断；表格与数字保持不变。未配置 key 时自动退回模板。</span></span>
-        </label>
-        <label class="opt">
-          <input type="checkbox" id="opt-live">
-          <span><span class="t">实时联网数据（默认，按需求自动选同业）</span><br>
-          <span class="d">先解析目标公司与可比组，再通过同花顺 MCP 获取财务、行情和行业数据；缺失字段会明确标空。较慢、需联网。</span></span>
-        </label>
-      </div>
-
-      <div class="actions">
-        <button class="primary" id="run">生成报告</button>
-        <button id="clear" title="清空日志">清空日志</button>
-      </div>
-      <div class="upbar" id="upbar" hidden><i id="upbar-fill"></i></div>
-      <div class="upnote" id="upnote" hidden></div>
-    </section>
-
-    <section class="panel">
-      <h2>运行日志</h2>
-      <div class="log" id="log"><span class="muted">尚未运行。</span></div>
-    </section>
-
-    <section class="panel">
-      <h2 style="display:flex;align-items:center;gap:8px">
-        <span>运行历史</span>
-        <label class="muted" style="margin-left:auto;font-weight:400;font-size:11.5px;cursor:pointer">
-          <input type="checkbox" id="show-all" style="vertical-align:-1px"> 看全部
-        </label>
-      </h2>
-      <ul class="history" id="history"><li class="muted" style="border:none;cursor:default">暂无记录</li></ul>
-    </section>
-  </div>
-
-  <div class="report-col">
-    <div class="toolbar">
-      <span class="title" id="report-title">报告预览</span>
-      <button id="btn-copy" disabled>复制 Markdown</button>
-      <button id="btn-download" disabled>下载 .md</button>
-      <button id="btn-docx" disabled>下载 Word</button>
-      <button id="btn-pdf" disabled>下载 PDF</button>
-      <button id="btn-open" disabled>打开输出目录</button>
-      <button id="btn-print" disabled>打印 / PDF</button>
-    </div>
-    <div class="plan-bar" id="plan-bar" hidden></div>
-    <div class="toc" id="toc"><h3>目录</h3><ol id="toc-list"></ol></div>
-    <article class="report" id="report">
-      <div class="empty">
-        <div class="big">左侧输入需求，点「生成报告」</div>
-        <div>输出：Markdown 可比公司分析报告 + 估值倍数表 + 内联图表（倍数对比 / 盈利质量拆解 / 增长-估值定位）</div>
-      </div>
-    </article>
-  </div>
-</main>
 
 <main id="view-agent" hidden>
   <div class="agent-cols">
@@ -621,11 +429,15 @@
           <span>支持 PDF / Word / Excel / PPT / 文本 / Markdown / CSV / HTML</span>
         </div>
         <label class="dropzone" id="kb-dropzone" for="kb-files">
-          <input type="file" id="kb-files" multiple
-                 accept=".pdf,.docx,.doc,.txt,.md,.markdown,.csv,.tsv,.xlsx,.pptx,.json,.html,.htm">
-          <span class="dz-title">点击或拖拽文件到此处</span>
-          <span class="dz-sub">入库后会被解析、切块、建关键词索引与向量；同一文件名再次上传视为更新</span>
+          <input type="file" id="kb-files" multiple>
+          <span class="dz-title">点击或拖拽文件 / 整个文件夹到此处</span>
+          <span class="dz-sub">所有文件都会尝试解析：图片走 OCR，压缩包自动展开，旧版 Office 自动转换；递归读取所有子文件夹并保留目录层次</span>
         </label>
+        <div class="kb-folder-row">
+          <button type="button" id="kb-folder-pick">选择文件夹</button>
+          <span>支持多层子目录；文件夹名会自动填入项目分类；无法提取文字的文件会标为解析异常</span>
+        </div>
+        <input type="file" id="kb-folder" webkitdirectory directory multiple hidden>
         <ul class="mat-list" id="kb-upload-list"></ul>
         <div class="field" style="margin-top:12px">
           <label for="kb-category">项目分类</label>
@@ -668,23 +480,12 @@
       </div>
 
       <div class="composer">
-        <textarea id="kb-question" placeholder="例如：去年营收是多少？应收账款回款情况有没有恶化？风控意见里对毛利率是怎么写的？（⌘/Ctrl + Enter 发送）"></textarea>
+        <textarea id="kb-question" placeholder="例如：去年营收是多少？应收账款回款情况有没有恶化？风控意见里对毛利率是怎么写的？（Enter 发送，Shift + Enter 换行）"></textarea>
         <div class="row">
-          <label class="opt" style="gap:6px">
-            <input type="checkbox" id="kb-use-llm">
-            <span class="d">用模型生成结论（关掉只返回原文片段）</span>
-          </label>
           <span class="spacer"></span>
           <label class="muted" style="font-size:12px">知识库</label>
           <select id="kb-ask-scope" title="全局搜索 = 在所有分类里检索">
             <option value="">全局搜索（所有知识库）</option>
-          </select>
-          <label class="muted" style="font-size:12px">检索</label>
-          <select id="kb-ask-mode">
-            <option value="auto">自动（混合）</option>
-            <option value="hybrid">混合（BM25+向量）</option>
-            <option value="bm25">仅关键词</option>
-            <option value="vector">仅向量</option>
           </select>
           <label class="muted" style="font-size:12px">条数</label>
           <select id="kb-ask-topk">
@@ -857,18 +658,10 @@
 </main>
 
 <script>
-// 通用提示词模板：把【】里的内容替换成目标公司与赛道即可，不绑定任何行业。
-const PRESETS = [
-  {label:"标准 Comps 模板", text:"对【目标公司/代码】做一份可比公司分析，重点关注【赛道或业务】的同业公司，包含 EV/Revenue、EV/Gross Profit、增长率、利润率等关键指标。"},
-  {label:"增长-估值定位", text:"分析【目标公司】相对同业（【可比公司1、可比公司2、可比公司3】）的估值溢价是否被增速与利润率解释，给出增长调整后倍数（EV/Revenue ÷ 增速）的横向定位。"},
-  {label:"情景估值模板", text:"用可比公司倍数为【目标公司】构建悲观 / 中性 / 乐观三档情景估值区间，说明每档倍数选取依据，并给出相对现价的涨跌幅。"}
-];
-
 const $ = (id) => document.getElementById(id);
-let cfg = null, currentJob = null, pollTimer = null;
-let lastLoad = null, jobActive = false;  // 空闲/忙碌自适应轮询用
-let selectedFiles = [];   // File objects queued as target-company material
-let kbFiles = [];         // 待入库的知识库文件
+let cfg = null;
+let kbFiles = [];         // 待入库的知识库文件：{file, relPath}
+let kbIgnoredPaths = new Set();  // 已跳过的不支持文件（按相对路径去重）
 let kbState = null;       // /api/kb/status 的最新结果
 let kbLoaded = false;     // 知识库页面是否已拉过状态
 let ocrFile = null;       // OCR 测试页选中的文件
@@ -897,10 +690,11 @@ async function api(path, opts){
 }
 
 // 上传专用：fetch 拿不到上传进度，所以用 XHR；再配两道保险，避免「静默卡死」：
-//   ① 连续 60 秒没有任何进展 → 判定上传中断（切网 / 休眠 / 掉线），直接报错；
-//   ② 15 分钟总时长上限 → 极端慢的连接也不会无限等下去。
+//   ① 只在请求体上传阶段计时：连续 60 秒没有任何上传进度 → 判定网络中断；
+//      上传完成后服务端可能 OCR / 切块 / 建向量好几分钟，不能按“上传停滞”中止。
+//   ② 30 分钟总时长上限 → 极端慢的连接也不会无限等下去。
 // 服务端同样有读请求体超时（45 秒无数据即回 408），两边一起兜。
-const UPLOAD_STALL_MS = 60 * 1000, UPLOAD_HARD_MS = 15 * 60 * 1000;
+const UPLOAD_STALL_MS = 60 * 1000, UPLOAD_HARD_MS = 30 * 60 * 1000;
 
 function uploadJson(path, body, {onProgress, onUploaded} = {}){
   return new Promise((resolve, reject)=>{
@@ -908,16 +702,21 @@ function uploadJson(path, body, {onProgress, onUploaded} = {}){
     xhr.open("POST", path);
     xhr.setRequestHeader("Content-Type", "application/json");
     xhr.timeout = UPLOAD_HARD_MS;
-    let lastTick = Date.now(), settled = false;
+    let lastTick = Date.now(), settled = false, uploadDone = false;
     const watch = setInterval(()=>{
-      if(Date.now() - lastTick > UPLOAD_STALL_MS){
+      if(!uploadDone && Date.now() - lastTick > UPLOAD_STALL_MS){
         fail(`上传中断：已有 ${UPLOAD_STALL_MS/1000} 秒没有进展（常见原因是切换网络、电脑休眠或 Wi-Fi 抖动）。请重试；材料较大时建议压缩后再提交。`);
       }
     }, 2000);
-    function done(){ settled = true; clearInterval(watch); }
+    function done(){ settled = true; uploadDone = true; clearInterval(watch); }
     function fail(message){ if(settled) return; done(); try{ xhr.abort(); }catch(e){} reject(new Error(message)); }
     xhr.upload.onprogress = (e)=>{ lastTick = Date.now(); if(onProgress) onProgress(e); };
-    xhr.upload.onload = ()=>{ lastTick = Date.now(); if(onUploaded) onUploaded(); };
+    xhr.upload.onload = ()=>{
+      lastTick = Date.now();
+      uploadDone = true;
+      clearInterval(watch);
+      if(onUploaded) onUploaded();
+    };
     xhr.onload = ()=>{
       if(settled) return;
       let payload = null;
@@ -927,31 +726,9 @@ function uploadJson(path, body, {onProgress, onUploaded} = {}){
       fail(detail || "服务器拒绝了这次提交。");
     };
     xhr.onerror = ()=> fail("网络错误：上传过程中连接被中断。请重试；材料较大时建议压缩后再提交。");
-    xhr.ontimeout = ()=> fail(`上传超时：超过 ${UPLOAD_HARD_MS/60000} 分钟仍未完成。请改用更小的文件，或检查网络后重试。`);
+    xhr.ontimeout = ()=> fail(`处理超时：超过 ${UPLOAD_HARD_MS/60000} 分钟仍未完成。请检查 OCR 服务后重试，或把大文件拆小。`);
     try{ xhr.send(body); }catch(err){ fail("提交失败：" + err.message); }
   });
-}
-
-function showUpload(loaded, total){
-  const bar = $("upbar"), note = $("upnote");
-  if(!bar || !note) return;
-  bar.hidden = false; note.hidden = false; note.classList.remove("err");
-  const pct = total ? Math.min(100, Math.round(loaded / total * 100)) : 0;
-  $("upbar-fill").style.width = pct + "%";
-  note.textContent = `正在上传材料… ${fmtSize(loaded)} / ${fmtSize(total)}（${pct}%）`;
-}
-
-function uploadNote(text, isError){
-  const note = $("upnote");
-  if(!note) return;
-  note.hidden = !text; note.textContent = text || "";
-  note.classList.toggle("err", !!isError);
-}
-
-function hideUpload(){
-  const bar = $("upbar"), note = $("upnote");
-  if(bar){ bar.hidden = true; $("upbar-fill").style.width = "0"; }
-  if(note){ note.hidden = true; note.textContent = ""; note.classList.remove("err"); }
 }
 
 // 口令只在首次进入时需要，之后靠 Cookie。所以加载成功后立刻把地址栏里的
@@ -967,56 +744,12 @@ function stripTokenFromUrl(){
   }catch(e){}
 }
 
-function setLog(lines, tone){
-  const box = $("log");
-  if(!lines.length){ box.innerHTML = '<span class="muted">尚未运行。</span>'; return; }
-  box.innerHTML = lines.map((l)=>{
-    const cls = /^(\[llm\])/.test(l) ? "" : (/出错|error|Traceback/.test(l) ? "l-err" : (/^完成/.test(l) ? "l-ok" : ""));
-    return `<div class="${cls||tone||""}">${escapeHtml(l)}</div>`;
-  }).join("");
-  box.scrollTop = box.scrollHeight;
-}
-
 function escapeHtml(s){ return (s??"").replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 
-function chips(){
-  $("presets").innerHTML = PRESETS.map((p,i)=>`<button class="chip" data-i="${i}">${escapeHtml(p.label)}</button>`).join("");
-  $("presets").querySelectorAll(".chip").forEach(b=>{
-    b.onclick = ()=>{ $("prompt").value = PRESETS[+b.dataset.i].text; };
-  });
-}
-
-// ---- 目标公司材料 ------------------------------------------------
 function fmtSize(n){
   if(n < 1024) return n + " B";
   if(n < 1024*1024) return (n/1024).toFixed(0) + " KB";
   return (n/1024/1024).toFixed(1) + " MB";
-}
-function renderMaterials(){
-  const box = $("mat-list");
-  if(!selectedFiles.length){ box.innerHTML = ""; return; }
-  const total = selectedFiles.reduce((s,f)=>s+f.size, 0);
-  box.innerHTML = selectedFiles.map((f,i)=>`
-    <li><span class="nm" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</span>
-        <span class="sz">${fmtSize(f.size)}</span>
-        <button class="rm" data-i="${i}" title="移除">×</button></li>`).join("")
-    + `<li style="border:none;padding:2px 2px 0;font-size:11px" class="muted">
-         共 ${selectedFiles.length} 个文件 · ${fmtSize(total)}${total > 60*1024*1024 ? "（超过 60MB 上限，请减少文件）" : ""}</li>`;
-  box.querySelectorAll(".rm").forEach(b=>{
-    b.onclick = ()=>{ selectedFiles.splice(+b.dataset.i, 1); renderMaterials(); };
-  });
-}
-function addFiles(fileList){
-  for(const f of fileList){ if(f && f.name) selectedFiles.push(f); }
-  renderMaterials();
-}
-function materialsInit(){
-  $("files").onchange = (e)=>{ addFiles(e.target.files); e.target.value = ""; };
-  const dz = $("dropzone");
-  ["dragenter","dragover"].forEach(ev=>dz.addEventListener(ev, (e)=>{ e.preventDefault(); dz.classList.add("over"); }));
-  ["dragleave","drop"].forEach(ev=>dz.addEventListener(ev, (e)=>{ e.preventDefault(); dz.classList.remove("over"); }));
-  dz.addEventListener("drop", (e)=>{ if(e.dataTransfer && e.dataTransfer.files) addFiles(e.dataTransfer.files); });
-  renderMaterials();
 }
 function fileToB64(file){
   return new Promise((resolve, reject)=>{
@@ -1032,76 +765,33 @@ function fileToB64(file){
     reader.readAsArrayBuffer(file);
   });
 }
-async function collectUploads(){
-  const out = [];
-  for(const f of selectedFiles){ out.push({name: f.name, data: await fileToB64(f)}); }
-  return out;
-}
-
-function renderPlan(plan, materials){
-  const bar = $("plan-bar");
-  const mats = materials || [];
-  if((!plan || !plan.target) && !mats.length){ bar.hidden = true; bar.innerHTML = ""; return; }
-  const peers = plan.peers || [];
-  bar.hidden = false;
-  let body = "";
-  if(mats.length){
-    const shown = mats.slice(0,3).map(escapeHtml).join("、") + (mats.length > 3 ? "…" : "");
-    body += `<span>材料：<b>${mats.length}</b> 个文件（${shown}）</span>`;
-  }
-  if(plan && plan.target){
-    body +=
-      `<span>目标：<b>${escapeHtml(plan.target)}</b></span>` +
-      (plan.sector ? `<span>赛道：${escapeHtml(plan.sector)}</span>` : "") +
-      `<span>可比组 ${peers.length} 家：${peers.length ? peers.map(escapeHtml).join("、") : "（未确定）"}</span>` +
-      `<span class="muted">解析方式：${escapeHtml(plan.source || "")}</span>`;
-  }
-  const warn = (plan && plan.warnings && plan.warnings.length)
-    ? `<span class="warn">${plan.warnings.map(escapeHtml).join("；")}</span>` : "";
-  bar.innerHTML = `<span class="k">本次解析</span>` + body + warn;
-}
-
 async function init(){
   try{
     cfg = await api("/api/config");
   }catch(err){
     $("badges").innerHTML = '<span class="badge off">后端无响应</span>';
-    setLog(["无法连接后端：" + err.message]);
+    $("brand-sub").textContent = "无法连接后端：" + err.message;
     return;
   }
   stripTokenFromUrl();
-  if(cfg.prompt_placeholder) $("prompt").placeholder = cfg.prompt_placeholder;
-  $("prompt").value = cfg.default_prompt || "";
-  $("opt-llm").checked = !!cfg.llm_available;
-  $("opt-live").checked = true;   // 输入驱动：默认联网，按你的需求选目标与同业
   const badges = [
     cfg.llm_available ? `<span class="badge on">DeepSeek · ${escapeHtml(cfg.llm_model)}</span>`
                       : `<span class="badge off">DeepSeek 未配置</span>`,
-    `<span class="badge">输出目录 · ${escapeHtml(cfg.runs_label)}</span>`,
+    `<span class="badge">Agent 会话 · ${escapeHtml(cfg.runs_label)}</span>`,
     cfg.build ? `<span class="badge on">GUI ${escapeHtml(cfg.build)}</span>`
-              : `<span class="badge off">GUI 版本未知（服务端是旧代码，请重启）</span>`,
-    (cfg.max_concurrent ? `<span class="badge" id="load-badge">并发 ${cfg.running ?? 0}/${cfg.max_concurrent}${cfg.queued ? ` · 排队 ${cfg.queued}` : ""}</span>` : "")
+              : `<span class="badge off">GUI 版本未知（服务端是旧代码，请重启）</span>`
   ];
   $("badges").innerHTML = badges.join("");
-  // 「打开输出目录」只对运行服务这台机器有意义（远程用户点它开的是别人电脑）
-  if(cfg.is_local === false) $("btn-open").hidden = true;
-  $("show-all").onchange = ()=> refreshHistory();
-  chips();
-  materialsInit();
-  refreshHistory();
-  const deepLink = new URLSearchParams(location.search).get("job");
-  if(deepLink) loadJob(deepLink);
   tabsInit();
   kbInit();
   ocrInit();
   agentInit();
 }
 
-// ---- 顶层模块切换：同行比较 / 知识库问答 -------------------------------
+// ---- 顶层模块切换 ----------------------------------------------------
 function switchView(view){
-  const KNOWN = ["comps", "agent", "kb", "ocr", "desens"];
-  const target = KNOWN.includes(view) ? view : "comps";
-  $("view-comps").hidden = target !== "comps";
+  const KNOWN = ["agent", "kb", "ocr", "desens"];
+  const target = KNOWN.includes(view) ? view : "agent";
   $("view-agent").hidden = target !== "agent";
   $("view-kb").hidden = target !== "kb";
   $("view-ocr").hidden = target !== "ocr";
@@ -1110,7 +800,6 @@ function switchView(view){
     b.classList.toggle("active", b.dataset.view === target);
   });
   const SUBTITLE = {
-    comps: "当前场景：可比公司分析 · 网页工作台（零依赖）",
     agent: "当前场景：金融研究 Agent · MCP 数据 + 确定性计算",
     kb: "当前场景：知识库问答 · 本地检索 + 引用追溯",
     ocr: "当前场景：OCR 解析对照 · 远程 PP-StructureV3",
@@ -1119,8 +808,7 @@ function switchView(view){
   $("brand-sub").textContent = SUBTITLE[target];
   try { localStorage.setItem("comps_view", target); } catch(e){}
   try {
-    history.replaceState(null, "", target === "comps"
-      ? (location.pathname + location.search) : ("#" + target));
+    history.replaceState(null, "", "#" + target);
   } catch(e){}
   if(target === "kb" && !kbLoaded) refreshKbStatus();
   if(target === "agent" && !agentSessionId) agentRestoreSession();
@@ -1179,7 +867,12 @@ function agentAddMessage(role, content, contentHtml, attachments, artifacts, ses
     + (contentHtml || escapeHtml(content || ""))
     + ((attachments || []).length
       ? '<div class="agent-msg-attachments">'
-        + attachments.map(item=>`<span>${escapeHtml(item.name || "附件")}</span>`).join("")
+        + attachments.map(item=>{
+            const label = escapeHtml(item.name || "附件");
+            if(!item.path) return `<span>${label}</span>`;
+            const href = agentArtifactUrl(sessionId, item.path);
+            return `<a href="${escapeHtml(href)}" download>${label}</a>`;
+          }).join("")
         + "</div>"
       : "")
     + ((artifacts || []).length
@@ -1383,7 +1076,7 @@ function tabsInit(){
   if(location.hash === "#kb") saved = "kb";
   if(location.hash === "#ocr") saved = "ocr";
   if(location.hash === "#desens") saved = "desens";
-  switchView(["agent", "kb", "ocr", "desens"].includes(saved) ? saved : "comps");
+  switchView(["agent", "kb", "ocr", "desens"].includes(saved) ? saved : "agent");
 }
 
 // ---- OCR 测试页：本地解析 vs 远程 OCR ---------------------------------
@@ -1743,21 +1436,29 @@ function renderDesensResult(res){
 }
 
 // ---- 知识库问答 ------------------------------------------------------
+const KB_JUNK_NAMES = new Set(["Thumbs.db", "desktop.ini", "index.db", "name.txt"]);
+const KB_JUNK_DIRS = new Set(["__MACOSX", "__pycache__", "node_modules", ".git", ".svn"]);
+
 function kbInit(){
   const dz = $("kb-dropzone");
   $("kb-files").onchange = (e)=>{ kbAddFiles(e.target.files); e.target.value = ""; };
+  $("kb-folder-pick").onclick = ()=> $("kb-folder").click();
+  $("kb-folder").onchange = (e)=>{ kbAddFiles(e.target.files); e.target.value = ""; };
   ["dragenter","dragover"].forEach(ev=>dz.addEventListener(ev, (e)=>{ e.preventDefault(); dz.classList.add("over"); }));
   ["dragleave","drop"].forEach(ev=>dz.addEventListener(ev, (e)=>{ e.preventDefault(); dz.classList.remove("over"); }));
-  dz.addEventListener("drop", (e)=>{ if(e.dataTransfer && e.dataTransfer.files) kbAddFiles(e.dataTransfer.files); });
+  dz.addEventListener("drop", async (e)=>{
+    if(!e.dataTransfer) return;
+    kbSetLog(["正在读取拖入的文件与子文件夹…"]);
+    try{ kbAddEntries(await kbDropEntries(e.dataTransfer)); }
+    catch(err){ kbSetLog(["读取拖入的文件夹失败：" + err.message]); }
+  });
   $("kb-submit").onclick = kbUpload;
-  $("kb-clear-files").onclick = ()=>{ kbFiles = []; renderKbFiles(); };
+  $("kb-clear-files").onclick = ()=>{ kbFiles = []; kbIgnoredPaths = new Set(); renderKbFiles(); };
   $("kb-refresh").onclick = ()=> refreshKbStatus(true);
   $("kb-ask").onclick = kbAsk;
   $("kb-rebuild").onclick = ()=> kbRebuild(false);
   $("kb-force").onclick = ()=> kbRebuild(true);
-  $("kb-question").addEventListener("keydown", (e)=>{
-    if((e.metaKey||e.ctrlKey) && e.key === "Enter") kbAsk();
-  });
+  $("kb-question").addEventListener("keydown", kbQuestionKeydown);
   $("kb-docs").addEventListener("click", (e)=>{
     const btn = e.target.closest("button[data-del]");
     if(btn) kbDelete(btn.dataset.del, btn.dataset.cat || "");
@@ -1765,21 +1466,116 @@ function kbInit(){
   renderKbFiles();
 }
 
+function kbJunk(relPath){
+  const parts = String(relPath || "").split("/").filter(Boolean);
+  const name = parts[parts.length - 1] || "";
+  return !name || name.startsWith(".") || name.startsWith("~$")
+    || KB_JUNK_NAMES.has(name) || parts.some(part=>KB_JUNK_DIRS.has(part));
+}
+
+function kbEntry(file, relPath){
+  const path = String(relPath || file.webkitRelativePath || file.name || "")
+    .replace(/\\/g, "/").replace(/^\/+/, "");
+  return {file, relPath: path || file.name};
+}
+
 function kbAddFiles(list){
-  for(const f of list){ if(f && f.name) kbFiles.push(f); }
+  const entries = [];
+  for(const f of Array.from(list || [])){
+    if(f && f.name) entries.push(kbEntry(f, f.webkitRelativePath || f.name));
+  }
+  kbAddEntries(entries);
+}
+
+function kbAddEntries(entries){
+  for(const entry of entries || []){
+    if(!entry || !entry.file) continue;
+    if(kbJunk(entry.relPath)){ kbIgnoredPaths.add(entry.relPath); continue; }
+    // 同一相对路径只保留最新选中的那份，重复拖入同一文件夹不会翻倍
+    const prior = kbFiles.findIndex(item=>item.relPath === entry.relPath);
+    if(prior >= 0) kbFiles[prior] = entry;
+    else kbFiles.push(entry);
+  }
+  const root = kbRootFolder(kbFiles);
+  const category = $("kb-category");
+  if(root && category && !category.value.trim()) category.value = root;
   renderKbFiles();
+}
+
+function kbRootFolder(entries){
+  if(!entries.length) return "";
+  const roots = new Set(entries.map(item=>item.relPath.split("/")[0]));
+  if(roots.size !== 1) return "";
+  return entries.every(item=>item.relPath.includes("/")) ? Array.from(roots)[0] : "";
+}
+
+function kbReadAllEntries(reader){
+  return new Promise((resolve, reject)=>{
+    const out = [];
+    const step = ()=> reader.readEntries((batch)=>{
+      if(!batch.length){ resolve(out); return; }
+      out.push(...batch);
+      step();
+    }, reject);
+    step();
+  });
+}
+
+async function kbWalkEntry(entry, prefix, depth){
+  if(!entry || depth > 32) return [];
+  if(entry.isFile){
+    const file = await new Promise((resolve, reject)=> entry.file(resolve, reject));
+    return [kbEntry(file, prefix + file.name)];
+  }
+  if(entry.isDirectory){
+    const children = await kbReadAllEntries(entry.createReader());
+    const nested = await Promise.all(children.map(child=>
+      kbWalkEntry(child, prefix + entry.name + "/", depth + 1)));
+    return nested.flat();
+  }
+  return [];
+}
+
+async function kbDropEntries(dt){
+  // webkitGetAsEntry 必须在 drop 事件的同步阶段调用；拿到 entry 后再异步递归。
+  const roots = [];
+  for(const item of Array.from(dt.items || [])){
+    if(item.kind !== "file") continue;
+    const entry = item.webkitGetAsEntry ? item.webkitGetAsEntry() : null;
+    if(entry) roots.push(entry);
+  }
+  if(roots.length){
+    const groups = await Promise.all(roots.map(entry=>kbWalkEntry(entry, "", 0)));
+    return groups.flat();
+  }
+  return Array.from(dt.files || []).filter(f=>f && f.name)
+    .map(f=>kbEntry(f, f.name));
 }
 
 function renderKbFiles(){
   const box = $("kb-upload-list");
-  if(!kbFiles.length){ box.innerHTML = ""; return; }
-  const total = kbFiles.reduce((s,f)=>s+f.size, 0);
-  box.innerHTML = kbFiles.map((f,i)=>`
-    <li><span class="nm" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</span>
-        <span class="sz">${fmtSize(f.size)}</span>
+  if(!kbFiles.length && !kbIgnoredPaths.size){ box.innerHTML = ""; return; }
+  const total = kbFiles.reduce((s,item)=>s + (item.file.size || 0), 0);
+  const shown = kbFiles.slice(0, 400);
+  const ignoredPaths = Array.from(kbIgnoredPaths);
+  box.innerHTML = shown.map((item,i)=>`
+    <li><span class="nm" title="${escapeHtml(item.relPath)}">${escapeHtml(item.relPath)}</span>
+        <span class="sz">${fmtSize(item.file.size)}</span>
         <button class="rm" data-i="${i}" title="移除">×</button></li>`).join("")
+    + (kbFiles.length > shown.length
+        ? `<li style="border:none;padding:2px 2px 0;font-size:11px" class="muted">
+             为避免页面卡顿，列表只预览前 ${shown.length} 个；剩余 ${kbFiles.length - shown.length} 个仍在队列中，会全部入库</li>` : "")
     + `<li style="border:none;padding:2px 2px 0;font-size:11px" class="muted">
-         共 ${kbFiles.length} 个文件 · ${fmtSize(total)}</li>`;
+         共 ${kbFiles.length} 个文件 · ${fmtSize(total)}`
+        + (ignoredPaths.length ? ` · 已跳过 ${ignoredPaths.length} 个隐藏/系统文件` : "")
+        + `</li>`
+    + (ignoredPaths.length ? `<li style="border:none;padding:0 2px;font-size:11px" class="muted">
+         <details><summary style="cursor:pointer">查看被跳过的文件（${ignoredPaths.length}）</summary>
+         <div style="max-height:120px;overflow:auto;margin-top:4px">${
+           ignoredPaths.slice(0, 100).map(p=>`<div>${escapeHtml(p)}</div>`).join("")
+         }</div>${
+           ignoredPaths.length > 100 ? `<div>…还有 ${ignoredPaths.length - 100} 个</div>` : ""
+         }</details></li>` : "");
   box.querySelectorAll(".rm").forEach(b=>{
     b.onclick = ()=>{ kbFiles.splice(+b.dataset.i, 1); renderKbFiles(); };
   });
@@ -1851,13 +1647,11 @@ function renderKbStatus(){
     $("kb-door").innerHTML = '<div class="door">数据边界开关已启用（KB_BLOCK_INTERNAL_EGRESS=1）：知识库正文不会发往公网模型端点，问答将退化为"只给原文片段"，直到改用内网模型端点为或显式批准外发。</div>';
   } else if(!/^https?:\/\/(localhost|127\.|10\.|192\.168\.|172\.)/i.test(llm.base_url || "")){
     $("kb-door").innerHTML = `<div class="door">注意：当前模型端点是 <b>${escapeHtml(llm.base_url || "")}</b>（公网）。`
-      + `勾选「用模型生成结论」后，检索到的知识库正文会随问题一起发往该端点；`
+      + `问答会把检索到的知识库正文随问题一起发往该端点；`
       + `如资料不能外发，请改为内网模型端点，或设置 <code>KB_BLOCK_INTERNAL_EGRESS=1</code> 让问答只返回原文片段。</div>`;
   } else {
     $("kb-door").innerHTML = `<div class="muted" style="font-size:11.5px">模型端点为 ${escapeHtml(llm.base_url || "")}；当前策略：${escapeHtml(llm.internal_egress_reason || "")}</div>`;
   }
-  $("kb-use-llm").checked = !!llm.available && !!llm.internal_egress_allowed;
-
   const files = s.files || [];
   $("kb-doc-count").textContent = files.length ? `${files.length} 个文件` : "";
   const docs = $("kb-docs");
@@ -1867,13 +1661,13 @@ function renderKbStatus(){
     const badNote = (note)=> /质量|无文字层|解析失败|不支持的格式|需 OCR/.test(note || "");
     docs.innerHTML = files.map(f=>`
       <li class="file-row">
-        <span class="nm" title="${escapeHtml(f.path)}">${escapeHtml(f.title || "")}</span>
+        <span class="nm" title="${escapeHtml(f.path)}">${escapeHtml(f.rel_path || f.title || "")}</span>
         <span class="tags">
           <span class="pill">${escapeHtml(f.kind || "")}</span>
           <span class="pill">${escapeHtml(f.project || "未分类")}</span>
           ${f.note && badNote(f.note) ? `<span class="pill warn" title="${escapeHtml(f.note)}">解析异常</span>` : ""}
         </span>
-        ${f.deletable ? `<button class="rm" data-del="${escapeHtml(f.name || f.title || "")}" data-cat="${escapeHtml(f.project || "")}" title="删除并同步清理索引">×</button>` : ""}
+        ${f.deletable ? `<button class="rm" data-del="${escapeHtml(f.rel_path || f.name || f.title || "")}" data-cat="${escapeHtml(f.project || "")}" title="删除并同步清理索引">×</button>` : ""}
       </li>`).join("");
   }
   // 全局搜索永远排第一：忘了文件放哪个分类时选中它就能在所有库里搜
@@ -1887,47 +1681,140 @@ function renderKbStatus(){
     .map(p=>`<option value="${escapeHtml(p.name)}"></option>`).join("");
 }
 
+const KB_BATCH_BYTES = 24 * 1024 * 1024;
+const KB_BATCH_FILES = 60;
+const KB_HEAVY_BATCH_FILES = 4;
+const KB_HEAVY_RE = /\.(pdf|doc[xm]|dotx|xls[xm]|xltx|ppt[xm]|potx|png|jpe?g|bmp|tiff?|webp|gif|heic|heif|doc|xls|ppt|wps|et|dps|msg)$/i;
+
+function kbUploadName(entry, category){
+  const parts = String(entry.relPath || entry.file.name).split("/").filter(Boolean);
+  // 文件夹名就是分类时，materials/ 下不再重复套一层分类目录
+  if(parts.length > 1 && category && parts[0] === category) parts.shift();
+  return parts.join("/") || entry.file.name;
+}
+
+function kbBatchUploads(entries){
+  const batches = [];
+  let current = [], bytes = 0, heavy = false;
+  for(const entry of entries){
+    const size = entry.file.size || 0;
+    const isHeavy = KB_HEAVY_RE.test(entry.relPath);
+    const limit = (heavy || isHeavy) ? KB_HEAVY_BATCH_FILES : KB_BATCH_FILES;
+    if(current.length && (current.length >= limit || bytes + size > KB_BATCH_BYTES)){
+      batches.push(current); current = []; bytes = 0; heavy = false;
+    }
+    current.push(entry); bytes += size; heavy = heavy || isHeavy;
+  }
+  if(current.length) batches.push(current);
+  return batches;
+}
+
 async function kbUpload(){
   if(!kbFiles.length){ alert("请先选择要入库的文件。"); return; }
   const btn = $("kb-submit");
+  let category = $("kb-category").value.trim();
+  if(!category){
+    category = kbRootFolder(kbFiles);
+    if(category) $("kb-category").value = category;
+  }
+  const submitted = kbFiles.slice();
+  const ignoredPaths = Array.from(kbIgnoredPaths);
+  const ignored = ignoredPaths.length;
+  const batches = kbBatchUploads(submitted);
+  const totals = {added: 0, updated: 0, skipped: 0, removed: 0,
+                  chunks: 0, reparsed: 0, low_quality: 0,
+                  archives: 0, extracted: 0};
+  const failed = [];
+  let lastStatus = null, lastStats = null, lastCategory = category;
+  let doneBatches = 0;
+  let processingTimer = null;
+  const stopProcessingTimer = ()=>{
+    if(processingTimer){ clearInterval(processingTimer); processingTimer = null; }
+  };
   btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>入库中…';
-  kbSetLog([`读取 ${kbFiles.length} 个文件…`]);
+  kbSetLog([`准备入库 ${submitted.length} 个文件${batches.length > 1 ? `（分 ${batches.length} 批上传）` : ""}…`]);
   try{
-    const files = await collectKbUploads();
-    kbSetLog([`已提交 ${files.length} 个文件，正在解析 / 切块 / 建索引（首次会加载本地向量模型，稍慢）…`]);
-    const res = await uploadJson("/api/kb/upload", JSON.stringify({
-        files,
-        category: $("kb-category").value.trim()
-      }), {
-      onProgress: (e)=>{
-        if(!e.lengthComputable) return;
-        const pct = Math.round(e.loaded / e.total * 100);
-        kbSetLog([`正在上传 ${files.length} 个文件… ${fmtSize(e.loaded)} / ${fmtSize(e.total)}（${pct}%）`]);
-      },
-      onUploaded: ()=> kbSetLog([`材料已上传完，正在解析 / 切块 / 建索引（首次会加载本地向量模型，稍慢）…`])
-    });
-    const stats = res.stats || {};
-    const vec = (stats.vectors || {});
+    for(let i = 0; i < batches.length; i++){
+      const batch = batches[i];
+      const label = batches.length > 1 ? `第 ${i + 1}/${batches.length} 批` : "本批";
+      kbSetLog([`${label}：读取 ${batch.length} 个文件…`]);
+      const files = await collectKbUploads(batch, category);
+      kbSetLog([`${label}：已提交 ${files.length} 个文件，正在解析 / 切块 / 建索引（首次会加载本地向量模型，稍慢）…`]);
+      const res = await uploadJson("/api/kb/upload", JSON.stringify({
+          files,
+          category
+        }), {
+        onProgress: (e)=>{
+          if(!e.lengthComputable) return;
+          const pct = Math.round(e.loaded / e.total * 100);
+          kbSetLog([`${label}：正在上传 ${files.length} 个文件… ${fmtSize(e.loaded)} / ${fmtSize(e.total)}（${pct}%）`]);
+        },
+        onUploaded: ()=>{
+          stopProcessingTimer();
+          const started = Date.now();
+          const show = ()=> kbSetLog([
+            `${label}：材料已上传完，服务端正在解析 / OCR / 切块 / 建向量（已等待 ${Math.floor((Date.now() - started) / 1000)} 秒）…`
+          ]);
+          show();
+          processingTimer = setInterval(show, 10000);
+        }
+      });
+      stopProcessingTimer();
+      const stats = res.stats || {};
+      for(const key of Object.keys(totals)) totals[key] += Number(stats[key] || 0);
+      for(const item of (res.failed || [])) failed.push(item);
+      if(res.error) failed.push({name: label, error: res.error});
+      lastStats = stats;
+      lastStatus = res.status || lastStatus;
+      lastCategory = res.category || lastCategory;
+      doneBatches += 1;
+      // 成功的批次立刻移出待入库列表：失败重试时只补传还没成功的文件
+      const donePaths = new Set(batch.map(item=>item.relPath));
+      kbFiles = kbFiles.filter(item=>!donePaths.has(item.relPath));
+      renderKbFiles();
+    }
+    const vec = (lastStatus && lastStatus.vector) || (lastStats && lastStats.vectors) || {};
     const lines = [
-      `入库完成（分类：${res.category || "未分类"}）：新增 ${stats.added ?? 0} · 更新 ${stats.updated ?? 0} · 跳过 ${stats.skipped ?? 0} · 删除 ${stats.removed ?? 0} · 文本块 ${stats.chunks ?? 0}`
+      `${failed.length ? "入库结束（部分异常）" : "入库完成"}（分类：${lastCategory || "未分类"}）：提交 ${submitted.length} 个文件`
+        + `${batches.length > 1 ? ` · ${batches.length} 批` : ""}；新增 ${totals.added} · 更新 ${totals.updated} · 跳过 ${totals.skipped} · 删除 ${totals.removed} · 文本块 ${totals.chunks}`
     ];
-    if(vec.model) lines.push(vec.ok
-      ? `向量：新算 ${vec.embedded ?? 0} 条，复用 ${vec.reused ?? 0} 条，覆盖率 ${((vec.coverage ?? 0)*100).toFixed(0)}%`
-      : `向量未完成：${vec.error || "未知原因"}`);
-    for(const f of (res.failed || [])) lines.push(`失败 ${f.name}：${f.error}`);
+    if(ignored){
+      lines.push(`已跳过 ${ignored} 个隐藏/系统文件：${ignoredPaths.slice(0, 10).join("、")}`
+        + (ignored > 10 ? " …" : ""));
+    }
+    if(totals.archives) lines.push(`压缩包：${totals.archives} 个，递归展开 ${totals.extracted} 个文件。`);
+    if(totals.low_quality){
+      lines.push(`注意：${totals.low_quality} 个文件没有提取到可用文本（扫描件 / 加密 / 二进制 / 乱码），已在「已入库文件」里标为解析异常并写明原因。`);
+    }
+    if(vec.coverage != null){
+      lines.push(`向量：覆盖率 ${(Number(vec.coverage) * 100).toFixed(0)}%（${vec.vectors ?? 0}/${vec.chunks ?? 0} 块）`
+        + (vec.pending ? `，待补算 ${vec.pending}` : ""));
+    } else if(vec.model){
+      lines.push(vec.ok
+        ? `向量：新算 ${vec.embedded ?? 0} 条，复用 ${vec.reused ?? 0} 条`
+        : `向量未完成：${vec.error || "未知原因"}`);
+    }
+    for(const f of failed) lines.push(`失败 ${f.name}：${f.error}`);
     kbSetLog(lines);
-    kbFiles = []; renderKbFiles();
-    if(res.status) { kbState = res.status; renderKbStatus(); }
+    kbIgnoredPaths = new Set(); renderKbFiles();
+    if(lastStatus) { kbState = lastStatus; renderKbStatus(); }
   }catch(err){
-    kbSetLog(["入库失败：" + err.message]);
+    const lines = [];
+    if(doneBatches) lines.push(`前 ${doneBatches} 批已入库，第 ${doneBatches + 1} 批失败；成功批次已从待入库列表移除，直接点「入库 / 更新知识库」只会补传剩余文件。`);
+    lines.push("入库失败：" + err.message);
+    kbSetLog(lines);
+    if(lastStatus) { kbState = lastStatus; renderKbStatus(); }
   }finally{
+    stopProcessingTimer();
     btn.disabled = false; btn.textContent = "入库 / 更新知识库";
   }
 }
 
-async function collectKbUploads(){
+async function collectKbUploads(entries, category){
   const out = [];
-  for(const f of kbFiles){ out.push({name: f.name, data: await fileToB64(f)}); }
+  for(const entry of entries){
+    out.push({name: kbUploadName(entry, category), data: await fileToB64(entry.file)});
+  }
   return out;
 }
 
@@ -2051,13 +1938,11 @@ async function kbAsk(){
   try{
     const res = await api("/api/kb/ask", {
       method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({
+      body: JSON.stringify(kbAskPayload(
         question,
-        use_llm: $("kb-use-llm").checked,
-        scope: $("kb-ask-scope").value,
-        retrieval: $("kb-ask-mode").value,
-        top_k: Number($("kb-ask-topk").value)
-      })
+        $("kb-ask-scope").value,
+        $("kb-ask-topk").value
+      ))
     });
     const modeLabel = res.retrieval === "hybrid" ? "混合（BM25 + 向量）"
       : (res.retrieval === "bm25" ? "仅关键词 BM25"
@@ -2093,204 +1978,23 @@ async function kbAsk(){
   }
 }
 
-async function refreshHistory(){
-  const jobs = await api("/api/jobs");
-  const showAll = $("show-all").checked;
-  const visible = showAll ? jobs : jobs.filter(j=>j.mine);
-  const box = $("history");
-  if(!visible.length){
-    box.innerHTML = `<li class="muted" style="border:none;cursor:default">${jobs.length ? "你还没有提交过任务（可勾选「看全部」查看他人记录）" : "暂无记录"}</li>`;
-    return;
-  }
-  box.innerHTML = visible.map(j=>`
-    <li data-id="${j.id}" class="${currentJob===j.id?"active":""}">
-      <div>${escapeHtml(j.prompt_short)}</div>
-      <div class="meta"><span class="dot ${j.state}"></span>${escapeHtml(j.state_label)} · ${escapeHtml(j.created)}${j.material_count?` · 材料 ${j.material_count}`:""} · ${escapeHtml(j.mode)}</div>
-    </li>`).join("");
-  box.querySelectorAll("li[data-id]").forEach(li=>{ li.onclick = ()=>loadJob(li.dataset.id); });
+function kbQuestionKeydown(event){
+  if(event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  kbAsk();
 }
 
-async function startRun(){
-  const prompt = $("prompt").value.trim();
-  if(!prompt && !selectedFiles.length){ alert("请输入需求，或上传目标公司提供的材料。"); return; }
-  if(selectedFiles.reduce((s,f)=>s+f.size,0) > 60*1024*1024){
-    alert("材料总大小超过 60MB，请减少文件后重试。"); return;
-  }
-  const btn = $("run");
-  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>运行中…';
-  jobActive = true;   // 有任务在跑 → 右上角负载徽章改成 5 秒刷新
-  setLog(selectedFiles.length ? ["读取材料并提交任务…"] : ["提交任务…"]);
-  // 立刻切到「生成中」，不保留上一次的报告，避免误以为没有更新。
-  renderPlan(null, selectedFiles.map(f=>f.name));
-  $("toc").classList.remove("show");
-  toggleActions(false);
-  renderRunning({logs:[selectedFiles.length ? "读取材料并提交任务…" : "提交任务…"], elapsed:0, plan:null});
-  hideUpload();
-  try{
-    const files = await collectUploads();
-    const body = JSON.stringify({
-      prompt,
-      files,
-      llm: $("opt-llm").checked,
-      live: $("opt-live").checked
-    });
-    if(files.length){
-      uploadNote(`正在上传 ${files.length} 个材料（${fmtSize(body.length)}，含编码开销）…`);
-      setLog([`正在上传 ${files.length} 个材料（${fmtSize(body.length)}）…`]);
-    }
-    const {id} = await uploadJson("/api/run", body, {
-      onProgress: (e)=>{ if(e.lengthComputable) showUpload(e.loaded, e.total); },
-      onUploaded: ()=> uploadNote("材料已上传完，等待服务器受理…")
-    });
-    hideUpload();
-    currentJob = id;
-    selectedFiles = [];
-    renderMaterials();
-    poll(id);
-  }catch(err){
-    uploadNote("提交失败：" + err.message, true);
-    setLog(["提交失败：" + err.message]);
-    stopRun();
-  }
-}
-
-function poll(id){
-  clearTimeout(pollTimer);
-  pollTimer = setTimeout(async ()=>{
-    let job;
-    try{ job = await api("/api/jobs/" + id); }
-    catch(err){ setLog(["读取任务失败：" + err.message]); stopRun(); return; }
-    renderJob(job);
-    if(job.state === "running" || job.state === "queued"){ poll(id); }
-    else { stopRun(); refreshHistory(); }
-  }, 700);
-}
-
-function stopRun(){
-  const btn = $("run");
-  btn.disabled = false; btn.textContent = "生成报告";
-  jobActive = false;
-}
-
-function renderRunning(job){
-  const plan = job.plan || {};
-  const step = (job.logs || []).slice(-1)[0] || "已提交任务…";
-  const target = plan.target ? `已识别目标：${plan.target}` : "正在解析需求（目标公司 / 可比组）…";
-  const queued = job.state === "queued";
-  $("report-title").textContent = queued ? "排队中…" : `生成中…（${job.elapsed || 0}s）`;
-  $("report").innerHTML =
-    '<div class="running-card"><span class="spinner dark"></span>' +
-    `<div><div class="big">${queued ? "排队中，前面还有任务在跑" : "正在生成新报告"}</div>` +
-    `<div class="muted">${escapeHtml(step)}</div>` +
-    `<div class="muted">${escapeHtml(target)}</div>` +
-    `<div class="muted">${queued ? "服务器限制了同时运行的任务数，轮到你会自动开始。" : "联网 + 模型通常需要几分钟，进度见左侧「运行日志」。"}</div>` +
-    '</div></div>';
-}
-
-async function renderJob(job){
-  if(currentJob && job.id && job.id !== currentJob) return;  // 忽略过期任务回包
-  setLog(job.logs);
-  renderPlan(job.plan, job.materials);
-  if(job.state === "error"){
-    $("report").innerHTML = `<div class="error-card">运行失败\n\n${escapeHtml(job.error)}</div>`;
-    $("report-title").textContent = "运行失败";
-    toggleActions(false);
-    return;
-  }
-  if(job.state !== "done"){
-    renderRunning(job);
-    return;
-  }
-  if(job.report_html){
-    $("report").innerHTML = job.report_html;
-  }else{
-    // 兜底：HTML 渲染失败时直接展示 Markdown，绝不留着旧报告。
-    let md = "";
-    try{ md = await api(`/api/jobs/${job.id}/report.md`); }catch(err){}
-    $("report").innerHTML = (md
-      ? `<div class="error-card">报告渲染失败，下面是原始 Markdown</div><pre>${escapeHtml(md)}</pre>`
-      : '<div class="empty"><div class="big">报告为空</div><div>请查看左侧运行日志。</div></div>');
-  }
-  $("report-title").textContent = job.title;
-  toggleActions(true);
-  $("btn-docx").disabled = !job.docx;   // 只有真的导出成功才可点
-  $("btn-pdf").disabled = !job.pdf;
-  buildToc();
-}
-
-function toggleActions(on){
-  ["btn-copy","btn-download","btn-open","btn-print"].forEach(id=>$(id).disabled = !on);
-}
-
-function buildToc(){
-  const heads = [...$("report").querySelectorAll("h2, h3")];
-  const toc = $("toc"), list = $("toc-list");
-  if(heads.length < 2){ toc.classList.remove("show"); return; }
-  list.innerHTML = heads.map(h=>
-    `<li style="${h.tagName==="H3"?"margin-left:12px;opacity:.85":""}">
-       <a href="#${h.id}">${escapeHtml(h.textContent)}</a></li>`).join("");
-  toc.classList.add("show");
-  list.querySelectorAll("a").forEach(a=>{
-    a.onclick = (e)=>{ e.preventDefault();
-      document.getElementById(a.getAttribute("href").slice(1)).scrollIntoView({behavior:"smooth", block:"start"});
-    };
-  });
-}
-
-async function loadJob(id){
-  currentJob = id;
-  const job = await api("/api/jobs/" + id);
-  renderJob(job);
-  if(job.state === "running" || job.state === "queued"){ stopRun(); $("run").disabled = true; $("run").innerHTML = '<span class="spinner"></span>运行中…'; poll(id); }
-  refreshHistory();
-  history.replaceState(null, "", "?job=" + encodeURIComponent(id));
-}
-
-function currentJobData(){ return currentJob; }
-
-$("run").onclick = startRun;
-$("clear").onclick = ()=> setLog([]);
-$("btn-download").onclick = ()=>{ if(currentJobData()) location.href = `/api/jobs/${currentJobData()}/report.md`; };
-$("btn-docx").onclick = ()=>{ if(currentJobData()) location.href = `/api/jobs/${currentJobData()}/files/report.docx`; };
-$("btn-pdf").onclick = ()=>{ if(currentJobData()) location.href = `/api/jobs/${currentJobData()}/files/report.pdf`; };
-$("btn-open").onclick = async ()=>{
-  if(!currentJobData()) return;
-  try{ await api(`/api/jobs/${currentJobData()}/reveal`, {method:"POST"}); }
-  catch(err){ alert("无法打开目录：" + err.message); }
-};
-$("btn-print").onclick = ()=> window.print();
-$("btn-copy").onclick = async ()=>{
-  if(!currentJobData()) return;
-  const md = await api(`/api/jobs/${currentJobData()}/report.md`);
-  try{ await navigator.clipboard.writeText(md); $("btn-copy").textContent = "已复制 ✓";
-       setTimeout(()=>$("btn-copy").textContent = "复制 Markdown", 1600); }
-  catch(err){ alert("复制失败，请用「下载 .md」。"); }
-};
-$("prompt").addEventListener("keydown", (e)=>{ if((e.metaKey||e.ctrlKey) && e.key==="Enter") startRun(); });
-
-// 多人共用时，右上角显示「并发 x/y · 排队 n」，让大家知道是排队而不是卡死。
-// 空闲时降到 30 秒一次（页面在后台时 60 秒），有任务在跑才 5 秒一次——
-// 这样十几个同事只是开着页面，服务器几乎没有额外负担。
-async function refreshLoad(){
-  try{
-    lastLoad = await api("/api/config");
-    const el = $("load-badge");
-    if(el) el.textContent = `并发 ${lastLoad.running ?? 0}/${lastLoad.max_concurrent}${lastLoad.queued ? ` · 排队 ${lastLoad.queued}` : ""}`;
-  }catch(err){}
-}
-
-function nextLoadDelay(){
-  const busy = jobActive || (lastLoad && ((lastLoad.running || 0) > 0 || (lastLoad.queued || 0) > 0));
-  if(document.hidden) return 60000;
-  return busy ? 5000 : 30000;
-}
-
-function loopLoad(){
-  setTimeout(async ()=>{ await refreshLoad(); loopLoad(); }, nextLoadDelay());
+function kbAskPayload(question, scope, topK){
+  return {
+    question,
+    use_llm: true,
+    scope,
+    retrieval: "hybrid",
+    top_k: Number(topK)
+  };
 }
 
 init();
-loopLoad();
 </script>
 </body>
 </html>

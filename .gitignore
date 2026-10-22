@@ -14,3 +14,7 @@ models/
 .hf_cache/
 .paddlex/
 windows_ocr/probe_orientation.out.txt
+
+# Local generated charts and a separate sibling repository checkout
+/charts/
+/ocr-table-prepass/

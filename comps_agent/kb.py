@@ -28,24 +28,31 @@
 from __future__ import annotations
 
 import csv
+import bz2
+import gzip
 import hashlib
 import io
 import os
 import re
 import shutil
 import sqlite3
+import subprocess
+import tarfile
 import time
 import zipfile
+import lzma
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Optional
 
 from . import documents, embedding
 
-SUPPORTED_EXTS = {
-    ".docx", ".xlsx", ".pptx", ".pdf", ".txt", ".md", ".markdown",
-    ".csv", ".tsv", ".json", ".html", ".htm",
+SUPPORTED_EXTS = set(documents.SUPPORTED_EXTS)
+ARCHIVE_EXTS = {
+    ".zip", ".tar", ".tgz", ".gz", ".bz2", ".xz",
+    ".tbz2", ".txz", ".7z", ".rar",
 }
+EXTRACTED_DIRNAME = "extracted"
 
 DEFAULT_KB_DIR = Path(__file__).resolve().parent.parent / "kb"
 CHUNK_SIZE = 900        # 每块目标字符数
@@ -279,9 +286,9 @@ def tables_of(path: Path, data: Optional[bytes] = None) -> list[tuple[str, list[
             data = path.read_bytes()
         except OSError:
             return []
-    if ext == ".xlsx":
+    if ext in {".xlsx", ".xlsm", ".xltx"}:
         return _xlsx_tables(data)
-    if ext == ".docx":
+    if ext in {".docx", ".docm", ".dotx"}:
         return _docx_tables(data)
     return []
 
@@ -299,14 +306,16 @@ def chunks_of(path: Path) -> tuple[list[Chunk], str]:
 
     # 1) 表格键值化
     for name, rows in tables_of(path, data):
-        lines = _kv_lines(name, rows, sheet=name if path.suffix.lower() == ".xlsx" else "")
+        lines = _kv_lines(name, rows, sheet=name if path.suffix.lower() in
+                          {".xlsx", ".xlsm", ".xltx"} else "")
         if lines:
             for start in range(0, len(lines), 40):      # 40 行一组，便于定位
                 group = lines[start:start + 40]
                 chunks.append(Chunk(section=name, kind="table", text="\n".join(group)))
 
     # 2) 正文（纯表格文件不再重复索引原始文本，避免同一内容两份）
-    if chunks and path.suffix.lower() in (".csv", ".tsv", ".xlsx"):
+    if chunks and path.suffix.lower() in (
+            ".csv", ".tsv", ".xlsx", ".xlsm", ".xltx"):
         return chunks, ""
     doc = documents.read_document(path, data)
     note = doc.note or ""
@@ -499,12 +508,27 @@ def parser_signature() -> str:
 
     libraries = [name for name in ("pypdf", "PyPDF2", "pdfminer")   # 与 documents._extract_pdf 顺序一致
                  if importlib.util.find_spec(name) is not None]
-    return ("parse-v2+" + ("+".join(libraries) if libraries else "naive")
+    return ("parse-v3+" + ("+".join(libraries) if libraries else "naive")
             + "+" + ocr.signature())
 
 
+_JUNK_NAMES = {".DS_Store", "Thumbs.db", "desktop.ini", "index.db", "name.txt"}
+_JUNK_DIRS = {"__MACOSX", "__pycache__", "node_modules", ".git", ".svn"}
+
+
+def _junk_file(path: Path) -> bool:
+    if path.name in _JUNK_NAMES or path.name.startswith(("~$", ".")):
+        return True
+    return any(part in _JUNK_DIRS for part in path.parts)
+
+
 def iter_files(paths: Iterable[str | Path]) -> list[Path]:
-    """展开文件/目录，只保留支持的扩展名。"""
+    """展开文件/目录。
+
+    文件夹入库不再按扩展名白名单丢弃文件：所有普通文件都会进入解析器，
+    解析不了的会在文档备注里说明原因。只跳过系统隐藏文件、Office 临时锁文件
+    和代码缓存目录。
+    """
 
     out: list[Path] = []
     for item in paths:
@@ -512,11 +536,287 @@ def iter_files(paths: Iterable[str | Path]) -> list[Path]:
         if p.is_dir():
             out.extend(sorted(
                 q for q in p.rglob("*")
-                if q.is_file() and q.suffix.lower() in SUPPORTED_EXTS and not q.name.startswith(".")
+                if q.is_file() and not _junk_file(q)
             ))
-        elif p.is_file() and p.suffix.lower() in SUPPORTED_EXTS:
+        elif p.is_file() and not _junk_file(p):
             out.append(p)
     return out
+
+
+def _safe_archive_target(dest: Path, member: str) -> Path | None:
+    """Turn an archive member name into a path below ``dest`` (or None)."""
+
+    raw = str(member or "").replace("\\", "/").strip()
+    if raw.startswith("/") or re.match(r"^[A-Za-z]:", raw):
+        return None
+    parts = []
+    for part in raw.split("/"):
+        if not part:
+            continue
+        if part == ".":
+            continue
+        if part == "..":
+            return None
+        if part in _JUNK_DIRS or part in _JUNK_NAMES or part.startswith("."):
+            continue
+        parts.append(part)
+    if not parts:
+        return None
+    target = (dest.joinpath(*parts)).resolve()
+    try:
+        target.relative_to(dest.resolve())
+    except ValueError:
+        return None
+    return target
+
+
+def _extract_zip_archive(data: bytes, dest: Path, limit_files: int, limit_bytes: int) -> tuple[int, list[str]]:
+    count, total, notes = 0, 0, []
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+    except (zipfile.BadZipFile, ValueError) as exc:
+        return 0, [f"zip 容器损坏：{type(exc).__name__}"]
+    for info in zf.infolist():
+        if info.is_dir():
+            continue
+        if info.flag_bits & 0x1:
+            notes.append(f"{info.filename} 已加密，跳过")
+            continue
+        target = _safe_archive_target(dest, info.filename)
+        if target is None:
+            continue
+        if count >= limit_files or total + info.file_size > limit_bytes:
+            notes.append("压缩包展开超过数量/大小上限，剩余文件跳过")
+            break
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with zf.open(info) as src, target.open("wb") as fh:
+                while True:
+                    block = src.read(1 << 20)
+                    if not block:
+                        break
+                    total += len(block)
+                    if total > limit_bytes:
+                        raise ValueError("解压后超过大小上限")
+                    fh.write(block)
+        except (OSError, ValueError, zipfile.BadZipFile) as exc:
+            notes.append(f"{info.filename} 展开失败：{type(exc).__name__}")
+            continue
+        count += 1
+    return count, notes
+
+
+def _extract_tar_archive(data: bytes, dest: Path, limit_files: int, limit_bytes: int) -> tuple[int, list[str]]:
+    count, total, notes = 0, 0, []
+    try:
+        tf = tarfile.open(fileobj=io.BytesIO(data), mode="r:*")
+    except (tarfile.TarError, OSError) as exc:
+        return 0, [f"tar 容器损坏：{type(exc).__name__}"]
+    with tf:
+        for member in tf:
+            if not member.isfile():
+                continue
+            target = _safe_archive_target(dest, member.name)
+            if target is None:
+                continue
+            if count >= limit_files or total + member.size > limit_bytes:
+                notes.append("压缩包展开超过数量/大小上限，剩余文件跳过")
+                break
+            src = tf.extractfile(member)
+            if src is None:
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                with src, target.open("wb") as fh:
+                    while True:
+                        block = src.read(1 << 20)
+                        if not block:
+                            break
+                        total += len(block)
+                        if total > limit_bytes:
+                            raise ValueError("解压后超过大小上限")
+                        fh.write(block)
+            except (OSError, ValueError) as exc:
+                notes.append(f"{member.name} 展开失败：{type(exc).__name__}")
+                continue
+            count += 1
+    return count, notes
+
+
+def _extract_external_archive(path: Path, dest: Path, limit_files: int,
+                              limit_bytes: int) -> tuple[int, list[str]]:
+    """7z/RAR：用系统 libarchive（bsdtar / Windows tar）按成员安全展开。"""
+
+    tool = shutil.which("bsdtar") or shutil.which("tar")
+    if not tool:
+        return 0, [f"当前环境不支持自动展开 {path.suffix} 压缩包"]
+    try:
+        listed = subprocess.run([tool, "-tf", str(path)], capture_output=True,
+                                timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 0, [f"压缩包读取失败：{type(exc).__name__}"]
+    if listed.returncode != 0:
+        detail = (listed.stderr or b"").decode("utf-8", "ignore")[-160:]
+        return 0, [f"压缩包读取失败{('：' + detail) if detail else ''}"]
+    count, total, notes = 0, 0, []
+    for raw in listed.stdout.decode("utf-8", "ignore").splitlines():
+        member = raw.strip()
+        if not member or member.endswith("/"):
+            continue
+        target = _safe_archive_target(dest, member)
+        if target is None:
+            continue
+        if count >= limit_files:
+            notes.append("压缩包展开超过数量上限，剩余文件跳过")
+            break
+        try:
+            proc = subprocess.run([tool, "-xOf", str(path), member],
+                                  capture_output=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            notes.append(f"{member} 展开失败：{type(exc).__name__}")
+            continue
+        if proc.returncode != 0:
+            notes.append(f"{member} 展开失败")
+            continue
+        blob = proc.stdout
+        total += len(blob)
+        if total > limit_bytes:
+            notes.append("压缩包展开超过大小上限，剩余文件跳过")
+            break
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(blob)
+        count += 1
+    return count, notes
+
+
+def _expand_archives(files: list[Path], kb_dir: Path, log=None,
+                     *, depth: int = 0, limit_files: int = 5000,
+                     limit_bytes: int = 2 * 1024 ** 3) -> tuple[list[Path], dict]:
+    """把压缩包安全展开到 ``<kb_dir>/extracted/``，递归处理嵌套压缩包。"""
+
+    emit = log or (lambda _m: None)
+    stats = {"archives": 0, "extracted": 0, "errors": []}
+    if depth > 4:
+        return files, stats
+    root = Path(kb_dir) / EXTRACTED_DIRNAME
+    if depth == 0 and root.is_dir():
+        # 原压缩包已删除/改名 → 清掉它的展开目录；下次 prune 会同步删索引。
+        for child in list(root.iterdir()):
+            marker = child / ".source"
+            if not marker.is_file():
+                continue
+            try:
+                source = Path(marker.read_text(encoding="utf-8").strip())
+            except OSError:
+                continue
+            if source and not source.exists():
+                shutil.rmtree(child, ignore_errors=True)
+    out: list[Path] = []
+    for path in files:
+        suffix = path.suffix.lower()
+        is_archive = suffix in ARCHIVE_EXTS or path.name.lower().endswith(".tar.gz")
+        if not is_archive:
+            out.append(path)
+            continue
+        try:
+            data = path.read_bytes()
+        except OSError as exc:
+            stats["errors"].append(f"{path.name}: {exc}")
+            continue
+        digest = hashlib.sha1(data).hexdigest()[:10]
+        stem = re.sub(r"[^0-9A-Za-z\u4e00-\u9fff._-]+", "_", path.name)[:80]
+        dest = root / f"{stem}-{digest}"
+        marker = dest / ".complete"
+        if marker.is_file():
+            extracted = [q for q in dest.rglob("*") if q.is_file() and not _junk_file(q)]
+        else:
+            # 同一路径的压缩包内容变了 → 删掉旧版本展开结果，避免旧内容继续被检索。
+            if root.is_dir():
+                for sibling in list(root.iterdir()):
+                    if sibling == dest:
+                        continue
+                    src_mark = sibling / ".source"
+                    try:
+                        same_source = (src_mark.is_file()
+                                       and src_mark.read_text(encoding="utf-8").strip()
+                                       == str(path.resolve()))
+                    except OSError:
+                        same_source = False
+                    if same_source:
+                        shutil.rmtree(sibling, ignore_errors=True)
+            dest.mkdir(parents=True, exist_ok=True)
+            if path.name.lower().endswith((
+                    ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2",
+                    ".tar.xz", ".txz")):
+                count, notes = _extract_tar_archive(data, dest, limit_files, limit_bytes)
+            elif suffix == ".zip":
+                count, notes = _extract_zip_archive(data, dest, limit_files, limit_bytes)
+            elif suffix == ".gz":
+                try:
+                    with gzip.GzipFile(fileobj=io.BytesIO(data)) as gz:
+                        blob = gz.read(limit_bytes + 1)
+                except (OSError, EOFError) as exc:
+                    count, notes = 0, [f"gzip 解压失败：{type(exc).__name__}"]
+                else:
+                    if len(blob) > limit_bytes:
+                        count, notes = 0, ["gzip 解压后超过大小上限"]
+                    else:
+                        name = path.name[:-3] or "file"
+                        target = _safe_archive_target(dest, name) or (dest / "file")
+                        target.write_bytes(blob)
+                        count, notes = 1, []
+            elif suffix in (".bz2", ".xz"):
+                try:
+                    if suffix == ".bz2":
+                        blob = bz2.BZ2Decompressor().decompress(
+                            data, max_length=limit_bytes + 1)
+                    else:
+                        blob = lzma.LZMADecompressor().decompress(
+                            data, max_length=limit_bytes + 1)
+                except (OSError, EOFError, lzma.LZMAError) as exc:
+                    count, notes = 0, [f"{suffix} 解压失败：{type(exc).__name__}"]
+                else:
+                    if len(blob) > limit_bytes:
+                        count, notes = 0, [f"{suffix} 解压后超过大小上限"]
+                    else:
+                        name = path.name[:-len(suffix)] or "file"
+                        target = _safe_archive_target(dest, name) or (dest / "file")
+                        target.write_bytes(blob)
+                        count, notes = 1, []
+            else:
+                count, notes = _extract_external_archive(
+                    path, dest, limit_files, limit_bytes)
+            stats["archives"] += 1
+            stats["extracted"] += count
+            for note in notes:
+                stats["errors"].append(f"{path.name}: {note}")
+                emit(f"        ⚠ 压缩包 {path.name}：{note}")
+            if count:
+                emit(f"        压缩包 {path.name} 展开 {count} 个文件")
+            if count:
+                try:
+                    marker.write_text("ok", encoding="utf-8")
+                    (dest / ".source").write_text(str(path.resolve()), encoding="utf-8")
+                except OSError:
+                    pass
+            extracted = [q for q in dest.rglob("*") if q.is_file() and not _junk_file(q)]
+        nested, nested_stats = _expand_archives(
+            extracted, kb_dir, log=emit, depth=depth + 1,
+            limit_files=limit_files, limit_bytes=limit_bytes,
+        )
+        out.extend(nested)
+        stats["archives"] += nested_stats["archives"]
+        stats["extracted"] += nested_stats["extracted"]
+        stats["errors"].extend(nested_stats["errors"])
+    # 去重并保持稳定顺序
+    unique: list[Path] = []
+    seen: set[str] = set()
+    for path in out:
+        key = str(path.resolve())
+        if key not in seen:
+            seen.add(key)
+            unique.append(path)
+    return unique, stats
 
 
 # --------------------------------------------------------------------------- #
@@ -847,10 +1147,13 @@ def index(paths: Iterable[str | Path], kb_dir: Path = DEFAULT_KB_DIR,
 
     emit = log or (lambda _m: None)
     files = iter_files(paths)
+    files, archive_stats = _expand_archives(files, Path(kb_dir), log=emit)
     con = _connect(Path(kb_dir))
     parser = parser_signature()
     stats = {"files": len(files), "added": 0, "updated": 0, "skipped": 0, "removed": 0,
-             "chunks": 0, "reparsed": 0, "low_quality": 0}
+             "chunks": 0, "reparsed": 0, "low_quality": 0,
+             "archives": archive_stats["archives"],
+             "extracted": archive_stats["extracted"]}
     try:
         known = {row[0]: (row[1], row[2], row[3]) for row in con.execute(
             "SELECT path, id, hash, parser FROM documents")}

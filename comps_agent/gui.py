@@ -1,14 +1,13 @@
-"""Zero-dependency local web GUI for the comps agent.
+"""Zero-dependency local web GUI for the financial research Agent.
 
 Run it with::
 
     python gui.py                     # or: python agent.py --gui
     python -m comps_agent.gui --port 8765
 
-The GUI is a small ``http.server`` app: the browser page collects a prompt and
-options, the server runs the existing pipeline in a background thread, then
-returns the rendered report (Markdown -> HTML) with the SVG charts inlined.
-Nothing outside the standard library is required.
+The GUI is a small ``http.server`` app around persistent Agent sessions. Peer
+comparison is exposed through Agent Skills, so the browser does not maintain a
+second job pipeline for the same workflow.
 """
 
 from __future__ import annotations
@@ -20,13 +19,11 @@ import json
 import os
 import re
 import socket
-import subprocess
 import sys
 import threading
 import time
 import uuid
 import webbrowser
-from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import SimpleCookie
 from pathlib import Path
@@ -40,11 +37,9 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:  # allow "python comps_agent/gui.py" too
     sys.path.insert(0, str(ROOT))
 
-from agent import run as run_agent  # noqa: E402
-
 INDEX_PATH = Path(__file__).resolve().parent / "webui" / "index.html"
 html_escape = html_lib.escape
-DEFAULT_RUNS_DIR = ROOT / "output" / "gui"
+DEFAULT_AGENT_SESSIONS_DIR = ROOT / "output" / "agent_sessions"
 KB_DIR = ROOT / "kb"                       # 知识库根目录（与代码默认值一致）
 KB_MATERIALS_DIR = KB_DIR / "materials"    # 老版单库的材料目录（仅迁移时使用）
 KB_PROJECTS_DIR = KB_DIR / "projects"      # 分类知识库：每类一个 index.db + materials/
@@ -65,7 +60,7 @@ _MIME_TYPES = {
 
 # Refuse oversized submissions early (the body carries the files base64-encoded,
 # so the wire size is ~4/3 of the raw bytes).
-MAX_BODY_BYTES = 80 * 1024 * 1024
+MAX_BODY_BYTES = 160 * 1024 * 1024
 
 # A client that stalls mid-upload (Wi-Fi switch, laptop going to sleep, dropped
 # VPN) must not pin a handler thread forever: give up on the request body after
@@ -77,7 +72,7 @@ IDLE_CONNECTION_TIMEOUT = 75.0
 
 # Bumped whenever the frontend/backend contract changes; shown in the UI so it
 # is obvious whether the running process is the current code.
-GUI_BUILD = "v11 · AI 平台 Demo"   # v11：新增金融研究 Agent 与 MCP 单一数据源
+GUI_BUILD = "v14 · AI 平台 Demo"   # v14：同行比较统一由 Agent Skills 提供
 
 
 def lan_ips() -> list[str]:
@@ -144,124 +139,6 @@ def _persist_token(token: str, path: str = ".env") -> bool:
     except OSError:
         return False
 
-# The GUI is target-agnostic: no company or sector is baked in. These strings
-# are only placeholders/templates the user is expected to fill in.
-PROMPT_PLACEHOLDER = (
-    "例如：帮我做一个【目标公司/代码】的可比公司分析，重点关注【赛道或业务】的同业公司，"
-    "包含 EV/Revenue、EV/Gross Profit、增长率、利润率等关键指标。"
-)
-PROMPT_TEMPLATE = (
-    "对【目标公司/代码】做一份可比公司分析，重点关注【赛道或业务】的同业公司，"
-    "包含 EV/Revenue、EV/Gross Profit、增长率、利润率等关键指标。"
-)
-
-_STATE_LABEL = {
-    "queued": "排队中",
-    "running": "运行中",
-    "done": "已完成",
-    "error": "失败",
-}
-
-
-@dataclass
-class Job:
-    id: str
-    prompt: str
-    live: bool
-    llm: bool
-    out_dir: Path
-    sid: str = ""  # browser session that submitted it (shared server hygiene)
-    files: list = field(default_factory=list)  # paths of uploaded material
-    materials: list = field(default_factory=list)  # their display names
-    state: str = "queued"
-    logs: list[str] = field(default_factory=list)
-    report_md: str = ""
-    error: str = ""
-    meta: dict = field(default_factory=dict)
-    created: float = field(default_factory=time.time)
-    finished: Optional[float] = None
-    lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
-
-    def log(self, message: str) -> None:
-        stamp = time.strftime("%H:%M:%S")
-        with self.lock:
-            self.logs.append(f"[{stamp}] {message}")
-
-    @property
-    def mode(self) -> str:
-        parts = ["实时联网"]
-        parts.append("DeepSeek 叙述" if self.llm else "确定性模板")
-        return " · ".join(parts)
-
-    def snapshot(self, with_html: bool = True, current_sid: str = "") -> dict:
-        with self.lock:
-            logs = list(self.logs)
-            report_md = self.report_md
-            state, error = self.state, self.error
-        short = self.prompt.strip().replace("\n", " ")
-        data = {
-            "id": self.id,
-            "prompt": self.prompt,
-            "prompt_short": short[:60] + ("…" if len(short) > 60 else ""),
-            "state": state,
-            "state_label": _STATE_LABEL.get(state, state),
-            "mode": self.mode,
-            "created": time.strftime("%m-%d %H:%M:%S", time.localtime(self.created)),
-            "logs": logs,
-            "error": error,
-            "out_dir": str(self.out_dir),
-            "elapsed": round((self.finished or time.time()) - self.created, 1),
-            "title": _report_title(report_md) if report_md else "报告预览",
-            "materials": list(self.materials),
-            "material_count": len(self.materials),
-            "plan": dict(self.meta.get("plan") or {}),
-            "mine": bool(self.sid) and self.sid == (current_sid or ""),
-            "docx": (self.out_dir / "report.docx").exists(),
-            "pdf": (self.out_dir / "report.pdf").exists(),
-        }
-        if with_html and state == "done" and report_md:
-            try:
-                data["report_html"] = mdrender.render(report_md, image_resolver=self._resolve_image)
-            except Exception as exc:  # noqa: BLE001 - never wedge the UI
-                self.log(f"报告渲染失败（已回退为纯文本）：{type(exc).__name__}: {exc}")
-                data["report_html"] = (
-                    '<div class="error-card">报告渲染成 HTML 时出错，下面是原始 Markdown'
-                    f"（{html_escape(type(exc).__name__)}: {html_escape(str(exc))}）</div>"
-                    f"<pre>{html_escape(report_md)}</pre>"
-                )
-                data["render_error"] = f"{type(exc).__name__}: {exc}"
-        return data
-
-    def _resolve_image(self, src: str, alt: str) -> str:
-        """Inline ``charts/*.svg`` instead of issuing extra requests."""
-
-        fallback = f'<img src="{src}" alt="{alt}">'
-        if src.startswith(("http://", "https://", "data:")):
-            return fallback
-        candidate = (self.out_dir / src).resolve()
-        try:
-            candidate.relative_to(self.out_dir.resolve())
-        except ValueError:
-            return fallback
-        if candidate.suffix.lower() != ".svg" or not candidate.exists():
-            return fallback
-        svg = candidate.read_text(encoding="utf-8")
-        if svg.lstrip().startswith("<?xml"):
-            svg = svg.split("?>", 1)[-1]
-        return (
-            f'<figure class="chart">{svg}'
-            f"<figcaption>{alt or candidate.name} · {candidate.name}</figcaption></figure>"
-        )
-
-
-def _report_title(report_md: str) -> str:
-    for line in report_md.splitlines():
-        line = line.strip()
-        if line.startswith("# "):
-            return line[2:].strip()
-    return "报告预览"
-
-
 def _safe_material_name(name: str) -> str:
     """Strip any directory component so an upload cannot escape the job folder."""
 
@@ -270,16 +147,31 @@ def _safe_material_name(name: str) -> str:
     return name or "material"
 
 
-def _save_upload(upload_dir: Path, name: str, data: bytes) -> Path:
-    safe = _safe_material_name(name)
-    path = upload_dir / safe
-    stem, suffix = path.stem, path.suffix
-    n = 2
-    while path.exists():
-        path = upload_dir / f"{stem}-{n}{suffix}"
-        n += 1
-    path.write_bytes(data)
-    return path
+_KB_MAX_PATH_DEPTH = 24
+
+
+def _safe_relative_material_path(name: str) -> Path:
+    """Turn a browser-supplied relative path into a safe path below materials/.
+
+    Folder imports carry paths like ``集团资料/2024/年报.pdf``.  Keeping those
+    directory levels matters: two files with the same basename must not
+    overwrite each other.  Absolute prefixes, ``.``/``..`` and empty segments
+    are dropped, and every level is sanitised with the same rules as a single
+    uploaded filename.
+    """
+
+    raw = str(name or "").replace("\\", "/").strip()
+    raw = re.sub(r"^[A-Za-z]:", "", raw)
+    parts: list[str] = []
+    for segment in raw.split("/"):
+        if not segment or segment in (".", ".."):
+            continue
+        safe = _safe_material_name(segment)
+        if safe:
+            parts.append(safe)
+        if len(parts) >= _KB_MAX_PATH_DEPTH:
+            break
+    return Path(*parts) if parts else Path("material")
 
 
 def _decode_uploads(items) -> list:
@@ -303,10 +195,16 @@ def _decode_uploads(items) -> list:
 
 
 def _save_kb_upload(name: str, data: bytes, materials_dir: Path) -> Path:
-    """把上传文件落到该分类知识库的 materials/；同名文件按"更新"处理。"""
+    """把上传文件落到该分类知识库的 materials/，保留文件夹层次。
 
-    materials_dir.mkdir(parents=True, exist_ok=True)
-    path = materials_dir / _safe_material_name(name)
+    同一相对路径再次上传按"更新"处理；不同子目录下的同名文件各自保留。
+    """
+
+    root = materials_dir.resolve()
+    path = (materials_dir / _safe_relative_material_path(name)).resolve()
+    if path != root and root not in path.parents:
+        raise OSError("路径越界")
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
     return path
 
@@ -417,22 +315,38 @@ def _kb_info() -> dict:
     overview = kb.overview(KB_DIR)
     vector = overview.get("vector") or {}
     projects = overview.get("projects") or []
-    materials_roots = [str((Path(item["dir"]) / kb.MATERIALS_DIRNAME).resolve())
-                       for item in projects]
+    materials_roots = [Path(item["dir"]) / kb.MATERIALS_DIRNAME for item in projects]
+    extracted_root = Path(KB_DIR) / kb.EXTRACTED_DIRNAME
     files = []
     for item in overview.get("files", []):
         path = str(item.get("path") or "")
         resolved = str(Path(path).resolve()) if path else ""
+        rel_path = Path(path).name
+        deletable = False
+        for root in materials_roots:
+            try:
+                rel_path = Path(resolved).relative_to(root.resolve()).as_posix()
+                deletable = True
+                break
+            except (ValueError, OSError):
+                continue
+        if not deletable:
+            try:
+                rel_path = "压缩包展开/" + Path(resolved).relative_to(
+                    extracted_root.resolve()).as_posix()
+            except (ValueError, OSError):
+                pass
         files.append({
             "title": item.get("title", ""),
             "name": Path(path).name,
+            "rel_path": rel_path,
             "path": path,
             "kind": item.get("kind", ""),
             "project": item.get("project", ""),
             "indexed_at": item.get("indexed_at", ""),
             "note": item.get("note", ""),
             # 只有落在某个分类 materials/ 里的文件才允许在页面上删除
-            "deletable": any(resolved.startswith(root + os.sep) for root in materials_roots),
+            "deletable": deletable,
         })
     cfg = _config()
     allowed, why = internal_egress_allowed(cfg["base_url"])
@@ -528,7 +442,7 @@ def _kb_delete(payload: dict) -> dict:
 
     from . import kb
 
-    requested = _safe_material_name(str(payload.get("name") or ""))
+    requested = _safe_relative_material_path(str(payload.get("name") or ""))
     category = str(payload.get("category") or "").strip()
     projects = kb.list_projects(KB_DIR)
     if category:
@@ -538,23 +452,24 @@ def _kb_delete(payload: dict) -> dict:
     for item in projects:
         materials = Path(item["dir"]) / kb.MATERIALS_DIRNAME
         target = (materials / requested).resolve()
-        if not target.is_file():
-            pattern = _glob.escape(requested) + ".*"
-            matches = sorted(p for p in materials.glob(pattern) if p.is_file())
+        if not target.is_file() and len(requested.parts) == 1:
+            # 兼容旧前端：只传文件名时，到子目录里找唯一的同名文件。
+            pattern = _glob.escape(requested.name) + ".*"
+            matches = sorted(p for p in materials.rglob(pattern) if p.is_file())
             if len(matches) == 1:
                 target = matches[0].resolve()
         if not target.is_file():
             continue
         try:
-            target.relative_to(materials.resolve())
+            relative = target.relative_to(materials.resolve())
         except ValueError:
             return {"error": "路径越界。"}
         target.unlink()
         result = tools.call("kb_index", paths=[str(materials)], kb_dir=item["dir"])
-        return {"ok": bool(result.get("ok")), "removed": target.name,
+        return {"ok": bool(result.get("ok")), "removed": relative.as_posix(),
                 "category": item["name"],
                 "error": result.get("error"), "status": _kb_info()}
-    return {"error": f"文件不存在：{requested}"}
+    return {"error": f"文件不存在：{requested.as_posix()}"}
 
 
 # ---- 文件脱敏：OCR / 版式还原 → 可编辑 Word --------------------------------
@@ -621,105 +536,12 @@ def _kb_ask(payload: dict) -> dict:
     )
 
 
-class JobStore:
-    def __init__(self, runs_dir: Path, max_concurrent: int = 3) -> None:
-        self.runs_dir = runs_dir
-        # Several colleagues share one server: cap how many analyses run at the
-        # same time, and let the rest wait in the queue instead of hammering
-        # external model and MCP endpoints (and getting rate-limited).
-        self.max_concurrent = max(1, int(max_concurrent))
-        self._slots = threading.Semaphore(self.max_concurrent)
-        self._waiting = 0
-        self._jobs: dict[str, Job] = {}
-        self._order: list[str] = []
-        self._lock = threading.Lock()
-
-    def running_count(self) -> int:
-        with self._lock:
-            return sum(1 for i in self._order if self._jobs[i].state == "running")
-
-    def queue_length(self) -> int:
-        with self._lock:
-            return sum(1 for i in self._order if self._jobs[i].state == "queued")
-
-    def create(self, prompt: str, live: bool, llm: bool,
-               sid: str = "", uploads: Optional[list] = None) -> Job:
-        stamp = time.strftime("%Y%m%d-%H%M%S")
-        job_id = f"{stamp}-{uuid.uuid4().hex[:4]}"
-        job = Job(id=job_id, prompt=prompt, live=live, llm=llm, sid=sid,
-                  out_dir=self.runs_dir / job_id)
-        if uploads:
-            upload_dir = job.out_dir / "uploads"
-            upload_dir.mkdir(parents=True, exist_ok=True)
-            for name, data in uploads:
-                path = _save_upload(upload_dir, name, data)
-                job.files.append(path)
-                job.materials.append(path.name)
-        with self._lock:
-            self._jobs[job_id] = job
-            self._order.insert(0, job_id)
-        job.log(f"任务 {job_id} 已创建｜模式：{job.mode}")
-        job.log(f"输出目录：{job.out_dir}")
-        if job.materials:
-            job.log(f"已收到目标公司材料 {len(job.materials)} 个：{'、'.join(job.materials)}")
-        busy = self.running_count()
-        if busy >= self.max_concurrent or self.queue_length() > 1:
-            job.log(
-                f"排队中：服务器同时最多跑 {self.max_concurrent} 个任务，"
-                f"当前 {busy} 个在跑、{max(0, self.queue_length() - 1)} 个在等。"
-                "轮到你会自动开始，期间的日志会照常刷新。"
-            )
-        threading.Thread(target=self._execute, args=(job,), daemon=True, name=f"job-{job_id}").start()
-        return job
-
-    def get(self, job_id: str) -> Optional[Job]:
-        with self._lock:
-            return self._jobs.get(job_id)
-
-    def all(self) -> list[Job]:
-        with self._lock:
-            return [self._jobs[i] for i in self._order]
-
-    def _execute(self, job: Job) -> None:
-        self._slots.acquire()          # 排队：超过并发上限时在这里等
-        try:
-            with job.lock:
-                job.state = "running"
-            job.log("开始执行。")
-            self._run_once(job)
-        finally:
-            self._slots.release()
-
-    def _run_once(self, job: Job) -> None:
-        # 审计上下文：本次任务里所有工具调用的审计行都会带上提交者会话（caller）。
-        tools.set_caller(job.sid)
-        try:
-            report_path = run_agent(
-                job.prompt, job.out_dir, use_llm=job.llm,
-                log=job.log, meta=job.meta,
-                files=job.files,
-            )
-            with job.lock:
-                job.report_md = report_path.read_text(encoding="utf-8")
-                job.state = "done"
-        except Exception as exc:  # noqa: BLE001 - surfaced to the UI
-            job.log(f"出错：{type(exc).__name__}: {exc}")
-            with job.lock:
-                job.error = f"{type(exc).__name__}: {exc}"
-                job.state = "error"
-        finally:
-            with job.lock:
-                job.finished = time.time()
-            job.log(f"任务结束（{_STATE_LABEL.get(job.state, job.state)}）")
-
-
 class Handler(BaseHTTPRequestHandler):
     server_version = "CompsGui/1.0"
     protocol_version = "HTTP/1.1"
     # Applied by StreamRequestHandler.setup(): an idle keep-alive connection is
     # closed instead of blocking a thread until the client comes back.
     timeout = IDLE_CONNECTION_TIMEOUT
-    store: JobStore  # injected by build_server
     agent_service: object
     token: str = ""  # shared access token; empty = open access
 
@@ -884,12 +706,6 @@ class Handler(BaseHTTPRequestHandler):
               code: int = 200, extra: Optional[dict] = None) -> None:
         self._send(code, text.encode("utf-8"), ctype, extra)
 
-    def _job_or_404(self, job_id: str) -> Optional[Job]:
-        job = self.store.get(job_id)
-        if job is None:
-            self._error(404, f"未知任务：{job_id}")
-        return job
-
     def _agent_error(self, exc: Exception) -> None:
         if isinstance(exc, FileNotFoundError):
             self._error(404, str(exc))
@@ -924,23 +740,21 @@ class Handler(BaseHTTPRequestHandler):
             from .llm import _config
 
             cfg = _config()
-            runs = self.store.runs_dir
-            label = str(runs.relative_to(ROOT)) if str(runs).startswith(str(ROOT)) else str(runs)
+            sessions = self.agent_service.sessions.root
+            label = (
+                str(sessions.relative_to(ROOT))
+                if str(sessions).startswith(str(ROOT))
+                else str(sessions)
+            )
             self._json({
-                "default_prompt": "",  # 通用 agent：不预填任何具体公司
-                "prompt_placeholder": PROMPT_PLACEHOLDER,
-                "prompt_template": PROMPT_TEMPLATE,
                 "llm_available": bool(cfg["api_key"]),
                 "llm_model": cfg["model"],
-                "runs_dir": str(runs),
+                "runs_dir": str(sessions),
                 "runs_label": label,
                 "python": sys.version.split()[0],
                 "build": GUI_BUILD,
                 "is_local": self._client_is_local(),
                 "token_required": bool(self.token),
-                "max_concurrent": self.store.max_concurrent,
-                "running": self.store.running_count(),
-                "queued": self.store.queue_length(),
                 "tools": [{"name": t.name, "title": t.title, "scopes": list(t.scopes),
                            "read_only": t.read_only}
                           for t in _platform_tools()],
@@ -1029,11 +843,6 @@ class Handler(BaseHTTPRequestHandler):
             self._json(desens.options())
             return
 
-        if path == "/api/jobs":
-            self._json([j.snapshot(with_html=False, current_sid=self.sid)
-                        for j in self.store.all()])
-            return
-
         parts = [p for p in path.split("/") if p]
         # 文件脱敏页下载：/api/desens/files/<job_id>/<文件名>
         if len(parts) == 5 and parts[:3] == ["api", "desens", "files"]:
@@ -1058,43 +867,6 @@ class Handler(BaseHTTPRequestHandler):
                        {"Content-Disposition": f'attachment; filename="{ascii_name}"; '
                                                f"filename*=UTF-8''{quote(target.name)}"})
             return
-        if len(parts) >= 3 and parts[0] == "api" and parts[1] == "jobs":
-            job = self._job_or_404(parts[2])
-            if job is None:
-                return
-            tail = parts[3:]
-            if not tail:
-                self._json(job.snapshot(current_sid=self.sid))
-                return
-            if tail == ["report.md"]:
-                with job.lock:
-                    body = job.report_md
-                if not body:
-                    self._error(409, "报告尚未生成。")
-                    return
-                self._text(body, "text/markdown; charset=utf-8", extra={
-                    "Content-Disposition": f'attachment; filename="{job.id}-report.md"',
-                })
-                return
-            if tail[0] in ("files", "charts"):
-                target = (job.out_dir / Path(*tail[1:])).resolve()
-                try:
-                    target.relative_to(job.out_dir.resolve())
-                except ValueError:
-                    self._error(403, "路径越界。")
-                    return
-                if not target.is_file():
-                    self._error(404, "文件不存在。")
-                    return
-                ctype = _MIME_TYPES.get(target.suffix.lower(), "application/octet-stream")
-                # Office/PDF 走「附件下载」，否则浏览器会当文本打开
-                extra = (
-                    {"Content-Disposition": f'attachment; filename="{target.name}"'}
-                    if target.suffix.lower() in (".docx", ".pdf", ".xlsx", ".pptx")
-                    else None
-                )
-                self._send(200, target.read_bytes(), ctype, extra)
-                return
         self._error(404, "未找到路由。")
 
     def do_HEAD(self) -> None:  # noqa: N802
@@ -1103,7 +875,6 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         self._prepare()
         path = unquote(urlparse(self.path).path)
-        parts = [p for p in path.split("/") if p]
         length = int(self.headers.get("Content-Length") or 0)
         if length > MAX_BODY_BYTES:
             # Answer before reading: the body carries files base64-encoded, so
@@ -1114,7 +885,7 @@ class Handler(BaseHTTPRequestHandler):
                 413,
                 f"提交内容过大：请求体 {length / 1048576:.1f}MB，超过 "
                 f"{MAX_BODY_BYTES // 1048576}MB 上限（文件经 base64 会膨胀约 1/3，"
-                "原始材料请控制在 60MB 以内）。请压缩或拆分后再提交。",
+                "原始材料请控制在 120MB 以内）。请压缩或拆分后再提交。",
                 extra={"Connection": "close"},
             )
             self._drain_body()
@@ -1175,22 +946,6 @@ class Handler(BaseHTTPRequestHandler):
                 self._agent_error(exc)
             return
 
-        if path == "/api/run":
-            prompt = str(payload.get("prompt") or "").strip()
-            uploads = _decode_uploads(payload.get("files"))
-            if not prompt and not uploads:
-                self._error(400, "请输入分析需求（目标公司/代码 + 赛道或业务），或上传目标公司提供的材料。")
-                return
-            job = self.store.create(
-                prompt,
-                live=bool(payload.get("live")),
-                llm=bool(payload.get("llm")),
-                sid=self.sid,
-                uploads=uploads,
-            )
-            self._json({"id": job.id, "out_dir": str(job.out_dir)}, code=202)
-            return
-
         # ---- OCR 测试页：本地解析 vs 远程 OCR 对照 -------------------------
         if path == "/api/ocr/test":
             result = _ocr_test(payload)
@@ -1247,24 +1002,6 @@ class Handler(BaseHTTPRequestHandler):
                         "status": _kb_info()})
             return
 
-        if len(parts) == 4 and parts[0] == "api" and parts[1] == "jobs" and parts[3] == "reveal":
-            job = self._job_or_404(parts[2])
-            if job is None:
-                return
-            job.out_dir.mkdir(parents=True, exist_ok=True)
-            opener = "open" if sys.platform == "darwin" else ("xdg-open" if os.name == "posix" else None)
-            if opener is None:
-                self._error(501, "当前系统不支持自动打开目录。")
-                return
-            try:
-                subprocess.Popen([opener, str(job.out_dir)],
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            except OSError as exc:
-                self._error(500, f"打开目录失败：{exc}")
-                return
-            self._json({"ok": True, "out_dir": str(job.out_dir)})
-            return
-
         self._error(404, "未找到路由。")
 
 
@@ -1280,17 +1017,16 @@ def _platform_tools():
 
 
 def build_server(host: str = "127.0.0.1", port: int = 8765,
-                 runs_dir: Path = DEFAULT_RUNS_DIR, token: str = "",
-                 max_concurrent: int = 3, agent_service=None) -> ThreadingHTTPServer:
-    store = JobStore(Path(runs_dir), max_concurrent=max_concurrent)
+                 session_root: Path = DEFAULT_AGENT_SESSIONS_DIR,
+                 token: str = "", agent_service=None) -> ThreadingHTTPServer:
     if agent_service is None:
         from .agent_api import AgentApiService
 
-        agent_service = AgentApiService(ROOT / "output" / "agent_sessions")
+        agent_service = AgentApiService(session_root)
     handler = type(
         "BoundHandler",
         (Handler,),
-        {"store": store, "token": token, "agent_service": agent_service},
+        {"token": token, "agent_service": agent_service},
     )
     httpd = _QuietThreadingHTTPServer((host, port), handler)
     httpd.daemon_threads = True
@@ -1316,18 +1052,20 @@ def main(argv: Optional[list[str]] = None) -> int:
     from .llm import _load_dotenv
 
     _load_dotenv()  # so COMPS_GUI_TOKEN / DEEPSEEK_* can live in .env
-    parser = argparse.ArgumentParser(description="Web GUI for the comps agent")
+    parser = argparse.ArgumentParser(description="Web GUI for the financial research Agent")
     parser.add_argument("--host", default="127.0.0.1", help="bind host (default 127.0.0.1)")
     parser.add_argument("--lan", action="store_true",
                         help="bind 0.0.0.0 so colleagues on the office network can open it")
     parser.add_argument("--port", type=int, default=8765, help="bind port (default 8765; 0 = random free port)")
-    parser.add_argument("--out", default=str(DEFAULT_RUNS_DIR), help="directory for GUI run outputs")
+    parser.add_argument(
+        "--out",
+        default=str(DEFAULT_AGENT_SESSIONS_DIR),
+        help="directory for persisted Agent sessions",
+    )
     parser.add_argument("--token", default=os.environ.get("COMPS_GUI_TOKEN", ""),
                         help="shared access token; also read from $COMPS_GUI_TOKEN")
     parser.add_argument("--no-auth", action="store_true",
                         help="do not require a token (only for a trusted network)")
-    parser.add_argument("--max-concurrent", type=int, default=3,
-                        help="how many analyses may run at the same time (default 3)")
     parser.add_argument("--no-browser", action="store_true", help="do not open a browser window")
     args = parser.parse_args(argv)
 
@@ -1351,8 +1089,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(f"  · ⚠ 旧知识库迁移失败：{type(exc).__name__}: {exc}")
 
     host = "0.0.0.0" if args.lan else args.host
-    httpd = build_server(host, args.port, Path(args.out), token=args.token,
-                         max_concurrent=args.max_concurrent)
+    httpd = build_server(host, args.port, Path(args.out), token=args.token)
     host, port = httpd.server_address[0], httpd.server_address[1]
     url = f"http://{host}:{port}/"
 
@@ -1378,8 +1115,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             print("     建议加：--token <口令>，或写入 .env 的 COMPS_GUI_TOKEN")
     else:
         print(f"  · 地址：{url}")
-    print(f"  · 输出目录：{Path(args.out)}")
-    print(f"  · 并发上限：同时最多 {max(1, args.max_concurrent)} 个任务（其余自动排队）")
+    print(f"  · Agent 会话目录：{Path(args.out)}")
     print("  · 按 Ctrl+C 停止")
 
     if not args.no_browser:

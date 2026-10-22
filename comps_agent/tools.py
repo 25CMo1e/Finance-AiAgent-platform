@@ -32,6 +32,9 @@ AUDIT_LOG = ROOT / "output" / "tool_calls.jsonl"
 # 调用者（浏览器会话等）。GUI/Web 层在跑任务前 set_caller(job.sid)，
 # 审计日志据此回答「谁在什么时候查了什么」；没有上下文时留空，不编造。
 _CALLER: "contextvars.ContextVar[str]" = contextvars.ContextVar("tool_caller", default="")
+_ARTIFACT_ROOT: "contextvars.ContextVar[Path | None]" = contextvars.ContextVar(
+    "tool_artifact_root", default=None
+)
 
 
 def set_caller(value: str = "") -> None:
@@ -42,6 +45,12 @@ def set_caller(value: str = "") -> None:
 
 def current_caller() -> str:
     return _CALLER.get()
+
+
+def set_artifact_root(value: str | Path | None) -> None:
+    """Bind relative tool outputs to the current Agent session directory."""
+
+    _ARTIFACT_ROOT.set(Path(value).resolve() if value else None)
 
 
 @dataclass(frozen=True)
@@ -418,15 +427,22 @@ def _make_chart(kind: str, categories: list, series: list, out_path: str,
 
     from . import charts
 
+    requested = Path(out_path).expanduser()
+    artifact_root = _ARTIFACT_ROOT.get()
+    if artifact_root is not None and not requested.is_absolute():
+        if requested.parts and requested.parts[0] == "charts":
+            requested = artifact_root / "reports" / requested
+        else:
+            requested = artifact_root / requested
     pairs = [
         (str(item.get("name", "")), [float(v) for v in (item.get("values") or [])])
         for item in (series or [])
     ]
     labels = [str(c) for c in (categories or [])]
     if (kind or "bar").lower() == "line":
-        charts.generic_line(labels, pairs, Path(out_path), title=title)
+        charts.generic_line(labels, pairs, requested, title=title)
     else:
-        charts.generic_bar(labels, pairs, Path(out_path), title=title, ref_line=ref_line)
+        charts.generic_bar(labels, pairs, requested, title=title, ref_line=ref_line)
     return {"path": str(out_path), "kind": kind, "categories": len(labels),
             "series": len(pairs)}
 

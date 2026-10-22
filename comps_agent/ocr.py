@@ -43,7 +43,10 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CACHE = ROOT / ".cache" / "ocr"
 
 PDF_EXTS = {".pdf"}
-IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"}
+IMAGE_EXTS = {
+    ".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff",
+    ".webp", ".gif", ".heic", ".heif",
+}
 
 # Tailscale/组网的 100.64.0.0/10 是「非全局」但**不是** is_private，必须单独列。
 MESH_NETWORK = ipaddress.ip_network("100.64.0.0/10")
@@ -121,7 +124,8 @@ def supports(name: str, data: bytes) -> bool:
         return True
     return (data[:8] == b"\x89PNG\r\n\x1a\n"
             or data[:3] == b"\xff\xd8\xff"
-            or data[:2] == b"BM")
+            or data[:2] == b"BM"
+            or data[:6] in (b"GIF87a", b"GIF89a"))
 
 
 # --------------------------------------------------------------------------- #
