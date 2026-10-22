@@ -433,6 +433,13 @@
   .agent-msg img{display:block;max-width:100%;height:auto;margin:10px auto;border:1px solid var(--line);border-radius:8px;background:#fff}
   .agent-composer{display:flex;gap:8px;align-items:flex-end;border-top:1px solid var(--line);padding-top:12px}
   .agent-composer textarea{min-height:74px;max-height:220px;flex:1}
+  .agent-file-list{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+  .agent-file-chip{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:8px;
+    padding:4px 8px;font-size:11.5px;background:var(--code)}
+  .agent-file-chip button{border:none;background:none;padding:0;color:var(--muted);font-size:14px;line-height:1}
+  .agent-file-chip button:hover{color:var(--err)}
+  .agent-msg-attachments{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+  .agent-msg-attachments span{border:1px solid var(--line);border-radius:999px;padding:2px 7px;font-size:10.5px;color:var(--muted)}
   .agent-events{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-direction:column;gap:5px;
     max-height:150px;overflow:auto}
   .agent-events li{font-size:12px;border-left:2px solid var(--accent);padding:3px 8px;color:var(--muted)}
@@ -582,7 +589,11 @@
       <div class="agent-chat-log" id="agent-chat">
         <div class="muted">可以直接问公司、财务、新闻、宏观和行情；要求时会生成同行比较报告。</div>
       </div>
+      <div class="agent-file-list" id="agent-file-list"></div>
       <div class="agent-composer">
+        <button type="button" id="agent-attach" title="添加要一起分析的文件">添加文件</button>
+        <input type="file" id="agent-files" multiple hidden
+               accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.md,.csv,.tsv,.json,.html,.rtf,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp,.odt,.ods,.odp,.epub">
         <textarea id="agent-message" placeholder="例如：同花顺最近三年收入趋势怎么样？它和东方财富的主要差异是什么？（Enter 发送，Shift + Enter 换行）"></textarea>
         <button class="primary" id="agent-send">发送</button>
       </div>
@@ -893,6 +904,7 @@ let desensLoaded = false; // 是否已经初始化过这一页
 let agentSessionId = "";  // 当前金融研究 Agent 会话
 let agentBusy = false;
 let agentSessions = [];
+let agentAttachedFiles = [];
 
 async function api(path, opts){
   const res = await fetch(path, opts);
@@ -1172,14 +1184,19 @@ function renderAgentSessions(){
   });
 }
 
-function agentAddMessage(role, content, contentHtml){
+function agentAddMessage(role, content, contentHtml, attachments){
   const box = $("agent-chat");
   const empty = box.querySelector(".muted");
   if(empty && !box.querySelector(".agent-msg")) box.innerHTML = "";
   const el = document.createElement("div");
   el.className = "agent-msg " + role;
   el.innerHTML = `<div class="who">${role === "user" ? "你" : "金融研究 Agent"}</div>`
-    + (contentHtml || escapeHtml(content || ""));
+    + (contentHtml || escapeHtml(content || ""))
+    + ((attachments || []).length
+      ? '<div class="agent-msg-attachments">'
+        + attachments.map(item=>`<span>${escapeHtml(item.name || "附件")}</span>`).join("")
+        + "</div>"
+      : "");
   box.appendChild(el);
   box.scrollTop = box.scrollHeight;
 }
@@ -1192,7 +1209,9 @@ function agentRenderSession(data){
   if(!visible.length){
     box.innerHTML = '<div class="muted">可以直接问公司、财务、新闻、宏观和行情；要求时会生成同行比较报告。</div>';
   }else{
-    visible.forEach(item=>agentAddMessage(item.role, item.content, item.content_html));
+    visible.forEach(item=>agentAddMessage(
+      item.role, item.content, item.content_html, item.attachments
+    ));
   }
 
   const events = data.events || [];
@@ -1293,7 +1312,9 @@ async function agentSend(){
   agentSetBusy(true);
   try{
     const id = await agentEnsureSession();
-    agentAddMessage("user", message);
+    const files = await agentCollectFiles();
+    const attachmentMeta = agentAttachedFiles.map(file=>({name: file.name}));
+    agentAddMessage("user", message, "", attachmentMeta);
     input.value = "";
     if(!agentSessions.find(item=>item.id === id)?.title ||
        agentSessions.find(item=>item.id === id)?.title === "新会话"){
@@ -1302,8 +1323,10 @@ async function agentSend(){
     const started = await api("/api/agent/chat", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({session_id: id, message}),
+      body: JSON.stringify({session_id: id, message, files}),
     });
+    agentAttachedFiles = [];
+    agentRenderFiles();
     await agentPollJob(started.job_id);
   }catch(err){
     $("agent-error").textContent = err.message || String(err);
@@ -1317,6 +1340,41 @@ function agentQuestionKeydown(event){
     event.preventDefault();
     agentSend();
   }
+}
+
+function agentRenderFiles(){
+  const box = $("agent-file-list");
+  box.innerHTML = agentAttachedFiles.map((file,index)=>`
+    <span class="agent-file-chip">${escapeHtml(file.name)}
+      <small>${fmtSize(file.size)}</small>
+      <button type="button" data-agent-file="${index}" title="移除">×</button>
+    </span>`).join("");
+  box.querySelectorAll("button[data-agent-file]").forEach(btn=>{
+    btn.onclick = ()=>{
+      agentAttachedFiles.splice(+btn.dataset.agentFile, 1);
+      agentRenderFiles();
+    };
+  });
+}
+
+function agentAddFiles(files){
+  for(const file of files || []){
+    if(!file || !file.name) continue;
+    const same = agentAttachedFiles.findIndex(
+      item=>item.name === file.name && item.size === file.size
+    );
+    if(same >= 0) agentAttachedFiles[same] = file;
+    else agentAttachedFiles.push(file);
+  }
+  agentRenderFiles();
+}
+
+async function agentCollectFiles(){
+  const out = [];
+  for(const file of agentAttachedFiles){
+    out.push({name: file.name, data: await fileToB64(file)});
+  }
+  return out;
 }
 
 function agentRestoreSession(){
@@ -1334,6 +1392,11 @@ function agentRestoreSession(){
 
 function agentInit(){
   $("agent-send").onclick = agentSend;
+  $("agent-attach").onclick = ()=> $("agent-files").click();
+  $("agent-files").onchange = (event)=>{
+    agentAddFiles(event.target.files);
+    event.target.value = "";
+  };
   $("agent-new").onclick = async ()=>{
     if(agentBusy) return;
     $("agent-error").textContent = "";

@@ -101,6 +101,21 @@ class AgentSession:
             _atomic_json(path, payload)
         return path
 
+    def save_upload(self, name: str, data: bytes) -> Path:
+        safe = Path(str(name or "")).name
+        safe = re.sub(r"[^0-9A-Za-z\u4e00-\u9fff._()\[\] -]+", "_", safe).strip(" .")
+        safe = safe or "upload"
+        directory = self.directory / "uploads"
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / safe
+        stem, suffix = path.stem, path.suffix
+        number = 2
+        while path.exists():
+            path = directory / f"{stem}-{number}{suffix}"
+            number += 1
+        path.write_bytes(data)
+        return path
+
     def summary(self) -> dict:
         return {
             "id": self.id,

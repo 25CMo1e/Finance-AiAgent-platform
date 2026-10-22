@@ -5,22 +5,31 @@ import json
 import threading
 import http.cookiejar
 import urllib.request
+import base64
 from pathlib import Path
+from unittest import mock
 
+from comps_agent import tools
 from comps_agent.agent_api import (
     AgentApiService,
     agent_chat_payload,
     peer_report_request,
 )
+from comps_agent.documents import DocText
 from comps_agent.gui import build_server
 from comps_agent.plan import Entity, Plan
 
 
-def fake_turn(session, message):
-    session.append_message("user", message)
+def fake_turn(session, message, context="", attachments=None):
+    session.append_message(
+        "user",
+        message,
+        attachments=attachments or [],
+    )
     session.append_event("completed", "完成")
-    session.append_message("assistant", "回答：" + message)
-    return {"answer": "回答：" + message, "tool_calls": 0}
+    answer = "回答：" + message + (f"\n上下文：{context}" if context else "")
+    session.append_message("assistant", answer)
+    return {"answer": answer, "tool_calls": 0}
 
 
 class AgentApiTests(unittest.TestCase):
@@ -99,6 +108,77 @@ class AgentApiTests(unittest.TestCase):
         session.save_artifact("reports", "report", {"ok": True})
         loaded = self.service.get_session(session.id, owner="browser-a")
         self.assertEqual(loaded["artifacts"][0]["path"], "reports/report.json")
+
+    def test_uploaded_files_are_saved_parsed_and_passed_as_context(self):
+        parsed_paths = []
+
+        def reader(paths, log=None):
+            parsed_paths.extend(Path(item) for item in paths)
+            return [
+                DocText(
+                    name="report.txt",
+                    kind="txt",
+                    text="营业收入为 100 万元",
+                    ok=True,
+                    note="本地解析",
+                )
+            ]
+
+        captured = {}
+
+        def turn(session, message, context="", attachments=None):
+            captured["context"] = context
+            captured["attachments"] = attachments
+            session.append_message("user", message, attachments=attachments or [])
+            session.append_message("assistant", "已读取文件")
+            return {"answer": "已读取文件", "tool_calls": 0}
+
+        service = AgentApiService(
+            Path(self.tmp.name) / "upload-sessions",
+            turn_runner=turn,
+            document_reader=reader,
+            context_builder=lambda docs: "### 文件：report.txt\n" + docs[0].text,
+        )
+        session = service.create_session(owner="browser-a")
+        job = service.start_chat(
+            session.id,
+            "这份财报的风险是什么？",
+            owner="browser-a",
+            uploads=[("report.txt", "营业收入为 100 万元".encode("utf-8"))],
+            run_async=False,
+        )
+
+        self.assertEqual(job.state, "done")
+        self.assertEqual(len(parsed_paths), 1)
+        self.assertTrue(parsed_paths[0].is_file())
+        self.assertIn("营业收入为 100 万元", captured["context"])
+        self.assertEqual(captured["attachments"][0]["name"], "report.txt")
+        loaded = service.get_session(session.id, owner="browser-a")
+        self.assertEqual(
+            loaded["messages"][0]["attachments"][0]["kind"], "txt"
+        )
+
+    def test_text_upload_uses_local_parser_before_ocr(self):
+        with mock.patch.object(
+            tools, "AUDIT_LOG", Path(self.tmp.name) / "audit.jsonl"
+        ), mock.patch("comps_agent.documents._try_ocr") as ocr:
+            service = AgentApiService(
+                Path(self.tmp.name) / "local-first",
+                turn_runner=fake_turn,
+            )
+            session = service.create_session(owner="browser-a")
+            job = service.start_chat(
+                session.id,
+                "总结这份文件",
+                owner="browser-a",
+                uploads=[("note.txt", "营业收入 100 万元".encode("utf-8"))],
+                run_async=False,
+            )
+        self.assertEqual(job.state, "done")
+        loaded = service.get_session(session.id, owner="browser-a")
+        self.assertEqual(loaded["messages"][0]["attachments"][0]["kind"], "txt")
+        self.assertIn("营业收入 100 万元", loaded["messages"][-1]["content"])
+        ocr.assert_not_called()
 
     def test_assistant_messages_include_safe_rendered_html(self):
         session = self.service.sessions.create(owner="browser-a")
@@ -186,7 +266,16 @@ class AgentApiTests(unittest.TestCase):
             req = urllib.request.Request(
                 base + "/api/agent/chat",
                 data=json.dumps(
-                    {"session_id": session_id, "message": "查同花顺"}
+                    {
+                        "session_id": session_id,
+                        "message": "总结附件",
+                        "files": [{
+                            "name": "note.txt",
+                            "data": base64.b64encode(
+                                "营收 100 万元".encode("utf-8")
+                            ).decode(),
+                        }],
+                    }
                 ).encode(),
                 headers={"Content-Type": "application/json"},
                 method="POST",
@@ -203,6 +292,7 @@ class AgentApiTests(unittest.TestCase):
                     break
                 time.sleep(0.01)
             self.assertEqual(state["state"], "done")
+            self.assertIn("营收 100 万元", state["result"]["answer"])
         finally:
             httpd.shutdown()
             httpd.server_close()

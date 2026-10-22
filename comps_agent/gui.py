@@ -1151,10 +1151,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/agent/chat":
             try:
                 request = agent_chat_payload(payload)
+                uploads = _decode_uploads(payload.get("files"))
                 job = self.agent_service.start_chat(
                     request["session_id"],
                     request["message"],
                     owner=self.sid,
+                    uploads=uploads,
                 )
                 self._json({"job_id": job.id}, code=202)
             except Exception as exc:  # noqa: BLE001

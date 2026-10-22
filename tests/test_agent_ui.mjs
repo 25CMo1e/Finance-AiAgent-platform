@@ -16,3 +16,6 @@ assert.match(html, /\.agent-msg table/);
 assert.match(html, /agent-report-preview/);
 assert.match(html, /报告预览/);
 assert.match(html, /\.agent-msg img/);
+assert.match(html, /id="agent-attach"/);
+assert.match(html, /id="agent-files"/);
+assert.match(html, /agentAttachedFiles/);

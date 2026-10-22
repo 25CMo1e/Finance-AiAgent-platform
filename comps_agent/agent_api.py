@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import quote
 
-from . import llm, mdrender, tools
+from . import documents, llm, mdrender, tools
 from .agent_runtime import AgentRuntime
 from .agent_service import ReportService, register_report_tools, set_report_service
 from .agent_session import AgentSessionStore
@@ -81,9 +81,13 @@ class AgentApiService:
         self,
         session_root: str | Path,
         turn_runner=None,
+        document_reader=None,
+        context_builder=None,
     ) -> None:
         self.sessions = AgentSessionStore(session_root)
         self._turn_runner = turn_runner or self._default_turn
+        self._document_reader = document_reader or documents.read_documents
+        self._context_builder = context_builder or documents.build_payload
         self._jobs: dict[str, AgentJob] = {}
         self._lock = threading.RLock()
 
@@ -125,6 +129,7 @@ class AgentApiService:
         message: str,
         owner: str,
         run_async: bool = True,
+        uploads=None,
     ) -> AgentJob:
         session = self.sessions.load(session_id, owner=owner)
         message = str(message or "").strip()
@@ -140,12 +145,12 @@ class AgentApiService:
         if run_async:
             threading.Thread(
                 target=self._execute,
-                args=(job, session, message),
+                args=(job, session, message, uploads or []),
                 daemon=True,
                 name=f"agent-{job.id}",
             ).start()
         else:
-            self._execute(job, session, message)
+            self._execute(job, session, message, uploads or [])
         return job
 
     def get_job(self, job_id: str, owner: str) -> AgentJob:
@@ -157,10 +162,16 @@ class AgentApiService:
             raise PermissionError("Agent job belongs to another browser session")
         return job
 
-    def _execute(self, job: AgentJob, session, message: str) -> None:
+    def _execute(self, job: AgentJob, session, message: str, uploads=None) -> None:
         job.state = "running"
         try:
-            result = self._turn_runner(session, message)
+            attachments, context = self._prepare_uploads(session, uploads or [])
+            result = self._turn_runner(
+                session,
+                message,
+                context=context,
+                attachments=attachments,
+            )
             job.result = result if isinstance(result, dict) else {"answer": str(result)}
             job.state = "done"
         except Exception as exc:  # noqa: BLE001 - surfaced through polling API
@@ -170,7 +181,59 @@ class AgentApiService:
         finally:
             job.finished_at = time.time()
 
-    def _default_turn(self, session, message: str) -> dict:
+    def _prepare_uploads(self, session, uploads) -> tuple[list[dict], str]:
+        if not uploads:
+            return [], ""
+        paths = []
+        for name, data in uploads:
+            path = session.save_upload(name, data)
+            paths.append(path)
+            session.append_event(
+                "document_saved",
+                f"保存附件 {path.name}",
+                path=str(path.relative_to(session.directory)),
+            )
+        docs = self._document_reader(
+            paths,
+            log=lambda text: session.append_event("document", str(text).strip()),
+        )
+        attachments = []
+        for doc in docs:
+            meta = dict(doc.meta())
+            match = next(
+                (path for path in paths if path.name == doc.name),
+                None,
+            )
+            if match is not None:
+                meta["path"] = str(match.relative_to(session.directory))
+            attachments.append(meta)
+            session.append_event(
+                "document_parsed",
+                f"{doc.name}：{'已解析' if doc.ok else '解析失败'}"
+                + (f"（{doc.note}）" if doc.note else ""),
+            )
+            safe = re.sub(r"[^0-9A-Za-z\u4e00-\u9fff_.-]+", "_", doc.name)
+            session.save_artifact(
+                "uploads",
+                safe + "-parsed",
+                {"meta": meta, "text": doc.text},
+            )
+        context = self._context_builder(docs)
+        if not context:
+            reasons = "；".join(
+                f"{item.get('name')}：{item.get('note') or '没有可用文字'}"
+                for item in attachments
+            )
+            context = "上传文件未能解析出可用文字。" + reasons
+        return attachments, context
+
+    def _default_turn(
+        self,
+        session,
+        message: str,
+        context: str = "",
+        attachments=None,
+    ) -> dict:
         tools.set_caller(session.id)
         client = MCPClient()
         register_mcp_tools(client)
@@ -179,7 +242,7 @@ class AgentApiService:
         register_peer_analysis_tools()
         set_report_service(report_service)
         try:
-            routed = peer_report_request(message)
+            routed = peer_report_request(message) if not context else None
             if routed:
                 outcome = tools.call(
                     "run_peer_analysis",
@@ -205,7 +268,11 @@ class AgentApiService:
                         "stopped_reason": "report",
                         "events": list(session.events),
                     }
-            return AgentRuntime(session).run(message)
+            return AgentRuntime(session).run(
+                message,
+                context=context,
+                attachments=attachments or [],
+            )
         finally:
             set_report_service(None)
 
