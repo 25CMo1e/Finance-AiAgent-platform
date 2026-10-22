@@ -26,11 +26,11 @@ class FakeMCP:
         if tool_name == "get_stock_financials":
             return mcp_answer(
                 "|证券代码|证券简称|日期|营业收入（单位：元）|营业总收入（单位：元）|"
-                "毛利（单位：元）|归属于母公司所有者的净利润（单位：元）|"
+                "毛利（单位：元）|营业利润（单位：元）|归属于母公司所有者的净利润（单位：元）|"
                 "资产总计（单位：元）|负债合计（单位：元）|货币资金（单位：元）|"
                 "带息债务（单位：元）|净债务（单位：元）|\n"
-                "|---|---|---|---|---|---|---|---|---|---|---|---|\n"
-                "|300033.SZ|同花顺|20260630|26.4565亿|26.4565亿|23.5387亿|"
+                "|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+                "|300033.SZ|同花顺|20260630|26.4565亿|26.4565亿|23.5387亿|9.01亿|"
                 "9.5231亿|143.0835亿|66.358亿|124.4882亿|0|-12448817873.68|"
             )
         if tool_name == "get_stock_shareholders":
@@ -84,6 +84,7 @@ class McpFinanceTests(unittest.TestCase):
         self.assertEqual(result["name"], "同花顺")
         self.assertAlmostEqual(result["fields"]["revenue"], 2_645_650_000.0)
         self.assertAlmostEqual(result["fields"]["gross_profit"], 2_353_870_000.0)
+        self.assertAlmostEqual(result["fields"]["op_profit"], 901_000_000.0)
         self.assertAlmostEqual(result["fields"]["net_profit"], 952_310_000.0)
         self.assertAlmostEqual(
             result["fields"]["net_debt"], -12_448_817_873.68

@@ -15,6 +15,7 @@ FINANCIAL_ALIASES = {
     "revenue": ("营业收入",),
     "total_revenue": ("营业总收入",),
     "gross_profit": ("毛利",),
+    "op_profit": ("营业利润",),
     "net_profit": (
         "归属于母公司所有者的净利润",
         "归属母公司股东的净利润",
@@ -26,7 +27,13 @@ FINANCIAL_ALIASES = {
     "net_debt": ("净债务",),
 }
 
-FLOW_FIELDS = ("revenue", "total_revenue", "gross_profit", "net_profit")
+FLOW_FIELDS = (
+    "revenue",
+    "total_revenue",
+    "gross_profit",
+    "op_profit",
+    "net_profit",
+)
 BALANCE_FIELDS = (
     "total_assets",
     "total_liabilities",
@@ -146,7 +153,7 @@ class MCPFinanceService:
         period = _period(period)
         display = f"{period[:4]}-{period[4:6]}-{period[6:8]}"
         query = (
-            f"{code}在{display}的营业收入、营业总收入、毛利、"
+            f"{code}在{display}的营业收入、营业总收入、毛利、营业利润、"
             "归属于母公司所有者的净利润、资产总计、负债合计、货币资金、"
             "带息债务、净债务"
         )
