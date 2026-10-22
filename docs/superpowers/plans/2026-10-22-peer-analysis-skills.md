@@ -63,7 +63,7 @@
 - `AgentApiService.get_session()` returns assistant records with `content_html`.
 - UI `agentAddMessage(role, content, contentHtml="")`.
 
-- [ ] **Step 1: Write the failing API test**
+- [x] **Step 1: Write the failing API test**
 
 ```python
 def test_assistant_messages_include_safe_rendered_html(self):
@@ -79,7 +79,7 @@ def test_assistant_messages_include_safe_rendered_html(self):
     self.assertNotIn("<script", html)
 ```
 
-- [ ] **Step 2: Run it and verify failure**
+- [x] **Step 2: Run it and verify failure**
 
 Run:
 
@@ -89,7 +89,7 @@ Run:
 
 Expected: missing `content_html`.
 
-- [ ] **Step 3: Implement server rendering**
+- [x] **Step 3: Implement server rendering**
 
 In `agent_api.py`:
 
@@ -122,7 +122,7 @@ el.innerHTML =
 
 Add CSS for `.agent-msg h1`, `h2`, `h3`, `table`, `th`, `td`, `ul`, and `p`.
 
-- [ ] **Step 4: Run API and UI tests**
+- [x] **Step 4: Run API and UI tests**
 
 ```bash
 .venv/bin/python -m unittest tests.test_agent_api -v
@@ -131,7 +131,7 @@ node tests/test_agent_ui.mjs
 
 Expected: both pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add comps_agent/agent_api.py comps_agent/webui/index.html tests/test_agent_api.py tests/test_agent_ui.mjs
@@ -152,7 +152,7 @@ git commit -m "fix: render markdown tables in agent chat"
   - `build_peer_structure(calculated: dict, tables: dict) -> dict`
   - Keys: `scope_table`, `valuation_table`, `operating_table`, `data_quality_table`, `tables`, `markdown`, `missing`.
 
-- [ ] **Step 1: Write failing table tests**
+- [x] **Step 1: Write failing table tests**
 
 ```python
 import unittest
@@ -198,7 +198,7 @@ class PeerTableTests(unittest.TestCase):
         self.assertIn("## 行业价值链与商业模式", out["markdown"])
 ```
 
-- [ ] **Step 2: Run and verify failure**
+- [x] **Step 2: Run and verify failure**
 
 ```bash
 .venv/bin/python -m unittest tests.test_peer_tables -v
@@ -206,7 +206,7 @@ class PeerTableTests(unittest.TestCase):
 
 Expected: import failure.
 
-- [ ] **Step 3: Implement fixed tables**
+- [x] **Step 3: Implement fixed tables**
 
 Use helper formatters:
 
@@ -247,7 +247,7 @@ calculated fields. Its Markdown headings are:
 ## 综合定位
 ```
 
-- [ ] **Step 4: Run table tests**
+- [x] **Step 4: Run table tests**
 
 ```bash
 .venv/bin/python -m unittest tests.test_peer_tables -v
@@ -255,7 +255,7 @@ calculated fields. Its Markdown headings are:
 
 Expected: pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add comps_agent/peer_tables.py tests/test_peer_tables.py
@@ -278,7 +278,7 @@ git commit -m "feat: build deterministic peer tables"
   - `ReportService.structure_for(dataset_id) -> dict`
   - `ReportService.generate()` result includes `dataset_id`, `report_markdown`, `tables`, `structure`, `final_answer_mode`.
 
-- [ ] **Step 1: Write failing report result tests**
+- [x] **Step 1: Write failing report result tests**
 
 ```python
 def test_report_result_contains_markdown_tables_and_structure(self):
@@ -292,7 +292,7 @@ def test_report_result_contains_markdown_tables_and_structure(self):
     self.assertIn("架构", result["structure"]["markdown"])
 ```
 
-- [ ] **Step 2: Run and verify failure**
+- [x] **Step 2: Run and verify failure**
 
 ```bash
 .venv/bin/python -m unittest tests.test_agent_service.AgentServiceTests.test_report_result_contains_markdown_tables_and_structure -v
@@ -300,7 +300,7 @@ def test_report_result_contains_markdown_tables_and_structure(self):
 
 Expected: missing result fields.
 
-- [ ] **Step 3: Implement table/structure artifacts**
+- [x] **Step 3: Implement table/structure artifacts**
 
 After `calculate_comps()`:
 
@@ -342,7 +342,7 @@ result.update({
 
 Use only companies and metrics from the calculated payload.
 
-- [ ] **Step 4: Run report tests**
+- [x] **Step 4: Run report tests**
 
 ```bash
 .venv/bin/python -m unittest tests.test_agent_service tests.test_peer_tables -v
@@ -350,7 +350,7 @@ Use only companies and metrics from the calculated payload.
 
 Expected: pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add comps_agent/agent_service.py tests/test_agent_service.py
@@ -377,7 +377,7 @@ git commit -m "feat: persist peer tables and report structure"
   - `run_peer_analysis(target, peers=None, sector="", prompt="") -> dict`
   - `export_peer_report(dataset_id, formats=("docx",)) -> dict`
 
-- [ ] **Step 1: Write failing Skill tests**
+- [x] **Step 1: Write failing Skill tests**
 
 ```python
 import unittest
@@ -407,7 +407,7 @@ class PeerSkillTests(unittest.TestCase):
         self.assertIn("| 公司 |", out["report_markdown"])
 ```
 
-- [ ] **Step 2: Run and verify failure**
+- [x] **Step 2: Run and verify failure**
 
 ```bash
 .venv/bin/python -m unittest tests.test_peer_analysis -v
@@ -415,7 +415,7 @@ class PeerSkillTests(unittest.TestCase):
 
 Expected: import failure.
 
-- [ ] **Step 3: Implement business Skills**
+- [x] **Step 3: Implement business Skills**
 
 `resolve_peer_set` uses:
 
@@ -444,7 +444,7 @@ Register six tools with session-scoped handlers:
 
 Make `generate_comps_report` call `run_peer_analysis` internally.
 
-- [ ] **Step 4: Run Skill/tool tests**
+- [x] **Step 4: Run Skill/tool tests**
 
 ```bash
 .venv/bin/python -m unittest tests.test_peer_analysis tests.test_agent_service -v
@@ -452,7 +452,7 @@ Make `generate_comps_report` call `run_peer_analysis` internally.
 
 Expected: pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add comps_agent/peer_analysis.py comps_agent/agent_service.py comps_agent/tools.py tests/test_peer_analysis.py
@@ -473,7 +473,7 @@ git commit -m "feat: expose peer analysis business skills"
   - Use `report_markdown` as the final assistant answer.
   - Do not call the model again.
 
-- [ ] **Step 1: Write failing terminal-report test**
+- [x] **Step 1: Write failing terminal-report test**
 
 ```python
 def test_terminal_report_skips_second_model_summary(self):
@@ -491,7 +491,7 @@ Register `report_tool` to return:
 {"final_answer_mode": "report", "report_markdown": "# 固定报告"}
 ```
 
-- [ ] **Step 2: Run and verify failure**
+- [x] **Step 2: Run and verify failure**
 
 ```bash
 .venv/bin/python -m unittest tests.test_agent_runtime.AgentRuntimeTests.test_terminal_report_skips_second_model_summary -v
@@ -499,7 +499,7 @@ Register `report_tool` to return:
 
 Expected: scripted chat is called a second time and raises exhausted.
 
-- [ ] **Step 3: Implement terminal handling**
+- [x] **Step 3: Implement terminal handling**
 
 In `_execute_tool_call`, return the raw `outcome`. In the tool loop:
 
@@ -523,7 +523,7 @@ Update the system prompt:
 - do not paraphrase a terminal report;
 - use `build_peer_tables` for table-only requests.
 
-- [ ] **Step 4: Run runtime tests**
+- [x] **Step 4: Run runtime tests**
 
 ```bash
 .venv/bin/python -m unittest tests.test_agent_runtime -v
@@ -531,7 +531,7 @@ Update the system prompt:
 
 Expected: pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add comps_agent/agent_runtime.py tests/test_agent_runtime.py
@@ -551,7 +551,7 @@ git commit -m "feat: return terminal peer reports directly"
 - Right artifact panel labels `report.md`, charts and datasets.
 - `report_md` artifact gets an “扩大预览” action using the existing file URL.
 
-- [ ] **Step 1: Extend failing UI contract test**
+- [x] **Step 1: Extend failing UI contract test**
 
 ```javascript
 assert.match(html, /content_html/);
@@ -559,7 +559,7 @@ assert.match(html, /agent-report-preview/);
 assert.match(html, /报告预览/);
 ```
 
-- [ ] **Step 2: Run and verify failure**
+- [x] **Step 2: Run and verify failure**
 
 ```bash
 node tests/test_agent_ui.mjs
@@ -567,7 +567,7 @@ node tests/test_agent_ui.mjs
 
 Expected: missing selectors.
 
-- [ ] **Step 3: Implement preview**
+- [x] **Step 3: Implement preview**
 
 In `agentRenderSession`:
 
@@ -578,7 +578,7 @@ In `agentRenderSession`:
 
 Add a report preview modal or dedicated right-panel `<section id="agent-report-preview">`.
 
-- [ ] **Step 4: Run UI/API tests**
+- [x] **Step 4: Run UI/API tests**
 
 ```bash
 node tests/test_agent_ui.mjs
@@ -587,7 +587,7 @@ node tests/test_agent_ui.mjs
 
 Expected: pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add comps_agent/webui/index.html tests/test_agent_ui.mjs
@@ -605,7 +605,7 @@ git commit -m "feat: preview peer reports in agent workspace"
 **Interfaces:**
 - Live smoke checks report tables, architecture sections, table Skill and terminal report.
 
-- [ ] **Step 1: Add failing smoke assertions**
+- [x] **Step 1: Add failing smoke assertions**
 
 ```python
 assert "<table" in mdrender.render(result["report_markdown"])
@@ -614,7 +614,7 @@ assert "valuation_table" in result["tables"]
 assert result["final_answer_mode"] == "report"
 ```
 
-- [ ] **Step 2: Run offline tests before live smoke**
+- [x] **Step 2: Run offline tests before live smoke**
 
 ```bash
 .venv/bin/python -m unittest discover -s tests -t . -v
@@ -623,7 +623,7 @@ node tests/test_agent_ui.mjs
 
 Expected: pass.
 
-- [ ] **Step 3: Run real MCP smoke**
+- [x] **Step 3: Run real MCP smoke**
 
 ```bash
 .venv/bin/python tests/agent_live_smoke.py
@@ -637,7 +637,7 @@ Expected:
 - valuation/operating/quality tables exist;
 - architecture sections exist.
 
-- [ ] **Step 4: Update README**
+- [x] **Step 4: Update README**
 
 Document:
 
@@ -647,7 +647,7 @@ Document:
 - Markdown rendering and report preview;
 - compatibility behavior of `generate_comps_report`.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add README.md tests/agent_live_smoke.py

@@ -465,6 +465,22 @@ MCP 当前提供 38 个只读工具，覆盖：
 每个问题最多执行 8 次工具调用。完整工具结果保存到
 `output/agent_sessions/<session-id>/raw/`，模型只接收摘要，避免上下文过载。
 
+同行业务能力分为六个 Skill：
+
+1. `resolve_peer_set`：确认目标与候选可比公司；
+2. `fetch_peer_dataset`：批量获取并标准化 MCP 数据；
+3. `build_peer_tables`：生成估值、经营、可比范围和数据质量表；
+4. `analyze_peer_structure`：生成固定七段行业架构分析；
+5. `run_peer_analysis`：一次完成取数、计算、制表和固定报告；
+6. `export_peer_report`：按数据集导出 Word/PDF。
+
+用户明确要求“同行分析”或“可比公司报告”时，Agent 直接返回
+`run_peer_analysis` 的固定报告，不再另写一套替代结构。只要求表格或架构分析时，
+可以分别调用 `build_peer_tables` 和 `analyze_peer_structure`。
+
+聊天回答由服务端安全渲染 Markdown，因此表格会显示为 HTML 表格；原始 Markdown
+仍保留用于复制和导出。会话右侧同时提供报告预览和文件下载。
+
 ### 4.2 口径：TTM 与时点值
 
 - 利润表使用 TTM：`本期累计 + 上年全年 − 上年同期累计`；

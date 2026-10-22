@@ -13,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from comps_agent import mdrender
 from comps_agent.agent_service import ReportService
 from comps_agent.agent_session import AgentSessionStore
 from comps_agent.mcp_client import MCPClient
@@ -48,6 +49,10 @@ def main() -> int:
         text = report.read_text(encoding="utf-8")
         assert "同花顺 MCP" in text
         assert "EV / LTM Revenue" in text
+        assert "<table" in mdrender.render(result["report_markdown"])
+        assert "## 行业价值链与商业模式" in result["report_markdown"]
+        assert "valuation_table" in result["tables"]
+        assert result["final_answer_mode"] == "report"
         print("report:", report)
         print(
             "companies:",
