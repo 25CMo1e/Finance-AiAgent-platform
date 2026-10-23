@@ -72,7 +72,7 @@ IDLE_CONNECTION_TIMEOUT = 75.0
 
 # Bumped whenever the frontend/backend contract changes; shown in the UI so it
 # is obvious whether the running process is the current code.
-GUI_BUILD = "v14 · AI 平台 Demo"   # v14：同行比较统一由 Agent Skills 提供
+GUI_BUILD = "v15 · AI 平台 Demo"   # v15：ChatGPT 风格金融研究 Agent
 
 
 def lan_ips() -> list[str]:

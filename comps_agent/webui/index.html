@@ -298,52 +298,263 @@
     max-height:260px;overflow:auto}
 
   /* ---- 金融研究 Agent ---- */
-  main#view-agent{display:block}
-  .agent-cols{display:grid;grid-template-columns:280px minmax(0,1fr);gap:18px;align-items:start}
-  @media (max-width:980px){ .agent-cols{grid-template-columns:1fr} }
-  .agent-stack{display:flex;flex-direction:column;gap:14px;min-width:0}
-  .agent-head{display:flex;align-items:center;gap:8px;margin-bottom:10px}
-  .agent-head h2{margin:0;flex:1}
-  .agent-sessions{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px}
-  .agent-sessions button{width:100%;text-align:left;justify-content:flex-start;overflow:hidden;
-    text-overflow:ellipsis;white-space:nowrap}
-  .agent-sessions button.active{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
-  .agent-chat-log{display:flex;flex-direction:column;gap:12px;min-height:360px;max-height:62vh;
-    overflow:auto;padding:4px 2px 14px}
-  .agent-msg{border:1px solid var(--line);border-radius:11px;padding:10px 12px;font-size:13px;
-    white-space:pre-wrap;overflow-wrap:anywhere}
-  .agent-msg.user{margin-left:16%;border-color:color-mix(in srgb,var(--accent) 35%,var(--line));
-    background:var(--accent-soft)}
-  .agent-msg.assistant{margin-right:8%;background:var(--panel)}
-  .agent-msg .who{font-size:11px;color:var(--muted);font-weight:650;margin-bottom:5px}
-  .agent-msg p{margin:0 0 8px}
-  .agent-msg p:last-child{margin-bottom:0}
-  .agent-msg h1,.agent-msg h2,.agent-msg h3{margin:12px 0 7px;line-height:1.35}
-  .agent-msg h1{font-size:19px}.agent-msg h2{font-size:16px}.agent-msg h3{font-size:14px}
-  .agent-msg table{width:100%;border-collapse:collapse;margin:9px 0;font-size:12px;background:var(--panel)}
-  .agent-msg th,.agent-msg td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+  main#view-agent{
+    display:block;max-width:none;height:calc(100dvh - 63px);padding:0;overflow:hidden;
+    background:var(--panel)
+  }
+  .agent-shell{
+    position:relative;display:grid;grid-template-columns:272px minmax(0,1fr);
+    height:100%;min-height:0;overflow:hidden
+  }
+  .agent-sidebar{
+    display:flex;flex-direction:column;min-width:0;min-height:0;
+    background:color-mix(in srgb,var(--code) 48%,var(--panel));
+    border-right:1px solid var(--line);padding:14px 12px 12px
+  }
+  .agent-sidebar-brand{display:flex;align-items:center;gap:10px;padding:2px 7px 14px}
+  .agent-sidebar-logo{
+    width:30px;height:30px;border-radius:9px;display:grid;place-items:center;flex:0 0 auto;
+    color:#fff;font-size:14px;font-weight:750;background:linear-gradient(145deg,#3155e7,#7c3aed)
+  }
+  .agent-sidebar-brand strong{display:block;font-size:13px;line-height:1.2}
+  .agent-sidebar-brand small{display:block;color:var(--muted);font-size:10.5px;margin-top:2px}
+  .agent-new-chat{
+    width:100%;justify-content:flex-start;border:1px solid var(--line);background:var(--panel);
+    border-radius:11px;padding:9px 11px;box-shadow:var(--shadow)
+  }
+  .agent-new-chat span:first-child{font-size:17px;line-height:1;font-weight:500}
+  .agent-search{
+    display:flex;align-items:center;gap:7px;margin:12px 0 10px;padding:0 10px;
+    border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--muted)
+  }
+  .agent-search input{
+    width:100%;min-width:0;border:0;outline:0;background:transparent;color:var(--ink);
+    padding:9px 0;font:inherit;font-size:12.5px
+  }
+  .agent-sidebar-label{
+    padding:5px 8px 6px;color:var(--muted);font-size:10.5px;font-weight:650;
+    letter-spacing:.3px
+  }
+  .agent-sessions{
+    list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:3px;
+    min-height:0;overflow:auto
+  }
+  .agent-session-group{
+    padding:10px 8px 3px;color:var(--muted);font-size:10.5px;font-weight:650;cursor:default
+  }
+  .agent-sessions button{
+    width:100%;display:block;text-align:left;border:0;background:transparent;padding:8px 10px;
+    border-radius:9px;color:var(--ink);font-size:12.5px;font-weight:500;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap
+  }
+  .agent-sessions button:hover{background:color-mix(in srgb,var(--code) 68%,var(--panel));color:var(--ink)}
+  .agent-sessions button.active{background:var(--accent-soft);color:var(--accent);font-weight:650}
+  .agent-sidebar-empty{padding:10px 8px;color:var(--muted);font-size:12px;line-height:1.6}
+  .agent-sidebar-status{
+    flex:0 0 auto;margin-top:auto;padding:10px 8px 0;border-top:1px solid var(--line);
+    color:var(--muted);font-size:10.5px;line-height:1.6
+  }
+  .agent-sidebar-status b{color:var(--ink);font-weight:600}
+  .agent-main{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--panel)}
+  .agent-main-head{
+    height:58px;flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:0 22px;
+    border-bottom:1px solid color-mix(in srgb,var(--line) 70%,transparent)
+  }
+  .agent-main-head h2{font-size:14px;margin:0;font-weight:650;white-space:nowrap}
+  .agent-main-title{min-width:0;display:flex;align-items:center;gap:9px}
+  .agent-session-label{
+    min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+    color:var(--muted);font-size:12px
+  }
+  .agent-head-state{
+    margin-left:auto;display:flex;align-items:center;gap:6px;color:var(--muted);font-size:11px
+  }
+  .agent-state-dot{width:7px;height:7px;border-radius:50%;background:var(--ok)}
+  .agent-state-dot.running{background:var(--warn);animation:agentPulse 1.2s ease-in-out infinite}
+  .agent-state-dot.error{background:var(--err)}
+  @keyframes agentPulse{50%{opacity:.35;transform:scale(.8)}}
+  .agent-sidebar-toggle{
+    display:none;width:34px;height:34px;padding:0;justify-content:center;border:0;background:transparent
+  }
+  .agent-conversation{flex:1 1 auto;min-height:0;overflow-y:auto}
+  .agent-chat-log{
+    width:min(860px,100%);margin:0 auto;padding:30px 30px 20px;
+    display:flex;flex-direction:column;gap:24px
+  }
+  .agent-msg{display:flex;align-items:flex-start;gap:11px;font-size:14px;line-height:1.72}
+  .agent-msg.user{justify-content:flex-end}
+  .agent-avatar{
+    width:28px;height:28px;border-radius:9px;display:grid;place-items:center;flex:0 0 auto;
+    color:#fff;background:linear-gradient(145deg,#3155e7,#7c3aed);font-size:13px;font-weight:750;
+    box-shadow:0 2px 8px -4px color-mix(in srgb,var(--accent) 70%,transparent)
+  }
+  .agent-copy{display:flex;flex-direction:column;min-width:0;max-width:min(100%,760px)}
+  .agent-msg.user .agent-copy{align-items:flex-end;max-width:min(78%,640px)}
+  .agent-msg .who{font-size:11px;line-height:1.2;color:var(--muted);font-weight:650;margin:1px 0 7px}
+  .agent-content{min-width:0;max-width:100%;overflow-wrap:anywhere;white-space:pre-wrap}
+  .agent-msg.user .agent-content{
+    white-space:pre-wrap;background:var(--accent-soft);color:var(--ink);
+    border:1px solid color-mix(in srgb,var(--accent) 20%,var(--line));
+    border-radius:18px 18px 5px 18px;padding:10px 14px
+  }
+  .agent-content p{margin:0 0 10px;white-space:normal}
+  .agent-content p:last-child{margin-bottom:0}
+  .agent-content h1,.agent-content h2,.agent-content h3,.agent-content h4{
+    line-height:1.4;white-space:normal
+  }
+  .agent-content h1{font-size:21px;margin:4px 0 12px}
+  .agent-content h2{font-size:17px;margin:22px 0 10px;padding-bottom:5px;border-bottom:1px solid var(--line)}
+  .agent-content h3{font-size:15px;margin:17px 0 8px}
+  .agent-content h4{font-size:13.5px;margin:14px 0 6px}
+  .agent-content ul,.agent-content ol{margin:8px 0 10px;padding-left:22px;white-space:normal}
+  .agent-content li{margin:4px 0}
+  .agent-content blockquote{
+    margin:12px 0;padding:8px 12px;border-left:3px solid var(--accent);
+    background:var(--accent-soft);border-radius:0 8px 8px 0;white-space:normal
+  }
+  .agent-msg table{
+    width:100%;border-collapse:collapse;margin:12px 0;font-size:12px;
+    background:var(--panel);white-space:normal
+  }
+  .agent-msg th,.agent-msg td{
+    border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top
+  }
   .agent-msg th{background:var(--code);font-weight:650}
-  .agent-msg ul,.agent-msg ol{margin:6px 0 8px;padding-left:20px}
-  .agent-msg code{background:var(--code);padding:1px 4px;border-radius:4px;font-size:12px}
-  .agent-msg img{display:block;max-width:100%;height:auto;margin:10px auto;border:1px solid var(--line);border-radius:8px;background:#fff}
-  .agent-composer{display:flex;gap:8px;align-items:flex-end;border-top:1px solid var(--line);padding-top:12px}
-  .agent-composer textarea{min-height:74px;max-height:220px;flex:1}
-  .agent-file-list{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
-  .agent-file-chip{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:8px;
-    padding:4px 8px;font-size:11.5px;background:var(--code)}
-  .agent-file-chip button{border:none;background:none;padding:0;color:var(--muted);font-size:14px;line-height:1}
+  .agent-msg code{
+    background:var(--code);padding:1px 4px;border-radius:4px;font-size:12px;white-space:normal
+  }
+  .agent-msg pre{white-space:pre;overflow:auto;background:var(--code);padding:12px;border-radius:8px}
+  .agent-msg img{
+    display:block;max-width:100%;height:auto;margin:14px auto;border:1px solid var(--line);
+    border-radius:10px;background:#fff
+  }
+  .agent-msg-attachments{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
+  .agent-msg-attachments a,.agent-msg-attachments span{
+    border:1px solid var(--line);border-radius:10px;padding:4px 9px;font-size:11px;
+    color:var(--accent);text-decoration:none;background:var(--panel)
+  }
+  .agent-msg.user .agent-msg-attachments a{
+    background:color-mix(in srgb,var(--panel) 80%,transparent);
+    border-color:color-mix(in srgb,var(--accent) 22%,var(--line))
+  }
+  .agent-msg-files{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}
+  .agent-msg-files a{
+    border:1px solid var(--line);border-radius:10px;padding:6px 10px;font-size:11.5px;
+    text-decoration:none;background:var(--code);color:var(--accent);overflow-wrap:anywhere
+  }
+  .agent-welcome{
+    min-height:min(440px,52vh);display:flex;flex-direction:column;justify-content:center;
+    align-items:center;text-align:center;padding:24px 8px
+  }
+  .agent-welcome-mark{
+    width:50px;height:50px;border-radius:15px;display:grid;place-items:center;margin-bottom:16px;
+    color:#fff;background:linear-gradient(145deg,#3155e7,#7c3aed);font-size:22px;font-weight:750;
+    box-shadow:0 12px 28px -16px color-mix(in srgb,var(--accent) 75%,transparent)
+  }
+  .agent-welcome h2{font-size:24px;letter-spacing:-.4px;margin:0 0 8px}
+  .agent-welcome>p{max-width:540px;margin:0;color:var(--muted);font-size:13.5px;line-height:1.7}
+  .agent-suggestions{
+    width:min(660px,100%);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:9px;margin-top:26px
+  }
+  .agent-suggestion{
+    display:block;text-align:left;padding:11px 13px;border:1px solid var(--line);
+    border-radius:12px;background:var(--panel);box-shadow:none;font-weight:500;font-size:12.5px;
+    line-height:1.5;color:var(--ink)
+  }
+  .agent-suggestion:hover{background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 35%,var(--line))}
+  .agent-bottom{
+    flex:0 0 auto;padding:8px 24px 16px;
+    background:linear-gradient(to top,var(--panel) 78%,transparent)
+  }
+  .agent-bottom-inner{width:min(860px,100%);margin:0 auto}
+  .agent-progress{
+    margin:0 0 8px;border:1px solid var(--line);border-radius:11px;
+    background:color-mix(in srgb,var(--code) 45%,var(--panel));font-size:11.5px
+  }
+  .agent-progress summary{
+    display:flex;align-items:center;gap:7px;padding:7px 10px;cursor:pointer;color:var(--muted);
+    list-style:none
+  }
+  .agent-progress summary::-webkit-details-marker{display:none}
+  .agent-progress summary::after{content:"⌄";margin-left:auto;transition:transform .15s}
+  .agent-progress[open] summary::after{transform:rotate(180deg)}
+  .agent-progress-dot{width:7px;height:7px;border-radius:50%;background:var(--ok)}
+  .agent-progress.busy .agent-progress-dot{background:var(--warn);animation:agentPulse 1.2s ease-in-out infinite}
+  .agent-events{
+    list-style:none;margin:0;padding:2px 12px 10px 28px;max-height:150px;overflow:auto;
+    color:var(--muted)
+  }
+  .agent-events li{padding:2px 0;font-size:11px;line-height:1.55}
+  .agent-events .tool_finished,.agent-events .completed{color:var(--ok)}
+  .agent-file-list{display:flex;flex-wrap:wrap;gap:6px;width:100%}
+  .agent-file-chip{
+    display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:9px;
+    padding:4px 8px;font-size:11px;background:var(--code);max-width:100%
+  }
+  .agent-file-chip>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .agent-file-chip small{color:var(--muted);font-size:10px;flex:0 0 auto}
+  .agent-file-chip button{
+    border:none;background:none;padding:0;color:var(--muted);font-size:13px;line-height:1;flex:0 0 auto
+  }
   .agent-file-chip button:hover{color:var(--err)}
-  .agent-msg-attachments{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
-  .agent-msg-attachments a{border:1px solid var(--line);border-radius:999px;padding:2px 7px;font-size:10.5px;color:var(--accent);text-decoration:none}
-  .agent-msg-files{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
-  .agent-msg-files a{border:1px solid var(--line);border-radius:8px;padding:5px 9px;font-size:11.5px;
-    text-decoration:none;background:var(--code);color:var(--accent);overflow-wrap:anywhere}
-  .agent-events{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-direction:column;gap:5px;
-    max-height:150px;overflow:auto}
-  .agent-events li{font-size:12px;border-left:2px solid var(--accent);padding:3px 8px;color:var(--muted)}
-  .agent-events .tool_finished{border-left-color:var(--ok)}
-  .agent-events .completed{border-left-color:var(--ok)}
-  .agent-error{color:var(--err);font-size:12px;margin-top:8px}
+  .agent-composer-shell{
+    display:flex;flex-wrap:wrap;align-items:flex-end;gap:7px;padding:8px;
+    border:1px solid color-mix(in srgb,var(--line) 88%,var(--ink));
+    border-radius:24px;background:var(--panel);
+    box-shadow:0 8px 28px -18px rgba(16,24,40,.45)
+  }
+  .agent-composer-shell:focus-within{
+    border-color:color-mix(in srgb,var(--accent) 55%,var(--line));
+    box-shadow:0 0 0 3px var(--accent-soft),0 10px 30px -18px rgba(16,24,40,.4)
+  }
+  .agent-composer-shell.dragging{
+    border-color:var(--accent);background:var(--accent-soft)
+  }
+  #agent-attach,#agent-send{
+    width:36px;height:36px;min-width:36px;padding:0;border-radius:50%;justify-content:center;flex:0 0 auto
+  }
+  #agent-attach{border:0;background:transparent;color:var(--muted)}
+  #agent-attach:hover:not(:disabled){background:var(--code);color:var(--ink)}
+  #agent-send{border:0;background:var(--accent);color:#fff;margin-left:auto}
+  #agent-send:hover:not(:disabled){background:color-mix(in srgb,var(--accent) 85%,#000);color:#fff}
+  #agent-send svg,#agent-attach svg{width:18px;height:18px;display:block}
+  #agent-message{
+    flex:1 1 220px;min-width:0;min-height:36px;max-height:180px;resize:none;
+    border:0;border-radius:0;padding:8px 2px 7px;background:transparent;
+    box-shadow:none;font-size:14px;line-height:1.55
+  }
+  #agent-message:focus{border:0;box-shadow:none}
+  .agent-composer-hint{
+    margin-top:7px;text-align:center;color:var(--muted);font-size:10.5px
+  }
+  .agent-error{width:min(860px,100%);margin:7px auto 0;color:var(--err);font-size:11.5px}
+  .agent-sidebar-scrim{display:none}
+  .agent-send-spinner{
+    width:14px;height:14px;border-radius:50%;border:2px solid rgba(255,255,255,.45);
+    border-top-color:#fff;animation:spin .7s linear infinite
+  }
+  @media (max-width:900px){
+    main#view-agent{height:calc(100dvh - 111px)}
+    .agent-shell{grid-template-columns:1fr}
+    .agent-sidebar{
+      position:absolute;z-index:30;top:0;bottom:0;left:0;width:min(86vw,320px);
+      transform:translateX(-105%);transition:transform .2s ease;box-shadow:18px 0 40px -24px rgba(0,0,0,.45)
+    }
+    .agent-sidebar.open{transform:translateX(0)}
+    .agent-sidebar-scrim{
+      display:block;position:absolute;z-index:25;inset:0;border:0;border-radius:0;
+      background:rgba(8,12,22,.36);opacity:0;pointer-events:none;transition:opacity .2s
+    }
+    .agent-sidebar-scrim.open{opacity:1;pointer-events:auto}
+    .agent-sidebar-toggle{display:inline-flex}
+    .agent-main-head{padding:0 13px}
+    .agent-chat-log{padding:22px 14px 14px;gap:20px}
+    .agent-msg.user .agent-copy{max-width:88%}
+    .agent-suggestions{grid-template-columns:1fr}
+    .agent-bottom{padding:7px 12px 12px}
+    .agent-welcome{min-height:46vh}
+  }
 
 </style>
 </head>
@@ -366,41 +577,90 @@
 </header>
 
 <main id="view-agent" hidden>
-  <div class="agent-cols">
-    <aside class="agent-stack">
-      <section class="panel">
-        <div class="agent-head">
-          <h2>研究会话</h2>
-          <button id="agent-new">新会话</button>
+  <div class="agent-shell">
+    <button type="button" class="agent-sidebar-scrim" id="agent-sidebar-scrim"
+            aria-label="关闭会话栏"></button>
+    <aside class="agent-sidebar" id="agent-sidebar">
+      <div class="agent-sidebar-brand">
+        <div class="agent-sidebar-logo">F</div>
+        <div>
+          <strong>金融研究 Agent</strong>
+          <small>iFinD MCP · 确定性计算</small>
         </div>
-        <ul class="agent-sessions" id="agent-sessions"></ul>
-      </section>
-      <section class="panel">
-        <h2>当前状态</h2>
-        <div class="kv" id="agent-status"><span class="muted">尚未创建会话</span></div>
-      </section>
+      </div>
+      <button type="button" class="agent-new-chat" id="agent-new">
+        <span>+</span><span>新会话</span>
+      </button>
+      <label class="agent-search" for="agent-session-search">
+        <span aria-hidden="true">⌕</span>
+        <input id="agent-session-search" type="search" placeholder="搜索会话"
+               autocomplete="off" aria-label="搜索会话">
+      </label>
+      <div class="agent-sidebar-label">最近会话</div>
+      <ul class="agent-sessions" id="agent-sessions"></ul>
+      <div class="agent-sidebar-status" id="agent-status">
+        <span>尚未创建会话</span>
+      </div>
     </aside>
 
-    <section class="panel">
-      <div class="agent-head">
-        <h2>金融研究 Agent</h2>
-        <span class="muted" id="agent-session-label">新会话</span>
-      </div>
-      <ul class="agent-events" id="agent-events"></ul>
-      <div class="agent-chat-log" id="agent-chat">
-        <div class="muted">可以直接问公司、财务、新闻、宏观和行情；要求时会生成同行比较报告。</div>
-      </div>
-      <div class="agent-file-list" id="agent-file-list"></div>
-      <div class="agent-composer">
-        <button type="button" id="agent-attach" title="添加要一起分析的文件">添加文件</button>
-        <input type="file" id="agent-files" multiple hidden
-               accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.md,.csv,.tsv,.json,.html,.rtf,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp,.odt,.ods,.odp,.epub">
-        <textarea id="agent-message" placeholder="例如：同花顺最近三年收入趋势怎么样？它和东方财富的主要差异是什么？（Enter 发送，Shift + Enter 换行）"></textarea>
-        <button class="primary" id="agent-send">发送</button>
-      </div>
-      <div class="agent-error" id="agent-error"></div>
-    </section>
+    <section class="agent-main">
+      <header class="agent-main-head">
+        <button type="button" class="agent-sidebar-toggle" id="agent-sidebar-toggle"
+                aria-label="打开会话栏">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none"
+               stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round"/>
+          </svg>
+        </button>
+        <div class="agent-main-title">
+          <h2>金融研究 Agent</h2>
+          <span class="agent-session-label" id="agent-session-label">新会话</span>
+        </div>
+        <div class="agent-head-state">
+          <span class="agent-state-dot" id="agent-state-dot"></span>
+          <span id="agent-state-label">就绪</span>
+        </div>
+      </header>
 
+      <div class="agent-conversation">
+        <div class="agent-chat-log" id="agent-chat"></div>
+      </div>
+
+      <div class="agent-bottom">
+        <div class="agent-bottom-inner">
+          <details class="agent-progress" id="agent-progress" hidden>
+            <summary>
+              <span class="agent-progress-dot"></span>
+              <span id="agent-progress-label">研究过程</span>
+            </summary>
+            <ul class="agent-events" id="agent-events"></ul>
+          </details>
+
+          <div class="agent-composer-shell" id="agent-composer-shell">
+            <div class="agent-file-list" id="agent-file-list"></div>
+            <input type="file" id="agent-files" multiple hidden
+                   accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.md,.csv,.tsv,.json,.html,.rtf,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp,.odt,.ods,.odp,.epub">
+            <button type="button" id="agent-attach" title="添加文件" aria-label="添加文件">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                   aria-hidden="true">
+                <path d="M20.5 11.5 12 20a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8l8.3-8.3"
+                      stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+            <textarea id="agent-message" rows="1"
+                      placeholder="给金融研究 Agent 发送消息"></textarea>
+            <button type="button" id="agent-send" aria-label="发送">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                   aria-hidden="true">
+                <path d="M12 19V5m0 0-6 6m6-6 6 6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+          </div>
+          <div class="agent-composer-hint">Enter 发送 · Shift + Enter 换行</div>
+          <div class="agent-error" id="agent-error"></div>
+        </div>
+      </div>
+    </section>
   </div>
 </main>
 
@@ -678,6 +938,10 @@ let agentSessionId = "";  // 当前金融研究 Agent 会话
 let agentBusy = false;
 let agentSessions = [];
 let agentAttachedFiles = [];
+let agentSessionSearch = "";
+let agentRenderedSessionId = "";
+let agentRenderedMessageSignature = "";
+let agentProgressUserOpen = null;
 
 async function api(path, opts){
   const res = await fetch(path, opts);
@@ -817,6 +1081,23 @@ function switchView(view){
 }
 
 // ---- 金融研究 Agent ------------------------------------------------
+function agentSetSidebar(open){
+  $("agent-sidebar").classList.toggle("open", !!open);
+  $("agent-sidebar-scrim").classList.toggle("open", !!open);
+}
+
+function agentSessionGroup(item){
+  const updated = Number(item.updated || 0);
+  if(!updated) return "更早";
+  const date = new Date(updated);
+  const now = new Date();
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  if(updated >= start) return "今天";
+  if(updated >= start - 86400000) return "昨天";
+  if(updated >= start - 7 * 86400000) return "过去 7 天";
+  return "更早";
+}
+
 function agentSaveSessions(){
   try{ localStorage.setItem("comps_agent_sessions", JSON.stringify(agentSessions.slice(0, 30))); }catch(e){}
 }
@@ -836,17 +1117,40 @@ function agentRemember(id, title){
   renderAgentSessions();
 }
 
+function agentRenderSessionSearch(value){
+  agentSessionSearch = String(value || "").trim().toLowerCase();
+  renderAgentSessions();
+}
+
 function renderAgentSessions(){
   const box = $("agent-sessions");
-  if(!agentSessions.length){
-    box.innerHTML = '<li class="muted" style="border:none">暂无会话</li>';
+  const visible = agentSessions
+    .filter(item=>{
+      if(!agentSessionSearch) return true;
+      return `${item.title || ""} ${item.id || ""}`.toLowerCase().includes(agentSessionSearch);
+    })
+    .sort((a,b)=>(b.updated||0)-(a.updated||0));
+  if(!visible.length){
+    box.innerHTML = `<li class="agent-sidebar-empty">${
+      agentSessionSearch ? "没有匹配的会话" : "暂无会话"
+    }</li>`;
     return;
   }
-  box.innerHTML = agentSessions.map(item=>`
+  let group = "";
+  let items = "";
+  for(const item of visible){
+    const nextGroup = agentSessionGroup(item);
+    if(nextGroup !== group){
+      group = nextGroup;
+      items += `<li class="agent-session-group">${group}</li>`;
+    }
+    items += `
     <li><button type="button" data-agent-session="${escapeHtml(item.id)}"
       class="${item.id === agentSessionId ? "active" : ""}">
       ${escapeHtml(item.title || "新会话")}
-    </button></li>`).join("");
+    </button></li>`;
+  }
+  box.innerHTML = items;
   box.querySelectorAll("button[data-agent-session]").forEach(btn=>{
     btn.onclick = ()=> agentLoadSession(btn.dataset.agentSession);
   });
@@ -857,15 +1161,20 @@ function agentArtifactUrl(sessionId, path){
     + path.split("/").map(encodeURIComponent).join("/") + "?download=1";
 }
 
+function agentScrollConversationToBottom(conversation=null){
+  const scroller = conversation
+    || ($("agent-chat") && $("agent-chat").closest(".agent-conversation"));
+  if(scroller) scroller.scrollTop = scroller.scrollHeight;
+}
+
 function agentAddMessage(role, content, contentHtml, attachments, artifacts, sessionId){
   const box = $("agent-chat");
-  const empty = box.querySelector(".muted");
+  const empty = box.querySelector("#agent-welcome");
   if(empty && !box.querySelector(".agent-msg")) box.innerHTML = "";
   const el = document.createElement("div");
   el.className = "agent-msg " + role;
-  el.innerHTML = `<div class="who">${role === "user" ? "你" : "金融研究 Agent"}</div>`
-    + (contentHtml || escapeHtml(content || ""))
-    + ((attachments || []).length
+  const isUser = role === "user";
+  const attachmentHtml = (attachments || []).length
       ? '<div class="agent-msg-attachments">'
         + attachments.map(item=>{
             const label = escapeHtml(item.name || "附件");
@@ -874,59 +1183,166 @@ function agentAddMessage(role, content, contentHtml, attachments, artifacts, ses
             return `<a href="${escapeHtml(href)}" download>${label}</a>`;
           }).join("")
         + "</div>"
-      : "")
-    + ((artifacts || []).length
+      : "";
+  const artifactHtml = (artifacts || []).length
       ? '<div class="agent-msg-files">'
         + artifacts.map(item=>{
             const href = agentArtifactUrl(sessionId, item.path);
             return `<a href="${escapeHtml(href)}" download>${escapeHtml(item.label || item.path)}</a>`;
           }).join("")
         + "</div>"
-      : "");
+      : "";
+  el.innerHTML = (isUser ? "" : '<div class="agent-avatar" aria-hidden="true">✦</div>')
+    + '<div class="agent-copy">'
+    + (isUser ? "" : '<div class="who">金融研究 Agent</div>')
+    + `<div class="agent-content">${contentHtml || escapeHtml(content || "")}</div>`
+    + attachmentHtml
+    + artifactHtml
+    + "</div>";
   box.appendChild(el);
-  box.scrollTop = box.scrollHeight;
 }
 
-function agentRenderSession(data){
-  const messages = data.messages || [];
+function agentShowWelcome(){
   const box = $("agent-chat");
-  box.innerHTML = "";
-  const visible = messages.filter(item=>item.role === "user" || item.role === "assistant");
-  if(!visible.length){
-    box.innerHTML = '<div class="muted">可以直接问公司、财务、新闻、宏观和行情；要求时会生成同行比较报告。</div>';
-  }else{
-    visible.forEach(item=>agentAddMessage(
-      item.role, item.content, item.content_html, item.attachments,
-      item.artifacts, data.id
-    ));
-  }
+  box.innerHTML = `
+    <div class="agent-welcome" id="agent-welcome">
+      <div class="agent-welcome-mark" aria-hidden="true">✦</div>
+      <h2>今天想研究什么？</h2>
+      <p>可以查询公司、财务、行情、新闻和宏观数据，也可以带上材料做多轮分析，并按需生成报告。</p>
+      <div class="agent-suggestions">
+        <button type="button" class="agent-suggestion" data-agent-prompt="分析同花顺最近三年的收入、利润和现金流趋势">分析同花顺最近三年的收入、利润和现金流趋势</button>
+        <button type="button" class="agent-suggestion" data-agent-prompt="对比同行业公司的估值、增长和盈利能力">对比同行业公司的估值、增长和盈利能力</button>
+        <button type="button" class="agent-suggestion" data-agent-prompt="查一下今天的宏观数据和行业新闻">查一下今天的宏观数据和行业新闻</button>
+        <button type="button" class="agent-suggestion" data-agent-prompt="总结我上传的文件，并列出关键风险">总结我上传的文件，并列出关键风险</button>
+      </div>
+    </div>`;
+  box.querySelectorAll("[data-agent-prompt]").forEach(btn=>{
+    btn.onclick = ()=>{
+      const input = $("agent-message");
+      input.value = btn.dataset.agentPrompt || "";
+      agentResizeComposer();
+      agentUpdateComposerState();
+      input.focus();
+    };
+  });
+}
 
-  const events = data.events || [];
+function agentProgressState(state, events){
+  const rows = Array.isArray(events) ? events : [];
+  const latest = rows[rows.length - 1];
+  const busy = state === "running" || state === "queued";
+  if(!latest && !busy){
+    return {visible:false, busy:false, open:false, label:"研究过程"};
+  }
+  return {
+    visible:true,
+    busy,
+    open:busy,
+    label:busy
+      ? (latest && latest.summary ? latest.summary : "正在研究")
+      : "研究过程",
+  };
+}
+
+function agentMessagesSignature(messages){
+  return (messages || []).map(item=>[
+    item.ts || "",
+    item.role || "",
+    String(item.content || "").length,
+    (item.tool_calls || []).length,
+    (item.artifacts || []).length,
+    (item.attachments || []).length,
+  ].join(":")).join("|");
+}
+
+function agentRenderProgress(data, events){
+  const progress = agentProgressState(data.state, events);
+  const progressBox = $("agent-progress");
+  progressBox.hidden = !progress.visible;
+  progressBox.classList.toggle("busy", progress.busy);
+  $("agent-progress-label").textContent = progress.label;
   $("agent-events").innerHTML = events.slice(-12).map(item=>`
     <li class="${escapeHtml(item.kind || "")}">${escapeHtml(item.summary || "")}</li>
   `).join("");
+  if(!progress.visible) return;
+  progressBox.open = agentProgressUserOpen === null
+    ? progress.open
+    : agentProgressUserOpen;
+}
 
+function agentRenderSession(data, options={}){
+  const messages = data.messages || [];
+  const box = $("agent-chat");
+  const visible = messages.filter(item=>
+    item.role === "user"
+    || (item.role === "assistant" && !(item.tool_calls || []).length)
+  );
+  const signature = agentMessagesSignature(visible);
+  const sameSession = agentRenderedSessionId === data.id;
+  if(!sameSession) agentProgressUserOpen = null;
+  const shouldRenderMessages = !sameSession
+    || signature !== agentRenderedMessageSignature;
+  if(shouldRenderMessages){
+    const conversation = box.closest(".agent-conversation");
+    const previousTop = conversation ? conversation.scrollTop : 0;
+    const nearBottom = conversation
+      ? conversation.scrollHeight - previousTop - conversation.clientHeight < 80
+      : true;
+    box.innerHTML = "";
+    if(!visible.length){
+      agentShowWelcome();
+    }else{
+      visible.forEach(item=>agentAddMessage(
+        item.role, item.content, item.content_html, item.attachments,
+        item.artifacts, data.id
+      ));
+    }
+    agentRenderedSessionId = data.id;
+    agentRenderedMessageSignature = signature;
+    if(conversation){
+      if(options.forceScroll || !sameSession || nearBottom){
+        agentScrollConversationToBottom(conversation);
+      }else{
+        conversation.scrollTop = previousTop;
+      }
+    }
+  }
+
+  const events = data.events || [];
+  agentRenderProgress(data, events);
+
+  const states = {idle:"就绪", running:"研究中", queued:"排队中", error:"出错"};
+  const state = states[data.state] || data.state || "就绪";
+  $("agent-state-label").textContent = state;
+  $("agent-state-dot").className = "agent-state-dot"
+    + (data.state === "running" || data.state === "queued" ? " running" : "")
+    + (data.state === "error" ? " error" : "");
   $("agent-status").innerHTML =
-    `<div>会话：<b>${escapeHtml(data.id)}</b></div>` +
-    `<div>状态：${escapeHtml(data.state || "idle")}</div>` +
-    `<div>消息：${messages.length} · 事件：${events.length}</div>` +
-    (data.current_goal ? `<div>目标：${escapeHtml(data.current_goal)}</div>` : "");
-  $("agent-session-label").textContent = "会话 " + data.id;
+    `<div><b>${escapeHtml(state)}</b> · ${messages.length} 条消息</div>` +
+    `<div title="${escapeHtml(data.id)}">会话 ${escapeHtml(data.id)}</div>`;
+  $("agent-session-label").textContent = data.current_goal || "新会话";
 }
 
 async function agentLoadSession(id){
   if(!id) return null;
   try{
     const data = await api("/api/agent/sessions/" + encodeURIComponent(id));
+    if(agentSessionId !== id){
+      agentRenderedSessionId = "";
+      agentRenderedMessageSignature = "";
+      agentProgressUserOpen = null;
+    }
     agentSessionId = id;
     agentRemember(id, data.current_goal || "");
-    agentRenderSession(data);
+    agentRenderSession(data, {forceScroll:true});
+    agentSetSidebar(false);
     return data;
   }catch(err){
     agentSessions = agentSessions.filter(item=>item.id !== id);
     agentSaveSessions();
     if(agentSessionId === id) agentSessionId = "";
     renderAgentSessions();
+    agentShowWelcome();
     return null;
   }
 }
@@ -938,8 +1354,14 @@ async function agentCreateSession(){
     body: "{}",
   });
   agentSessionId = data.session_id;
+  agentRenderedSessionId = "";
+  agentRenderedMessageSignature = "";
+  agentProgressUserOpen = null;
   agentRemember(agentSessionId, "新会话");
-  agentRenderSession(data.session);
+  agentRenderSession(data.session, {forceScroll:true});
+  agentSetSidebar(false);
+  agentResizeComposer();
+  $("agent-message").focus();
   return agentSessionId;
 }
 
@@ -949,19 +1371,31 @@ async function agentEnsureSession(){
 
 function agentSetBusy(value){
   agentBusy = !!value;
-  $("agent-send").disabled = agentBusy;
   $("agent-new").disabled = agentBusy;
-  $("agent-send").textContent = agentBusy ? "研究中…" : "发送";
+  $("agent-send").setAttribute("aria-label", agentBusy ? "研究中" : "发送");
+  $("agent-send").innerHTML = agentBusy
+    ? '<span class="agent-send-spinner" aria-hidden="true"></span>'
+    : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 19V5m0 0-6 6m6-6 6 6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  agentUpdateComposerState();
 }
 
 async function agentPollJob(jobId){
   while(true){
     const job = await api("/api/agent/jobs/" + encodeURIComponent(jobId));
-    await agentLoadSession(agentSessionId);
+    await agentRefreshSession();
     if(job.state === "done") return job;
     if(job.state === "error") throw new Error(job.error || "Agent 任务失败");
     await new Promise(resolve=>setTimeout(resolve, 900));
   }
+}
+
+async function agentRefreshSession(){
+  if(!agentSessionId) return null;
+  const data = await api(
+    "/api/agent/sessions/" + encodeURIComponent(agentSessionId)
+  );
+  agentRenderSession(data);
+  return data;
 }
 
 async function agentSend(){
@@ -976,7 +1410,9 @@ async function agentSend(){
     const files = await agentCollectFiles();
     const attachmentMeta = agentAttachedFiles.map(file=>({name: file.name}));
     agentAddMessage("user", message, "", attachmentMeta, [], id);
+    agentScrollConversationToBottom();
     input.value = "";
+    agentResizeComposer();
     if(!agentSessions.find(item=>item.id === id)?.title ||
        agentSessions.find(item=>item.id === id)?.title === "新会话"){
       agentRemember(id, message.slice(0, 36));
@@ -997,16 +1433,27 @@ async function agentSend(){
 }
 
 function agentQuestionKeydown(event){
-  if(event.key === "Enter" && !event.shiftKey){
+  if(event.key === "Enter" && !event.shiftKey
+     && !event.isComposing && event.keyCode !== 229){
     event.preventDefault();
     agentSend();
   }
 }
 
+function agentResizeComposer(){
+  const input = $("agent-message");
+  input.style.height = "auto";
+  input.style.height = Math.min(input.scrollHeight, 180) + "px";
+}
+
+function agentUpdateComposerState(){
+  $("agent-send").disabled = agentBusy || !$("agent-message").value.trim();
+}
+
 function agentRenderFiles(){
   const box = $("agent-file-list");
   box.innerHTML = agentAttachedFiles.map((file,index)=>`
-    <span class="agent-file-chip">${escapeHtml(file.name)}
+    <span class="agent-file-chip"><span>${escapeHtml(file.name)}</span>
       <small>${fmtSize(file.size)}</small>
       <button type="button" data-agent-file="${index}" title="移除">×</button>
     </span>`).join("");
@@ -1049,21 +1496,55 @@ function agentRestoreSession(){
   }catch(e){}
   renderAgentSessions();
   if(saved) agentLoadSession(saved);
+  else agentShowWelcome();
 }
 
 function agentInit(){
   $("agent-send").onclick = agentSend;
   $("agent-attach").onclick = ()=> $("agent-files").click();
+  $("agent-message").addEventListener("input", ()=>{
+    agentResizeComposer();
+    agentUpdateComposerState();
+  });
   $("agent-files").onchange = (event)=>{
     agentAddFiles(event.target.files);
     event.target.value = "";
   };
+  $("agent-session-search").addEventListener("input", event=>{
+    agentRenderSessionSearch(event.target.value);
+  });
+  $("agent-sidebar-toggle").onclick = ()=> agentSetSidebar(true);
+  $("agent-sidebar-scrim").onclick = ()=> agentSetSidebar(false);
+  $("agent-progress").querySelector("summary").addEventListener("click", ()=>{
+    agentProgressUserOpen = !$("agent-progress").open;
+  });
+  const shell = $("agent-composer-shell");
+  ["dragenter","dragover"].forEach(name=>{
+    shell.addEventListener(name, event=>{
+      event.preventDefault();
+      shell.classList.add("dragging");
+    });
+  });
+  ["dragleave","drop"].forEach(name=>{
+    shell.addEventListener(name, event=>{
+      event.preventDefault();
+      shell.classList.remove("dragging");
+    });
+  });
+  shell.addEventListener("drop", event=>{
+    if(event.dataTransfer && event.dataTransfer.files) agentAddFiles(event.dataTransfer.files);
+  });
   $("agent-new").onclick = async ()=>{
     if(agentBusy) return;
     $("agent-error").textContent = "";
     try{ await agentCreateSession(); }catch(err){ $("agent-error").textContent = err.message; }
   };
   $("agent-message").addEventListener("keydown", agentQuestionKeydown);
+  document.addEventListener("keydown", event=>{
+    if(event.key === "Escape") agentSetSidebar(false);
+  });
+  agentResizeComposer();
+  agentUpdateComposerState();
   agentRestoreSession();
 }
 
