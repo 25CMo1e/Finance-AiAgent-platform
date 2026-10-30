@@ -123,7 +123,7 @@ def _render_pdf_pages(path: str, dpi: int, max_pages: int) -> list[bytes]:
         zoom = dpi / 72.0
         matrix = fitz.Matrix(zoom, zoom)
         for page in doc:
-            if len(out) >= max_pages:
+            if max_pages > 0 and len(out) >= max_pages:
                 break
             pix = page.get_pixmap(matrix=matrix, alpha=False)
             out.append(pix.tobytes("png"))

@@ -953,19 +953,20 @@ async function api(path, opts){
   return res.headers.get("content-type")?.includes("json") ? res.json() : res.text();
 }
 
-// 上传专用：fetch 拿不到上传进度，所以用 XHR；再配两道保险，避免「静默卡死」：
+// 上传专用：fetch 拿不到上传进度，所以用 XHR；重点避免「静默卡死」：
 //   ① 只在请求体上传阶段计时：连续 60 秒没有任何上传进度 → 判定网络中断；
 //      上传完成后服务端可能 OCR / 切块 / 建向量好几分钟，不能按“上传停滞”中止。
-//   ② 30 分钟总时长上限 → 极端慢的连接也不会无限等下去。
+//   ② 不设总时长上限 → 大文件 OCR 可以持续到任务真正结束，而不是被页数取消后
+//      又被一个隐藏的 30 分钟上限截断。
 // 服务端同样有读请求体超时（45 秒无数据即回 408），两边一起兜。
-const UPLOAD_STALL_MS = 60 * 1000, UPLOAD_HARD_MS = 30 * 60 * 1000;
+const UPLOAD_STALL_MS = 60 * 1000;
 
 function uploadJson(path, body, {onProgress, onUploaded} = {}){
   return new Promise((resolve, reject)=>{
     const xhr = new XMLHttpRequest();
     xhr.open("POST", path);
     xhr.setRequestHeader("Content-Type", "application/json");
-    xhr.timeout = UPLOAD_HARD_MS;
+    xhr.timeout = 0;
     let lastTick = Date.now(), settled = false, uploadDone = false;
     const watch = setInterval(()=>{
       if(!uploadDone && Date.now() - lastTick > UPLOAD_STALL_MS){
@@ -990,7 +991,6 @@ function uploadJson(path, body, {onProgress, onUploaded} = {}){
       fail(detail || "服务器拒绝了这次提交。");
     };
     xhr.onerror = ()=> fail("网络错误：上传过程中连接被中断。请重试；材料较大时建议压缩后再提交。");
-    xhr.ontimeout = ()=> fail(`处理超时：超过 ${UPLOAD_HARD_MS/60000} 分钟仍未完成。请检查 OCR 服务后重试，或把大文件拆小。`);
     try{ xhr.send(body); }catch(err){ fail("提交失败：" + err.message); }
   });
 }
@@ -1618,6 +1618,8 @@ async function refreshOcrStatus(){
 
 function renderOcrStatus(){
   const s = ocrState || {}, h = s.health || {}, on = !!h.ok;
+  const pageText = Number(s.max_pages) > 0 ? `单文件最多 ${s.max_pages} 页` : "单文件不限页";
+  const timeoutText = Number(s.timeout) > 0 ? `客户端超时 ${s.timeout}s` : "客户端不限时";
   const head = [
     pill(on, on ? "服务在线" : "服务不可用", on ? "ok" : "warn"),
     pill(!!s.configured, s.configured ? "已配置地址" : "未配置 COMPS_OCR_URL", s.configured ? "ok" : "warn"),
@@ -1627,7 +1629,7 @@ function renderOcrStatus(){
     ["地址", s.url || "（空）"],
     ["引擎", `${h.engine || "?"} ${h.engine_version || ""}`.trim()],
     ["已关闭子模块", (h.disabled_modules || []).join("、") || "无（全部启用）"],
-    ["渲染参数", `${s.dpi} DPI · 单文件最多 ${s.max_pages} 页 · 客户端超时 ${s.timeout}s`],
+    ["渲染参数", `${s.dpi} DPI · ${pageText} · ${timeoutText}`],
     ["解析器指纹", s.signature || ""]
   ].map(([k,v])=>`<div style="flex-basis:100%"><span class="muted">${k}</span> ${escapeHtml(String(v))}</div>`).join("");
   const note = h.note ? `<div style="flex-basis:100%" class="muted">说明：${escapeHtml(h.note)}</div>` : "";

@@ -326,6 +326,40 @@ def _fake_fitz(page_count: int) -> types.ModuleType:
     return module
 
 
+class _RenderPix:
+    def __init__(self, tag: bytes) -> None:
+        self.tag = tag
+
+    def tobytes(self, _fmt: str) -> bytes:
+        return self.tag
+
+
+class _RenderPage:
+    def __init__(self, number: int) -> None:
+        self.number = number
+
+    def get_pixmap(self, matrix=None, alpha=False) -> _RenderPix:
+        return _RenderPix(f"page-{self.number}".encode())
+
+
+class _RenderDoc:
+    def __init__(self, page_count: int) -> None:
+        self.pages = [_RenderPage(i) for i in range(page_count)]
+
+    def __iter__(self):
+        return iter(self.pages)
+
+    def close(self) -> None:
+        pass
+
+
+def _fake_render_fitz(page_count: int) -> types.ModuleType:
+    module = types.ModuleType("fitz")
+    module.open = lambda path=None: _RenderDoc(page_count)
+    module.Matrix = lambda *_args: object()
+    return module
+
+
 class TestPageLimit(unittest.TestCase):
     """页数上限必须真的执行。
 
@@ -368,6 +402,26 @@ class TestPageLimit(unittest.TestCase):
         path, truncated = engines._limit_pdf_pages(src, 50)  # noqa: SLF001
         self.assertFalse(truncated)
         self.assertEqual(path, src)
+
+    def test_zero_renders_every_page(self) -> None:
+        """CPU 兜底引擎也必须把 0 理解成不设页数上限，包括 500 页以上。"""
+
+        with mock.patch.dict(sys.modules, {"fitz": _fake_render_fitz(501)}):
+            pages = engines._render_pdf_pages("doc.pdf", 200, 0)  # noqa: SLF001
+        self.assertEqual(len(pages), 501)
+        self.assertEqual(pages[-1], b"page-500")
+
+    def test_zero_does_not_clip_a_pdf(self) -> None:
+        src = self._src()
+        with mock.patch.dict(sys.modules, {"fitz": _fake_fitz(501)}):
+            path, truncated = engines._limit_pdf_pages(src, 0)  # noqa: SLF001
+        self.assertFalse(truncated)
+        self.assertEqual(path, src)
+
+    def test_positive_cap_still_limits_cpu_rendering(self) -> None:
+        with mock.patch.dict(sys.modules, {"fitz": _fake_render_fitz(73)}):
+            pages = engines._render_pdf_pages("doc.pdf", 200, 12)  # noqa: SLF001
+        self.assertEqual(len(pages), 12)
 
 
 class _Page:

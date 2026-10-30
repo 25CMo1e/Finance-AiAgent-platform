@@ -12,9 +12,9 @@ OCR 服务不可用时行为与改造前完全一致——不会因为远程服�
 ------------------------------------------------------------------
 COMPS_OCR_URL           服务地址，如 ``http://ocr-win:8766``；留空 = 关闭兜底
 COMPS_OCR_TOKEN         Bearer 口令，与服务端 ``COMPS_OCR_TOKEN`` 一致
-COMPS_OCR_TIMEOUT       单文件总预算（秒，默认 300）
+COMPS_OCR_TIMEOUT       单文件总预算（秒；0 = 不限时）
 COMPS_OCR_DPI           渲染 DPI（默认 200；6GB 显存下别再往上加）
-COMPS_OCR_MAX_PAGES     单文件页数上限（默认 50）
+COMPS_OCR_MAX_PAGES     单文件页数上限（默认 0 = 不设上限）
 COMPS_OCR_CACHE         结果缓存目录（默认 ``<仓库>/.cache/ocr``）
 COMPS_OCR_ALLOW_PUBLIC  1 = 允许把内部材料发往公网端点（默认 0，只允许内网/组网地址）
 
@@ -74,13 +74,15 @@ class OcrResult:
 # --------------------------------------------------------------------------- #
 
 
-# 超时预算：默认值必须跟页数走。固定 300 秒和 50 页的上限自相矛盾——
-# 按实测约 6 秒/页，50 页光推理就要 300 秒，再算上上传必然超时。
+# 超时预算：配置正数页数上限时按页数缩放；不限页时也默认不限总时长，
+# 避免页数取消后又被一个隐藏的固定超时截断。
 PER_PAGE_BUDGET = 12.0     # 秒/页，给实测值留一倍余量
 UPLOAD_BUDGET = 120.0      # 上传 + 排队
 
 
 def _budget_for(max_pages: int) -> float:
+    if max_pages <= 0:
+        return 0.0
     return max(300.0, max_pages * PER_PAGE_BUDGET + UPLOAD_BUDGET)
 
 
@@ -96,11 +98,12 @@ def _num(name: str, default: float) -> float:
 
 def _config() -> dict:
     llm._load_dotenv()  # noqa: SLF001 - 与项目其它模块共用一份 .env 加载
-    max_pages = int(_num("COMPS_OCR_MAX_PAGES", 50))
+    max_pages = max(0, int(_num("COMPS_OCR_MAX_PAGES", 0)))
+    timeout = max(0.0, _num("COMPS_OCR_TIMEOUT", _budget_for(max_pages)))
     return {
         "url": (os.environ.get("COMPS_OCR_URL") or "").strip().rstrip("/"),
         "token": (os.environ.get("COMPS_OCR_TOKEN") or "").strip(),
-        "timeout": _num("COMPS_OCR_TIMEOUT", _budget_for(max_pages)),
+        "timeout": timeout,
         "dpi": int(_num("COMPS_OCR_DPI", 200)),
         "max_pages": max_pages,
         "cache": Path(os.environ.get("COMPS_OCR_CACHE") or DEFAULT_CACHE),
@@ -254,7 +257,7 @@ def signature(max_age: float = 900.0) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# 结果缓存（键：文件哈希 + dpi + 页数上限；命中还要求引擎指纹一致）
+# 结果缓存（键：文件哈希 + dpi + 页数策略；命中还要求引擎指纹一致）
 # --------------------------------------------------------------------------- #
 
 
@@ -334,9 +337,9 @@ def ocr_bytes(name: str, data: bytes, *, use_cache: bool = True) -> OcrResult:
     if not job_id:
         return OcrResult(error=f"服务未返回 job_id：{_short(job)}")
 
-    deadline = started + cfg["timeout"]
+    deadline = started + cfg["timeout"] if cfg["timeout"] > 0 else None
     delay, misses = 1.0, 0
-    while time.time() < deadline:
+    while deadline is None or time.time() < deadline:
         time.sleep(delay)
         delay = min(delay * 1.5, 5.0)
         try:

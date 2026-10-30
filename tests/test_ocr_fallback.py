@@ -6,6 +6,7 @@ PP-StructureV3 服务再试一次。这里全部打桩，不发任何真实网�
 
 from __future__ import annotations
 
+import os
 import shutil
 import tempfile
 import unittest
@@ -120,6 +121,38 @@ class TestTimeoutBudget(unittest.TestCase):
 
     def test_has_a_floor_for_tiny_documents(self) -> None:
         self.assertGreaterEqual(ocr._budget_for(1), 300.0)
+
+
+class TestUnlimitedPagesByDefault(unittest.TestCase):
+    """知识库入库不该默认截断长文档。
+
+    ``COMPS_OCR_MAX_PAGES=0`` 表示不设页数上限；不配置时也用 0。
+    正数仍然保留为运维主动限流的手段，不能把已有配置语义改掉。
+    """
+
+    def _config(self, page_value: str | None, timeout_value: str = "") -> dict:
+        values = {"COMPS_OCR_TIMEOUT": timeout_value}
+        with mock.patch.dict(os.environ, values, clear=False), \
+                mock.patch.object(ocr.llm, "_load_dotenv", return_value=None):
+            if page_value is None:
+                os.environ.pop("COMPS_OCR_MAX_PAGES", None)
+            else:
+                os.environ["COMPS_OCR_MAX_PAGES"] = page_value
+            return ocr._config()
+
+    def test_no_page_cap_when_unset(self) -> None:
+        cfg = self._config(None)
+        self.assertEqual(cfg["max_pages"], 0)
+        self.assertEqual(cfg["timeout"], 0, "不限页时默认也不该留下固定总超时")
+
+    def test_explicit_zero_means_unlimited(self) -> None:
+        self.assertEqual(self._config("0")["max_pages"], 0)
+        self.assertEqual(ocr._budget_for(0), 0)
+
+    def test_positive_page_cap_remains_supported(self) -> None:
+        cfg = self._config("80")
+        self.assertEqual(cfg["max_pages"], 80)
+        self.assertGreater(cfg["timeout"], 0)
 
 
 class TestSignatureStability(unittest.TestCase):

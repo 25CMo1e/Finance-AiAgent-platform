@@ -41,7 +41,7 @@ print(f"[paddlex-fix] {paddlex_fix.apply()}")
 
 SERVICE_VERSION = "0.1.0"
 MAX_UPLOAD_MB = int(os.environ.get("COMPS_OCR_MAX_UPLOAD_MB", "80"))
-MAX_PAGES = int(os.environ.get("COMPS_OCR_MAX_PAGES", "50"))
+MAX_PAGES = max(0, int(os.environ.get("COMPS_OCR_MAX_PAGES", "0")))
 DEFAULT_DPI = int(os.environ.get("COMPS_OCR_DPI", "200"))
 JOB_KEEP = 500
 
@@ -177,11 +177,20 @@ def submit(req: JobRequest, authorization: Optional[str] = Header(default=None))
                             detail=f"本服务只做 OCR（pdf / 图片），收到 {kind}")
 
     job_id = uuid.uuid4().hex
+    requested_pages = req.max_pages
+    if requested_pages is None:
+        page_limit = MAX_PAGES
+    elif MAX_PAGES <= 0:
+        page_limit = max(0, requested_pages)
+    elif requested_pages <= 0:
+        page_limit = MAX_PAGES
+    else:
+        page_limit = min(requested_pages, MAX_PAGES)
     with _JOBS_LOCK:
         _JOBS[job_id] = {
             "job_id": job_id, "status": "queued", "name": req.name, "kind": kind,
             "bytes": len(data), "dpi": req.dpi or DEFAULT_DPI,
-            "max_pages": min(req.max_pages or MAX_PAGES, MAX_PAGES),
+            "max_pages": page_limit,
             "created_at": time.time(), "_data": data,
         }
     _QUEUE.put(job_id)

@@ -71,6 +71,7 @@ class _Handler(BaseHTTPRequestHandler):
         payload = json.loads(self.rfile.read(length).decode("utf-8"))
         self.seen.append({"path": self.path, "auth": self.headers.get("Authorization"),
                           "name": payload.get("name"), "dpi": payload.get("dpi"),
+                          "max_pages": payload.get("max_pages"),
                           "bytes": len(base64.b64decode(payload.get("data") or ""))})
         if not self._authorized():
             return
@@ -110,8 +111,18 @@ class TestOcrOverHttp(unittest.TestCase):
         self.assertEqual(sent["auth"], f"Bearer {TOKEN}")
         self.assertEqual(sent["name"], "scan.pdf")
         self.assertEqual(sent["dpi"], 200)
+        self.assertEqual(sent["max_pages"], 50)
         self.assertEqual(sent["bytes"], len(data), "服务端应收到完整的原始字节")
         self.assertGreaterEqual(_Handler.jobs.get("job-1", 0), 2, "应至少轮询两次")
+
+    def test_unlimited_request_has_no_deadline(self) -> None:
+        """无限模式要完整发送 0，并且 timeout=0 不能立刻判超时。"""
+
+        cfg = dict(self.cfg, timeout=0, max_pages=0)
+        with mock.patch.object(ocr, "_config", return_value=cfg):
+            result = ocr.ocr_bytes("long-scan.pdf", b"%PDF-1.4 long")
+        self.assertTrue(result.ok, result.error)
+        self.assertEqual(_Handler.seen[-1]["max_pages"], 0)
 
     def test_second_call_served_from_cache(self) -> None:
         """同一份文件重入库不该再占用一次远程 GPU。"""

@@ -112,7 +112,7 @@ curl http://<本机 Tailscale IP>:8766/health   # 绑定范围对不对？（绕
 `Authorization: Bearer <token>` 鉴权）由本仓库配套代码提供，接口设计见下：
 
 ```
-POST /jobs   {"name":"x.pdf","data":"<base64>","dpi":200,"max_pages":50}
+POST /jobs   {"name":"x.pdf","data":"<base64>","dpi":200,"max_pages":0}
              -> 202 {"job_id":"...","status":"queued"}
 GET  /jobs/{id}
              -> {"status":"queued|running|done|error","text":"...","pages":n,
@@ -121,6 +121,8 @@ GET  /health -> {"ok":true,"engine":"...","gpu":"...","vram_gb":6}
 ```
 
 做成异步任务是刻意的：跨网络 + 扫描件 PDF 往往几十秒起，阻塞式请求容易被断。
+`max_pages=0` 表示处理整份文件；服务端环境变量 `COMPS_OCR_MAX_PAGES` 也默认是 0。
+如果显式配了正数，服务端会继续按该值限流，修改后需要重启 OCR 服务。
 
 ## 4. 开机自启 + 防休眠（无人现场值守）
 
@@ -234,8 +236,9 @@ powercfg /change monitor-timeout-ac 15
 ### 家里的上行带宽才是瓶颈
 
 Mac 要把整份 PDF 上传到你家，这条路上限取决于家庭宽带的**上行**速率。
-50 页 300 DPI 的扫描件轻松上百 MB，慢的话要几分钟。三招：把 `COMPS_OCR_DPI` 降到 150、
-调小 `COMPS_OCR_MAX_PAGES`、上传前先用系统工具压一遍 PDF。
+几百页 300 DPI 的扫描件可能非常大，慢的话要几十分钟。可以把 `COMPS_OCR_DPI` 降到 150、
+上传前先用系统工具压一遍 PDF；需要临时缩短测试时间时，再把
+`COMPS_OCR_MAX_PAGES` 设为正数。
 
 ### 收工前的验收：做一次断电演练
 
