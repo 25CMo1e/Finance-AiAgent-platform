@@ -34,6 +34,7 @@ import gzip
 import html as html_lib
 import hashlib
 import io
+import json
 import os
 import re
 import shutil
@@ -48,7 +49,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Iterable, Optional
 
-from . import documents, embedding
+from . import documents, embedding, table_index
 
 SUPPORTED_EXTS = set(documents.SUPPORTED_EXTS)
 ARCHIVE_EXTS = {
@@ -519,6 +520,49 @@ CREATE TABLE IF NOT EXISTS chunk_vectors(
 );
 CREATE INDEX IF NOT EXISTS idx_chunk_vectors_doc ON chunk_vectors(doc_id);
 CREATE TABLE IF NOT EXISTS embedding_meta(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS table_sources(
+  id INTEGER PRIMARY KEY,
+  doc_id INTEGER NOT NULL,
+  table_key TEXT NOT NULL,
+  title TEXT NOT NULL,
+  sheet_name TEXT NOT NULL,
+  header_row INTEGER,
+  record_count INTEGER NOT NULL,
+  fingerprint TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS table_columns(
+  id INTEGER PRIMARY KEY,
+  source_id INTEGER NOT NULL,
+  ordinal INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  normalized_name TEXT NOT NULL,
+  data_type TEXT NOT NULL,
+  number_format TEXT,
+  aliases_json TEXT NOT NULL DEFAULT '[]'
+);
+CREATE TABLE IF NOT EXISTS table_records(
+  id INTEGER PRIMARY KEY,
+  source_id INTEGER NOT NULL,
+  row_number INTEGER NOT NULL,
+  record_hash TEXT NOT NULL,
+  raw_json TEXT NOT NULL,
+  display_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS table_values(
+  record_id INTEGER NOT NULL,
+  column_id INTEGER NOT NULL,
+  text_norm TEXT NOT NULL DEFAULT '',
+  number_value REAL,
+  date_value TEXT,
+  PRIMARY KEY(record_id, column_id)
+);
+CREATE INDEX IF NOT EXISTS idx_table_sources_doc ON table_sources(doc_id);
+CREATE INDEX IF NOT EXISTS idx_table_columns_source ON table_columns(source_id, ordinal);
+CREATE INDEX IF NOT EXISTS idx_table_records_source ON table_records(source_id, row_number);
+CREATE INDEX IF NOT EXISTS idx_table_values_column_text ON table_values(column_id, text_norm);
+CREATE INDEX IF NOT EXISTS idx_table_values_column_number ON table_values(column_id, number_value);
+CREATE INDEX IF NOT EXISTS idx_table_values_column_date ON table_values(column_id, date_value);
 """
 
 
@@ -528,6 +572,71 @@ def _connect(kb_dir: Path) -> sqlite3.Connection:
     con.executescript(SCHEMA)
     _migrate(con)
     return con
+
+
+def delete_structured_doc(con: sqlite3.Connection, doc_id: int) -> None:
+    """Delete all structured table rows belonging to one indexed document."""
+
+    con.execute(
+        "DELETE FROM table_values WHERE record_id IN ("
+        "SELECT tr.id FROM table_records tr "
+        "JOIN table_sources ts ON ts.id=tr.source_id WHERE ts.doc_id=?)",
+        (doc_id,),
+    )
+    con.execute(
+        "DELETE FROM table_records WHERE source_id IN "
+        "(SELECT id FROM table_sources WHERE doc_id=?)", (doc_id,))
+    con.execute(
+        "DELETE FROM table_columns WHERE source_id IN "
+        "(SELECT id FROM table_sources WHERE doc_id=?)", (doc_id,))
+    con.execute("DELETE FROM table_sources WHERE doc_id=?", (doc_id,))
+
+
+def store_structured_tables(con: sqlite3.Connection, doc_id: int,
+                            path: Path, data: bytes) -> dict:
+    """Replace structured Excel/CSV records for a document without committing."""
+
+    delete_structured_doc(con, doc_id)
+    tables = table_index.extract_tables(Path(path), data)
+    record_count = 0
+    for table in tables:
+        source_id = con.execute(
+            "INSERT INTO table_sources(doc_id,table_key,title,sheet_name,"
+            "header_row,record_count,fingerprint,created_at)"
+            " VALUES(?,?,?,?,?,?,?,?)",
+            (doc_id, table.table_key, table.title, table.sheet_name,
+             table.header_row, len(table.records), table.fingerprint,
+             time.strftime("%Y-%m-%d %H:%M:%S")),
+        ).lastrowid
+        column_ids: dict[str, int] = {}
+        for column in table.columns:
+            column_ids[column.name] = con.execute(
+                "INSERT INTO table_columns(source_id,ordinal,name,normalized_name,"
+                "data_type,number_format,aliases_json) VALUES(?,?,?,?,?,?,?)",
+                (source_id, column.ordinal, column.name, column.normalized_name,
+                 column.data_type, column.number_format,
+                 json.dumps(column.aliases, ensure_ascii=False)),
+            ).lastrowid
+        for record in table.records:
+            record_id = con.execute(
+                "INSERT INTO table_records(source_id,row_number,record_hash,"
+                "raw_json,display_json) VALUES(?,?,?,?,?)",
+                (source_id, record.row_number, record.record_hash,
+                 json.dumps(record.raw, ensure_ascii=False, default=str),
+                 json.dumps(record.display, ensure_ascii=False)),
+            ).lastrowid
+            con.executemany(
+                "INSERT INTO table_values(record_id,column_id,text_norm,"
+                "number_value,date_value) VALUES(?,?,?,?,?)",
+                [
+                    (record_id, column_ids[name], value.text_norm,
+                     value.number, value.date)
+                    for name, value in record.values.items()
+                    if name in column_ids
+                ],
+            )
+            record_count += 1
+    return {"tables": len(tables), "records": record_count}
 
 
 # --------------------------------------------------------------------------- #
