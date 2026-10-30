@@ -775,7 +775,7 @@ def parser_signature() -> str:
 
     libraries = [name for name in ("pypdf", "PyPDF2", "pdfminer")   # 与 documents._extract_pdf 顺序一致
                  if importlib.util.find_spec(name) is not None]
-    return ("parse-v6+" + ("+".join(libraries) if libraries else "naive")
+    return ("parse-v7+" + ("+".join(libraries) if libraries else "naive")
             + "+" + ocr.signature())
 
 
@@ -1419,6 +1419,7 @@ def index(paths: Iterable[str | Path], kb_dir: Path = DEFAULT_KB_DIR,
     parser = parser_signature()
     stats = {"files": len(files), "added": 0, "updated": 0, "skipped": 0, "removed": 0,
              "chunks": 0, "reparsed": 0, "low_quality": 0,
+             "structured_tables": 0, "structured_records": 0,
              "archives": archive_stats["archives"],
              "extracted": archive_stats["extracted"]}
     try:
@@ -1463,6 +1464,15 @@ def index(paths: Iterable[str | Path], kb_dir: Path = DEFAULT_KB_DIR,
                 doc_id = int(cur.lastrowid)
                 stats["added"] += 1
 
+            try:
+                structured = store_structured_tables(
+                    con, doc_id, path, path.read_bytes())
+            except (OSError, zipfile.BadZipFile, UnicodeError) as exc:
+                emit(f"        ⚠ {path.name} 结构化表格写入失败：{type(exc).__name__}")
+            else:
+                stats["structured_tables"] += structured["tables"]
+                stats["structured_records"] += structured["records"]
+
             for seq, chunk in enumerate(chunks):
                 chunk_id = _chunk_id(chunk.kind, chunk.section, chunk.text)
                 cur = con.execute(
@@ -1480,6 +1490,7 @@ def index(paths: Iterable[str | Path], kb_dir: Path = DEFAULT_KB_DIR,
         if prune:
             for key, (doc_id, _old_hash, _parser) in known.items():
                 if key not in seen and not Path(key).exists():
+                    delete_structured_doc(con, doc_id)
                     con.execute("DELETE FROM fts WHERE rowid IN (SELECT id FROM chunks WHERE doc_id=?)", (doc_id,))
                     con.execute("DELETE FROM chunks WHERE doc_id=?", (doc_id,))
                     con.execute("DELETE FROM chunk_vectors WHERE doc_id=?", (doc_id,))

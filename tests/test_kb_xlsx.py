@@ -277,6 +277,21 @@ class TestXlsxRecords(unittest.TestCase):
         self.assertEqual(outcome["aggregate"]["count"], 10)
         self.assertNotIn("噪声项目", outcome["answer"])
 
+    def test_index_writes_structured_rows_and_replaces_on_update(self) -> None:
+        root = self.tmp / "kb-structured-index"
+        project = kb.ensure_project(root, "数据总表")
+        before = kb.index([str(self.path)], kb_dir=project, vectors=False)
+        self.assertEqual(before["structured_tables"], 1)
+        self.assertEqual(before["structured_records"], 40)
+        second = kb.index([str(self.path)], kb_dir=project, vectors=False)
+        self.assertEqual(second["structured_records"], 0)
+        con = kb._connect(project)  # noqa: SLF001
+        try:
+            records = con.execute("SELECT COUNT(*) FROM table_records").fetchone()[0]
+        finally:
+            con.close()
+        self.assertEqual(records, 40)
+
     def test_year_aggregate_answer_is_deterministic_without_model(self) -> None:
         root = self.tmp / "kb-aggregate-qa"
         project = kb.ensure_project(root, "数据总表")
