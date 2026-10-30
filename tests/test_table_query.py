@@ -8,7 +8,13 @@ import unittest
 from pathlib import Path
 
 from comps_agent import kb
-from comps_agent.table_query import QueryFilter, plan_query, resolve_column
+from comps_agent.table_query import (
+    QueryFilter,
+    QueryPlan,
+    execute_plan,
+    plan_query,
+    resolve_column,
+)
 from tests.test_kb_xlsx import _xlsx_fixture
 
 
@@ -61,6 +67,43 @@ class TestPlanning(TestFieldResolution):
         self.assertIsNotNone(plan)
         self.assertEqual(plan.intent, "count")
         self.assertEqual(plan.filters[0], QueryFilter("行业", "eq", "信息技术"))
+
+
+class TestExecution(TestFieldResolution):
+    def test_executes_industry_list_without_top_k_loss(self) -> None:
+        plan = plan_query(
+            self.con,
+            "找到信息技术项目，并列示出名称和金额",
+            [self.source_id],
+        )
+        result = execute_plan(self.con, plan)
+        self.assertEqual(result.count, 10)
+        self.assertEqual(len(result.rows), 10)
+        self.assertEqual(result.rows[0]["项目名称"], "31")
+
+    def test_rejects_unknown_column(self) -> None:
+        plan = QueryPlan(
+            intent="list",
+            source_ids=(self.source_id,),
+            filters=(QueryFilter("任意 SQL", "eq", "x"),),
+            select=("项目名称",),
+            sort=(),
+            limit=100,
+        )
+        with self.assertRaises(ValueError):
+            execute_plan(self.con, plan)
+
+    def test_values_are_bound_not_interpreted_as_sql(self) -> None:
+        plan = QueryPlan(
+            intent="list",
+            source_ids=(self.source_id,),
+            filters=(QueryFilter("项目名称", "eq", "' OR 1=1 --"),),
+            select=("项目名称",),
+            sort=(),
+            limit=100,
+        )
+        result = execute_plan(self.con, plan)
+        self.assertEqual(result.count, 0)
 
 
 if __name__ == "__main__":

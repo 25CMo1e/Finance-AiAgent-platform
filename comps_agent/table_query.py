@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import json
 import sqlite3
 from dataclasses import dataclass
 
@@ -31,6 +32,15 @@ class QueryPlan:
     select: tuple[str, ...]
     sort: tuple[tuple[str, str], ...]
     limit: int
+
+
+@dataclass(frozen=True)
+class StructuredResult:
+    intent: str
+    count: int
+    rows: tuple[dict, ...]
+    plan: QueryPlan
+    truncated: bool
 
 
 FIELD_ALIASES = {
@@ -214,3 +224,171 @@ def plan_query(con: sqlite3.Connection, question: str,
         sort=((primary, "asc"),),
         limit=100,
     )
+
+
+VALID_OPERATORS = {
+    "eq", "ne", "contains", "starts_with", "in",
+    "gt", "gte", "lt", "lte", "between",
+    "is_null", "not_null", "year",
+}
+VALID_INTENTS = {"list", "count", "sum", "min", "max", "avg", "distinct"}
+
+
+def _validate_plan(con: sqlite3.Connection, plan: QueryPlan) -> None:
+    if plan.intent not in VALID_INTENTS:
+        raise ValueError(f"unsupported intent: {plan.intent}")
+    if plan.limit <= 0 or not plan.source_ids:
+        raise ValueError("invalid query bounds")
+    for item in plan.filters:
+        if item.op not in VALID_OPERATORS:
+            raise ValueError(f"unsupported operator: {item.op}")
+        if not resolve_column(con, item.column, list(plan.source_ids)):
+            raise ValueError(f"unknown column: {item.column}")
+    for name in plan.select:
+        if not resolve_column(con, name, list(plan.source_ids)):
+            raise ValueError(f"unknown projection: {name}")
+
+
+def _condition(con: sqlite3.Connection, item: QueryFilter,
+               source_ids: list[int]) -> tuple[str, list]:
+    refs = resolve_column(con, item.column, source_ids)
+    clauses: list[str] = []
+    params: list = []
+    for ref in refs:
+        base = "tc.id=?"
+        args: list = [ref.column_id]
+        if item.op == "eq":
+            clauses.append(f"({base} AND (tv.text_norm=? OR tv.number_value=?))")
+            args.extend([_normalize(str(item.value)), _number_or_none(item.value)])
+        elif item.op == "ne":
+            clauses.append(f"({base} AND tv.text_norm<>?)")
+            args.append(_normalize(str(item.value)))
+        elif item.op == "contains":
+            clauses.append(f"({base} AND instr(tv.text_norm, ?) > 0)")
+            args.append(_normalize(str(item.value)))
+        elif item.op == "starts_with":
+            clauses.append(f"({base} AND substr(tv.text_norm,1,length(?))=?)")
+            args.extend([_normalize(str(item.value)), _normalize(str(item.value))])
+        elif item.op == "in":
+            values = list(item.value) if isinstance(item.value, (list, tuple, set)) else []
+            if values:
+                marks = ",".join("?" for _ in values)
+                clauses.append(f"({base} AND tv.text_norm IN ({marks}))")
+                args.extend(_normalize(str(value)) for value in values)
+        elif item.op in {"gt", "gte", "lt", "lte"}:
+            sql_op = {"gt": ">", "gte": ">=", "lt": "<", "lte": "<="}[item.op]
+            clauses.append(f"({base} AND tv.number_value {sql_op} ?)")
+            args.append(_number_or_none(item.value))
+        elif item.op == "between":
+            values = list(item.value) if isinstance(item.value, (list, tuple)) else []
+            if len(values) == 2:
+                clauses.append(f"({base} AND tv.number_value BETWEEN ? AND ?)")
+                args.extend([_number_or_none(values[0]), _number_or_none(values[1])])
+        elif item.op == "is_null":
+            clauses.append(f"({base} AND (tv.text_norm='' OR tv.text_norm IS NULL))")
+        elif item.op == "not_null":
+            clauses.append(f"({base} AND tv.text_norm<>'')")
+        elif item.op == "year":
+            clauses.append(
+                f"({base} AND (substr(tv.date_value,1,4)=? "
+                "OR tv.text_norm LIKE ? OR tv.text_norm LIKE ?))"
+            )
+            year = str(item.value)
+            args.extend([year, f"{year}-%", f"{year}/%"])
+        params.extend(args)
+    if not clauses:
+        raise ValueError(f"invalid filter: {item.column} {item.op}")
+    return "(" + " OR ".join(clauses) + ")", params
+
+
+def _number_or_none(value: object) -> float | None:
+    try:
+        return float(str(value).replace(",", "").replace("%", ""))
+    except (TypeError, ValueError):
+        return None
+
+
+def _matching_records(con: sqlite3.Connection,
+                      plan: QueryPlan) -> list[tuple]:
+    source_marks = ",".join("?" for _ in plan.source_ids)
+    conditions: list[str] = []
+    params: list = list(plan.source_ids)
+    for item in plan.filters:
+        query, values = _condition(con, item, list(plan.source_ids))
+        conditions.append(
+            "EXISTS (SELECT 1 FROM table_values tv "
+            "JOIN table_columns tc ON tc.id=tv.column_id "
+            "WHERE tv.record_id=tr.id AND tc.source_id=tr.source_id AND "
+            + query + ")"
+        )
+        params.extend(values)
+    sql = (
+        "SELECT tr.id,tr.source_id,tr.row_number,tr.record_hash,tr.display_json,"
+        "ts.table_key,ts.title,ts.sheet_name,d.path "
+        "FROM table_records tr JOIN table_sources ts ON ts.id=tr.source_id "
+        "JOIN documents d ON d.id=ts.doc_id "
+        f"WHERE tr.source_id IN ({source_marks})"
+    )
+    if conditions:
+        sql += " AND " + " AND ".join(conditions)
+    sql += " ORDER BY tr.source_id,tr.row_number"
+    return con.execute(sql, params).fetchall()
+
+
+def _aggregate_value(records: list[tuple], plan: QueryPlan) -> float | None:
+    if plan.intent in {"count", "list", "distinct"}:
+        return None
+    target = plan.select[-1] if len(plan.select) > 1 else (
+        plan.filters[0].column if plan.filters else "项目名称")
+    numbers: list[float] = []
+    for record in records:
+        display = json.loads(record[4] or "{}")
+        value = _number_or_none(str(display.get(target, "")))
+        if value is not None:
+            numbers.append(value)
+    if not numbers:
+        return None
+    if plan.intent == "sum":
+        return sum(numbers)
+    if plan.intent == "min":
+        return min(numbers)
+    if plan.intent == "max":
+        return max(numbers)
+    if plan.intent == "avg":
+        return sum(numbers) / len(numbers)
+    return None
+
+
+def execute_plan(con: sqlite3.Connection, plan: QueryPlan) -> StructuredResult:
+    """Execute a validated plan using parameterized SQL."""
+
+    _validate_plan(con, plan)
+    records = _matching_records(con, plan)
+    count = len(records)
+    if plan.intent == "count":
+        return StructuredResult("count", count, (), plan, False)
+    if plan.intent in {"sum", "min", "max", "avg"}:
+        value = _aggregate_value(records, plan)
+        row = {"value": value, "field": plan.select[-1]}
+        return StructuredResult(plan.intent, count, (row,), plan, False)
+    page = records[:plan.limit]
+    rows: list[dict] = []
+    for record in page:
+        display = json.loads(record[4] or "{}")
+        row = {name: display.get(name, "") for name in plan.select}
+        row.update({
+            "_record_id": int(record[0]),
+            "_source_id": int(record[1]),
+            "_row_number": int(record[2]),
+            "_record_hash": str(record[3]),
+            "_table_key": str(record[5]),
+            "_title": str(record[6]),
+            "_sheet_name": str(record[7]),
+            "_path": str(record[8]),
+        })
+        rows.append(row)
+    if plan.intent == "distinct":
+        rows = list({json.dumps(row, sort_keys=True, ensure_ascii=False): row
+                     for row in rows}.values())
+    return StructuredResult(
+        plan.intent, count, tuple(rows), plan, count > len(rows))
