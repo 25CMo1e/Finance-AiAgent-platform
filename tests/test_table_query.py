@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 from comps_agent import kb
-from comps_agent.table_query import resolve_column
+from comps_agent.table_query import QueryFilter, plan_query, resolve_column
 from tests.test_kb_xlsx import _xlsx_fixture
 
 
@@ -39,6 +39,28 @@ class TestFieldResolution(unittest.TestCase):
         self.assertEqual(refs[0].name, "投资金额（万元）")
         self.assertTrue(resolve_column(self.con, "内部收益率", [self.source_id]))
         self.assertFalse(resolve_column(self.con, "不存在的字段", [self.source_id]))
+
+
+class TestPlanning(TestFieldResolution):
+    def test_plans_year_list_with_requested_columns(self) -> None:
+        plan = plan_query(
+            self.con,
+            "请从投资时间里找到2026年投资的项目，并列示出名称和金额",
+            [self.source_id],
+        )
+        self.assertIsNotNone(plan)
+        self.assertEqual(plan.intent, "list")
+        self.assertEqual(plan.filters[0].column, "投资时间")
+        self.assertEqual(plan.filters[0].op, "year")
+        self.assertEqual(plan.filters[0].value, "2026")
+        self.assertIn("项目名称", plan.select)
+        self.assertIn("投资金额（万元）", plan.select)
+
+    def test_plans_industry_count(self) -> None:
+        plan = plan_query(self.con, "信息技术项目有几个", [self.source_id])
+        self.assertIsNotNone(plan)
+        self.assertEqual(plan.intent, "count")
+        self.assertEqual(plan.filters[0], QueryFilter("行业", "eq", "信息技术"))
 
 
 if __name__ == "__main__":
