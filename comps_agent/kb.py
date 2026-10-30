@@ -49,7 +49,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Iterable, Optional
 
-from . import documents, embedding, table_index
+from . import documents, embedding, table_index, table_query
 
 SUPPORTED_EXTS = set(documents.SUPPORTED_EXTS)
 ARCHIVE_EXTS = {
@@ -1568,7 +1568,7 @@ def _field_value(text: str, field: str, default: str = "") -> str:
     """从键值化表格记录中取一个字段的展示值。"""
 
     match = re.search(
-        rf"(?:^|[ |]){re.escape(field)}=([^|]*?)(?: \||$)",
+        rf"(?:^|[ |]){re.escape(field)}[=：]([^|]*?)(?: \||$)",
         text or "",
     )
     return match.group(1).strip() if match else default
@@ -1845,7 +1845,8 @@ def search(query: str, kb_dir: Path = DEFAULT_KB_DIR, top_k: int = 6,
 
     seg = _seg_for_query(query)
     if not seg.strip():
-        return {"query": query, "hits": [], "mode": "empty",
+        return {"query": query, "query_mode": "empty",
+                "hits": [], "mode": "empty",
                 "retrieval": "none", "warnings": ["查询为空"], "kb_dir": str(kb_dir)}
 
     cfg = retrieval_config()
@@ -2044,6 +2045,7 @@ def search(query: str, kb_dir: Path = DEFAULT_KB_DIR, top_k: int = 6,
 
     return {
         "query": query,
+        "query_mode": "rag",
         "mode": mode,
         "tokens": seg.split()[:12],
         "hits": hits,
@@ -2070,6 +2072,121 @@ def search(query: str, kb_dir: Path = DEFAULT_KB_DIR, top_k: int = 6,
         } if aggregate else None),
         "warnings": warnings,
         "kb_dir": str(kb_dir),
+    }
+
+
+def structured_query(con: sqlite3.Connection, question: str) -> dict | None:
+    """Plan and execute a structured spreadsheet query when possible."""
+
+    source_ids = [
+        int(row[0]) for row in con.execute(
+            "SELECT id FROM table_sources ORDER BY id").fetchall()
+    ]
+    if not source_ids:
+        return None
+    plan = table_query.plan_query(con, question, source_ids)
+    if plan is None:
+        return None
+    try:
+        result = table_query.execute_plan(con, plan)
+    except ValueError:
+        return None
+    hits: list[dict] = []
+    for row in result.rows:
+        visible = {key: value for key, value in row.items()
+                   if not key.startswith("_")}
+        text = "；".join(f"{key}：{value}" for key, value in visible.items())
+        hits.append({
+            "text": text,
+            "section": "structured",
+            "kind": "structured",
+            "source": row.get("_title", ""),
+            "path": row.get("_path", ""),
+            "chunk_id": row.get("_record_hash", ""),
+            "record_hash": row.get("_record_hash", ""),
+            "table_key": row.get("_table_key", ""),
+            "row_number": row.get("_row_number"),
+            "score": 1.0,
+            "bm25_rank": None,
+            "vector_rank": None,
+            "exact_match": True,
+            "matched": "structured",
+        })
+    primary = plan.filters[0]
+    aggregate = {
+        "field": primary.column,
+        "value": primary.value,
+        "year": str(primary.value) if primary.op == "year" else "",
+        "op": primary.op,
+        "source_kind": "spreadsheet",
+        "fields": list(plan.select),
+        "count": result.count,
+    }
+    return {
+        "query": question,
+        "query_mode": "structured",
+        "mode": "structured",
+        "tokens": [],
+        "hits": hits,
+        "aggregate": aggregate,
+        "lookups": [
+            {"field": item.column, "value": item.value}
+            for item in plan.filters
+        ],
+        "plan_explanation": [
+            f"{item.column} {item.op} {item.value}"
+            for item in plan.filters
+        ],
+        "retrieval": "exact",
+        "bm25_mode": "",
+        "vector": {"enabled": False, "used": False, "reason": "结构化查询"},
+        "warnings": [],
+        "record_keys": result.record_keys,
+        "truncated": result.truncated,
+    }
+
+
+def _merge_structured_results(results: list[tuple[dict, dict]]) -> dict:
+    first_item, first = results[0]
+    if len(results) == 1:
+        out = dict(first)
+        out["hits"] = [dict(hit, project=first_item["name"])
+                       for hit in first.get("hits") or []]
+        out["scope"] = first_item["name"]
+        out["projects"] = 1
+        out["kb_dir"] = first_item["dir"]
+        return out
+
+    seen_keys: set[tuple] = set()
+    seen_hits: set[tuple] = set()
+    hits: list[dict] = []
+    warnings: list[str] = []
+    for item, result in results:
+        warnings.extend(result.get("warnings") or [])
+        for key in result.get("record_keys") or []:
+            if key not in seen_keys:
+                seen_keys.add(key)
+        for hit in result.get("hits") or []:
+            identity = (
+                hit.get("source") or "",
+                hit.get("table_key") or "",
+                hit.get("record_hash") or "",
+            )
+            if identity in seen_hits:
+                continue
+            seen_hits.add(identity)
+            hits.append(dict(hit, project=item["name"]))
+
+    aggregate = dict(first["aggregate"])
+    aggregate["count"] = len(seen_keys)
+    return {
+        **first,
+        "hits": hits,
+        "aggregate": aggregate,
+        "warnings": warnings,
+        "scope": "全部",
+        "projects": len(results),
+        "kb_dir": str(Path(first_item["dir"]).parent.parent),
     }
 
 
@@ -2119,11 +2236,27 @@ def search_scope(query: str, kb_root: Path = DEFAULT_KB_DIR, scope: str = "",
     scope_label = (scope or "").strip()
     if not targets:
         return {
-            "query": query, "mode": "empty", "tokens": [], "hits": [],
+            "query": query, "query_mode": "empty",
+            "mode": "empty", "tokens": [], "hits": [],
             "retrieval": "none", "bm25_mode": "", "vector": {},
             "warnings": [f"没有找到知识库分类「{scope_label}」"],
             "kb_dir": str(root), "scope": scope_label, "projects": 0,
         }
+
+    if not kwargs.get("kind") or kwargs.get("kind") == "table":
+        structured_results: list[tuple[dict, dict]] = []
+        for item in targets:
+            con = _connect(Path(item["dir"]))
+            try:
+                result = structured_query(con, query)
+            finally:
+                con.close()
+            if result is not None:
+                structured_results.append((item, result))
+        if structured_results and all(
+                result.get("query_mode") == "structured"
+                for _item, result in structured_results):
+            return _merge_structured_results(structured_results)
 
     want = max(1, int(top_k))
     aggregate_query = _query_aggregate(query)
@@ -2147,7 +2280,8 @@ def search_scope(query: str, kb_root: Path = DEFAULT_KB_DIR, scope: str = "",
 
     if not results:
         return {
-            "query": query, "mode": "empty", "tokens": [], "hits": [],
+            "query": query, "query_mode": "empty",
+            "mode": "empty", "tokens": [], "hits": [],
             "retrieval": "none", "bm25_mode": "", "vector": {},
             "warnings": warnings or ["没有可检索的知识库"],
             "kb_dir": str(root), "scope": scope_label or "全部", "projects": 0,
@@ -2241,6 +2375,7 @@ def search_scope(query: str, kb_root: Path = DEFAULT_KB_DIR, scope: str = "",
     } if aggregates else None)
     return {
         "query": query,
+        "query_mode": first.get("query_mode", "rag"),
         "mode": first.get("mode", "and"),
         "tokens": first.get("tokens", []),
         "hits": hits,

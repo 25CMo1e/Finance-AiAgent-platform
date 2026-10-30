@@ -292,6 +292,48 @@ class TestXlsxRecords(unittest.TestCase):
             con.close()
         self.assertEqual(records, 40)
 
+    def test_structured_route_wins_before_rag(self) -> None:
+        root = self.tmp / "kb-structured-route"
+        project = kb.ensure_project(root, "数据总表")
+        kb.index([str(self.path)], kb_dir=project, vectors=False)
+        result = kb.search_scope(
+            "找到信息技术项目，并列示出名称和金额",
+            kb_root=root,
+            scope="数据总表",
+        )
+        self.assertEqual(result["query_mode"], "structured")
+        self.assertEqual(result["aggregate"]["count"], 10)
+        self.assertEqual(result["hits"][0]["kind"], "structured")
+
+    def test_free_text_question_still_uses_rag(self) -> None:
+        root = self.tmp / "kb-structured-fallback"
+        project = kb.ensure_project(root, "数据总表")
+        kb.index([str(self.path)], kb_dir=project, vectors=False)
+        result = kb.search_scope(
+            "这个项目为什么延期退出",
+            kb_root=root,
+            scope="数据总表",
+        )
+        self.assertNotEqual(result["query_mode"], "structured")
+        self.assertIn("hits", result)
+
+    def test_global_structured_results_deduplicate_records(self) -> None:
+        root = self.tmp / "kb-structured-global"
+        first = kb.ensure_project(root, "数据总表")
+        second = kb.ensure_project(root, "另一分类")
+        first_copy = first / kb.MATERIALS_DIRNAME / self.path.name
+        second_copy = second / kb.MATERIALS_DIRNAME / self.path.name
+        first_copy.write_bytes(self.path.read_bytes())
+        second_copy.write_bytes(self.path.read_bytes())
+        kb.index([str(first_copy)], kb_dir=first, vectors=False)
+        kb.index([str(second_copy)], kb_dir=second, vectors=False)
+        result = kb.search_scope(
+            "找到信息技术项目，并列示出名称和金额",
+            kb_root=root,
+            scope="",
+        )
+        self.assertEqual(result["aggregate"]["count"], 10)
+
     def test_year_aggregate_answer_is_deterministic_without_model(self) -> None:
         root = self.tmp / "kb-aggregate-qa"
         project = kb.ensure_project(root, "数据总表")
@@ -371,13 +413,7 @@ class TestXlsxRecords(unittest.TestCase):
         root = self.tmp / "kb"
         project = kb.ensure_project(root, "数据总表")
         kb.index([str(self.path)], kb_dir=project, vectors=False)
-        captured: dict = {}
-
-        def fake_answer(question: str, context: str, **_kwargs) -> str:
-            captured["context"] = context
-            return "投资时间为2022年5月26日 [1]。"
-
-        with mock.patch.object(llm, "answer_from_context", side_effect=fake_answer):
+        with mock.patch.object(llm, "answer_from_context") as call:
             outcome = kb_qa.ask(
                 "项目名称为26的投资时间是什么时候？",
                 kb_dir=root,
@@ -386,10 +422,10 @@ class TestXlsxRecords(unittest.TestCase):
                 use_llm=True,
             )
 
-        self.assertEqual(outcome["answer_source"], "llm")
-        self.assertIn("序号=26", captured["context"])
-        self.assertIn("投资时间=2022-05-26", captured["context"])
-        self.assertIn("汽车智能", captured["context"])
+        self.assertEqual(outcome["answer_source"], "exact")
+        self.assertIn("项目名称：26", outcome["answer"])
+        self.assertIn("投资时间：2022-05-26", outcome["answer"])
+        call.assert_not_called()
 
     def test_multiple_exact_project_questions_survive_hybrid_top_five(self) -> None:
         """多个项目、多种自然语言问法都要锁定精确记录，不能被向量挤出 Top-5。"""
@@ -397,35 +433,13 @@ class TestXlsxRecords(unittest.TestCase):
         root = self.tmp / "kb-hybrid"
         project = kb.ensure_project(root, "数据总表")
         kb.index([str(self.path)], kb_dir=project, vectors=False)
-        con = kb._connect(project)  # noqa: SLF001 - 模拟真实库中向量偏爱其他行
-        try:
-            distractors = con.execute(
-                "SELECT c.id,c.chunk_id,c.text,c.section,c.kind,d.path,d.title "
-                "FROM chunks c JOIN documents d ON d.id=c.doc_id "
-                "WHERE c.seq >= 30 ORDER BY c.seq LIMIT 5"
-            ).fetchall()
-        finally:
-            con.close()
-        vector_rows = [(row, 0.9 - index * 0.01)
-                       for index, row in enumerate(distractors)]
-        vector_info = {"used": True, "reason": "", "scanned": len(vector_rows),
-                       "top_k": 5, "min_score": 0.0, "best_score": 0.9}
-        captured: dict = {}
-
-        def fake_answer(question: str, context: str, **_kwargs) -> str:
-            captured["context"] = context
-            return "项目 9 的信息 [1]。"
-
         cases = {
-            "项目名称为9的信息": "序号=9 | 项目名称=9",
-            "项目名称为22的，在什么行业，退出了吗，收益情况呢": "序号=22 | 项目名称=22",
-            "项目名称为26的投资时间是什么时候": "序号=26 | 项目名称=26",
-            "序号35的收益情况": "序号=35 | 项目名称=35",
+            "项目名称为9的信息": "项目名称：9",
+            "项目名称为22的，在什么行业，退出了吗，收益情况呢": "项目名称：22",
+            "项目名称为26的投资时间是什么时候": "项目名称：26",
+            "序号35的收益情况": "项目名称：35",
         }
-        with mock.patch.object(kb, "_vector_candidates",
-                               return_value=(vector_rows, vector_info)), \
-                mock.patch.object(llm, "answer_from_context",
-                                  side_effect=fake_answer):
+        with mock.patch.object(llm, "answer_from_context") as call:
             for query, expected in cases.items():
                 with self.subTest(query=query):
                     outcome = kb_qa.ask(
@@ -435,9 +449,10 @@ class TestXlsxRecords(unittest.TestCase):
                         retrieval="hybrid",
                         use_llm=True,
                     )
-                    self.assertEqual(outcome["answer_source"], "llm")
+                    self.assertEqual(outcome["answer_source"], "exact")
                     self.assertTrue(outcome["citations"])
                     self.assertIn(expected, outcome["citations"][0]["text"])
+            call.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -69,11 +69,16 @@ def _aggregate_answer(aggregate: dict, citations: list[dict]) -> str:
     year = str(aggregate.get("year") or "")
     value = str(aggregate.get("value") or "")
     total = int(aggregate.get("count") or 0)
-    if aggregate.get("op") == "equals" and field == "行业":
+    if aggregate.get("op") == "eq" and field == "行业":
         scope = f"{value}行业的项目"
+    elif aggregate.get("op") == "eq":
+        scope = f"{field}为{value}的项目"
+    elif aggregate.get("op") == "year" and field == "投资时间":
+        scope = f"{year}年投资项目"
+    elif aggregate.get("op") == "year" and field == "退出时间":
+        scope = f"{year}年退出项目"
     else:
-        noun = "投资项目" if field == "投资时间" else "退出项目"
-        scope = f"{year}年{noun}"
+        scope = f"{field}满足条件的项目"
     fields = list(aggregate.get("fields") or ["项目名称", field])
     lines = [f"知识库精确筛选到共 {total} 个{scope}。"]
     for cite in citations:
@@ -192,6 +197,7 @@ def ask(question: str, kb_dir: Path = kb.DEFAULT_KB_DIR, *, scope: str = "",
         "question": question,
         "answer": answer,
         "answer_source": answer_source,     # llm / excerpts / none
+        "query_mode": result.get("query_mode", "rag"),
         "aggregate": aggregate,
         "citations": citations,
         "used_count": sum(1 for cite in citations if cite["used"]),

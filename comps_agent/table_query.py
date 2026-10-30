@@ -41,6 +41,7 @@ class StructuredResult:
     rows: tuple[dict, ...]
     plan: QueryPlan
     truncated: bool
+    record_keys: tuple[tuple[str, str, str], ...] = ()
 
 
 FIELD_ALIASES = {
@@ -57,6 +58,7 @@ FIELD_ALIASES = {
     "内部收益率": "IRR",
     "所属行业": "行业",
     "退出日期": "退出时间",
+    "收益": "收益情况(万元）",
 }
 
 
@@ -365,12 +367,17 @@ def execute_plan(con: sqlite3.Connection, plan: QueryPlan) -> StructuredResult:
     _validate_plan(con, plan)
     records = _matching_records(con, plan)
     count = len(records)
+    record_keys = tuple(
+        (str(record[6]), str(record[5]), str(record[3]))
+        for record in records
+    )
     if plan.intent == "count":
-        return StructuredResult("count", count, (), plan, False)
+        return StructuredResult("count", count, (), plan, False, record_keys)
     if plan.intent in {"sum", "min", "max", "avg"}:
         value = _aggregate_value(records, plan)
         row = {"value": value, "field": plan.select[-1]}
-        return StructuredResult(plan.intent, count, (row,), plan, False)
+        return StructuredResult(
+            plan.intent, count, (row,), plan, False, record_keys)
     page = records[:plan.limit]
     rows: list[dict] = []
     for record in page:
@@ -391,4 +398,5 @@ def execute_plan(con: sqlite3.Connection, plan: QueryPlan) -> StructuredResult:
         rows = list({json.dumps(row, sort_keys=True, ensure_ascii=False): row
                      for row in rows}.values())
     return StructuredResult(
-        plan.intent, count, tuple(rows), plan, count > len(rows))
+        plan.intent, count, tuple(rows), plan, count > len(rows),
+        record_keys)
