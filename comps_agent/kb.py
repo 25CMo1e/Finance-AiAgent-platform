@@ -34,6 +34,7 @@ import gzip
 import html as html_lib
 import hashlib
 import io
+import json
 import os
 import re
 import shutil
@@ -48,7 +49,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Iterable, Optional
 
-from . import documents, embedding
+from . import documents, embedding, table_index, table_query
 
 SUPPORTED_EXTS = set(documents.SUPPORTED_EXTS)
 ARCHIVE_EXTS = {
@@ -519,6 +520,49 @@ CREATE TABLE IF NOT EXISTS chunk_vectors(
 );
 CREATE INDEX IF NOT EXISTS idx_chunk_vectors_doc ON chunk_vectors(doc_id);
 CREATE TABLE IF NOT EXISTS embedding_meta(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS table_sources(
+  id INTEGER PRIMARY KEY,
+  doc_id INTEGER NOT NULL,
+  table_key TEXT NOT NULL,
+  title TEXT NOT NULL,
+  sheet_name TEXT NOT NULL,
+  header_row INTEGER,
+  record_count INTEGER NOT NULL,
+  fingerprint TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS table_columns(
+  id INTEGER PRIMARY KEY,
+  source_id INTEGER NOT NULL,
+  ordinal INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  normalized_name TEXT NOT NULL,
+  data_type TEXT NOT NULL,
+  number_format TEXT,
+  aliases_json TEXT NOT NULL DEFAULT '[]'
+);
+CREATE TABLE IF NOT EXISTS table_records(
+  id INTEGER PRIMARY KEY,
+  source_id INTEGER NOT NULL,
+  row_number INTEGER NOT NULL,
+  record_hash TEXT NOT NULL,
+  raw_json TEXT NOT NULL,
+  display_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS table_values(
+  record_id INTEGER NOT NULL,
+  column_id INTEGER NOT NULL,
+  text_norm TEXT NOT NULL DEFAULT '',
+  number_value REAL,
+  date_value TEXT,
+  PRIMARY KEY(record_id, column_id)
+);
+CREATE INDEX IF NOT EXISTS idx_table_sources_doc ON table_sources(doc_id);
+CREATE INDEX IF NOT EXISTS idx_table_columns_source ON table_columns(source_id, ordinal);
+CREATE INDEX IF NOT EXISTS idx_table_records_source ON table_records(source_id, row_number);
+CREATE INDEX IF NOT EXISTS idx_table_values_column_text ON table_values(column_id, text_norm);
+CREATE INDEX IF NOT EXISTS idx_table_values_column_number ON table_values(column_id, number_value);
+CREATE INDEX IF NOT EXISTS idx_table_values_column_date ON table_values(column_id, date_value);
 """
 
 
@@ -528,6 +572,71 @@ def _connect(kb_dir: Path) -> sqlite3.Connection:
     con.executescript(SCHEMA)
     _migrate(con)
     return con
+
+
+def delete_structured_doc(con: sqlite3.Connection, doc_id: int) -> None:
+    """Delete all structured table rows belonging to one indexed document."""
+
+    con.execute(
+        "DELETE FROM table_values WHERE record_id IN ("
+        "SELECT tr.id FROM table_records tr "
+        "JOIN table_sources ts ON ts.id=tr.source_id WHERE ts.doc_id=?)",
+        (doc_id,),
+    )
+    con.execute(
+        "DELETE FROM table_records WHERE source_id IN "
+        "(SELECT id FROM table_sources WHERE doc_id=?)", (doc_id,))
+    con.execute(
+        "DELETE FROM table_columns WHERE source_id IN "
+        "(SELECT id FROM table_sources WHERE doc_id=?)", (doc_id,))
+    con.execute("DELETE FROM table_sources WHERE doc_id=?", (doc_id,))
+
+
+def store_structured_tables(con: sqlite3.Connection, doc_id: int,
+                            path: Path, data: bytes) -> dict:
+    """Replace structured Excel/CSV records for a document without committing."""
+
+    delete_structured_doc(con, doc_id)
+    tables = table_index.extract_tables(Path(path), data)
+    record_count = 0
+    for table in tables:
+        source_id = con.execute(
+            "INSERT INTO table_sources(doc_id,table_key,title,sheet_name,"
+            "header_row,record_count,fingerprint,created_at)"
+            " VALUES(?,?,?,?,?,?,?,?)",
+            (doc_id, table.table_key, table.title, table.sheet_name,
+             table.header_row, len(table.records), table.fingerprint,
+             time.strftime("%Y-%m-%d %H:%M:%S")),
+        ).lastrowid
+        column_ids: dict[str, int] = {}
+        for column in table.columns:
+            column_ids[column.name] = con.execute(
+                "INSERT INTO table_columns(source_id,ordinal,name,normalized_name,"
+                "data_type,number_format,aliases_json) VALUES(?,?,?,?,?,?,?)",
+                (source_id, column.ordinal, column.name, column.normalized_name,
+                 column.data_type, column.number_format,
+                 json.dumps(column.aliases, ensure_ascii=False)),
+            ).lastrowid
+        for record in table.records:
+            record_id = con.execute(
+                "INSERT INTO table_records(source_id,row_number,record_hash,"
+                "raw_json,display_json) VALUES(?,?,?,?,?)",
+                (source_id, record.row_number, record.record_hash,
+                 json.dumps(record.raw, ensure_ascii=False, default=str),
+                 json.dumps(record.display, ensure_ascii=False)),
+            ).lastrowid
+            con.executemany(
+                "INSERT INTO table_values(record_id,column_id,text_norm,"
+                "number_value,date_value) VALUES(?,?,?,?,?)",
+                [
+                    (record_id, column_ids[name], value.text_norm,
+                     value.number, value.date)
+                    for name, value in record.values.items()
+                    if name in column_ids
+                ],
+            )
+            record_count += 1
+    return {"tables": len(tables), "records": record_count}
 
 
 # --------------------------------------------------------------------------- #
@@ -666,7 +775,7 @@ def parser_signature() -> str:
 
     libraries = [name for name in ("pypdf", "PyPDF2", "pdfminer")   # 与 documents._extract_pdf 顺序一致
                  if importlib.util.find_spec(name) is not None]
-    return ("parse-v6+" + ("+".join(libraries) if libraries else "naive")
+    return ("parse-v7+" + ("+".join(libraries) if libraries else "naive")
             + "+" + ocr.signature())
 
 
@@ -1310,6 +1419,7 @@ def index(paths: Iterable[str | Path], kb_dir: Path = DEFAULT_KB_DIR,
     parser = parser_signature()
     stats = {"files": len(files), "added": 0, "updated": 0, "skipped": 0, "removed": 0,
              "chunks": 0, "reparsed": 0, "low_quality": 0,
+             "structured_tables": 0, "structured_records": 0,
              "archives": archive_stats["archives"],
              "extracted": archive_stats["extracted"]}
     try:
@@ -1354,6 +1464,15 @@ def index(paths: Iterable[str | Path], kb_dir: Path = DEFAULT_KB_DIR,
                 doc_id = int(cur.lastrowid)
                 stats["added"] += 1
 
+            try:
+                structured = store_structured_tables(
+                    con, doc_id, path, path.read_bytes())
+            except (OSError, zipfile.BadZipFile, UnicodeError) as exc:
+                emit(f"        ⚠ {path.name} 结构化表格写入失败：{type(exc).__name__}")
+            else:
+                stats["structured_tables"] += structured["tables"]
+                stats["structured_records"] += structured["records"]
+
             for seq, chunk in enumerate(chunks):
                 chunk_id = _chunk_id(chunk.kind, chunk.section, chunk.text)
                 cur = con.execute(
@@ -1371,6 +1490,7 @@ def index(paths: Iterable[str | Path], kb_dir: Path = DEFAULT_KB_DIR,
         if prune:
             for key, (doc_id, _old_hash, _parser) in known.items():
                 if key not in seen and not Path(key).exists():
+                    delete_structured_doc(con, doc_id)
                     con.execute("DELETE FROM fts WHERE rowid IN (SELECT id FROM chunks WHERE doc_id=?)", (doc_id,))
                     con.execute("DELETE FROM chunks WHERE doc_id=?", (doc_id,))
                     con.execute("DELETE FROM chunk_vectors WHERE doc_id=?", (doc_id,))
@@ -1448,7 +1568,7 @@ def _field_value(text: str, field: str, default: str = "") -> str:
     """从键值化表格记录中取一个字段的展示值。"""
 
     match = re.search(
-        rf"(?:^|[ |]){re.escape(field)}=([^|]*?)(?: \||$)",
+        rf"(?:^|[ |]){re.escape(field)}[=：]([^|]*?)(?: \||$)",
         text or "",
     )
     return match.group(1).strip() if match else default
@@ -1725,7 +1845,8 @@ def search(query: str, kb_dir: Path = DEFAULT_KB_DIR, top_k: int = 6,
 
     seg = _seg_for_query(query)
     if not seg.strip():
-        return {"query": query, "hits": [], "mode": "empty",
+        return {"query": query, "query_mode": "empty",
+                "hits": [], "mode": "empty",
                 "retrieval": "none", "warnings": ["查询为空"], "kb_dir": str(kb_dir)}
 
     cfg = retrieval_config()
@@ -1924,6 +2045,7 @@ def search(query: str, kb_dir: Path = DEFAULT_KB_DIR, top_k: int = 6,
 
     return {
         "query": query,
+        "query_mode": "rag",
         "mode": mode,
         "tokens": seg.split()[:12],
         "hits": hits,
@@ -1950,6 +2072,123 @@ def search(query: str, kb_dir: Path = DEFAULT_KB_DIR, top_k: int = 6,
         } if aggregate else None),
         "warnings": warnings,
         "kb_dir": str(kb_dir),
+    }
+
+
+def structured_query(con: sqlite3.Connection, question: str) -> dict | None:
+    """Plan and execute a structured spreadsheet query when possible."""
+
+    source_ids = [
+        int(row[0]) for row in con.execute(
+            "SELECT id FROM table_sources ORDER BY id").fetchall()
+    ]
+    if not source_ids:
+        return None
+    plan = table_query.plan_query(con, question, source_ids)
+    if plan is None:
+        plan = table_query.plan_query_with_llm(con, question, source_ids)
+    if plan is None:
+        return None
+    try:
+        result = table_query.execute_plan(con, plan)
+    except ValueError:
+        return None
+    hits: list[dict] = []
+    for row in result.rows:
+        visible = {key: value for key, value in row.items()
+                   if not key.startswith("_")}
+        text = "；".join(f"{key}：{value}" for key, value in visible.items())
+        hits.append({
+            "text": text,
+            "section": "structured",
+            "kind": "structured",
+            "source": row.get("_title", ""),
+            "path": row.get("_path", ""),
+            "chunk_id": row.get("_record_hash", ""),
+            "record_hash": row.get("_record_hash", ""),
+            "table_key": row.get("_table_key", ""),
+            "row_number": row.get("_row_number"),
+            "score": 1.0,
+            "bm25_rank": None,
+            "vector_rank": None,
+            "exact_match": True,
+            "matched": "structured",
+        })
+    primary = plan.filters[0]
+    aggregate = {
+        "field": primary.column,
+        "value": primary.value,
+        "year": str(primary.value) if primary.op == "year" else "",
+        "op": primary.op,
+        "source_kind": "spreadsheet",
+        "fields": list(plan.select),
+        "count": result.count,
+    }
+    return {
+        "query": question,
+        "query_mode": "structured",
+        "mode": "structured",
+        "tokens": [],
+        "hits": hits,
+        "aggregate": aggregate,
+        "lookups": [
+            {"field": item.column, "value": item.value}
+            for item in plan.filters
+        ],
+        "plan_explanation": [
+            f"{item.column} {item.op} {item.value}"
+            for item in plan.filters
+        ],
+        "retrieval": "exact",
+        "bm25_mode": "",
+        "vector": {"enabled": False, "used": False, "reason": "结构化查询"},
+        "warnings": [],
+        "record_keys": result.record_keys,
+        "truncated": result.truncated,
+    }
+
+
+def _merge_structured_results(results: list[tuple[dict, dict]]) -> dict:
+    first_item, first = results[0]
+    if len(results) == 1:
+        out = dict(first)
+        out["hits"] = [dict(hit, project=first_item["name"])
+                       for hit in first.get("hits") or []]
+        out["scope"] = first_item["name"]
+        out["projects"] = 1
+        out["kb_dir"] = first_item["dir"]
+        return out
+
+    seen_keys: set[tuple] = set()
+    seen_hits: set[tuple] = set()
+    hits: list[dict] = []
+    warnings: list[str] = []
+    for item, result in results:
+        warnings.extend(result.get("warnings") or [])
+        for key in result.get("record_keys") or []:
+            if key not in seen_keys:
+                seen_keys.add(key)
+        for hit in result.get("hits") or []:
+            identity = (
+                hit.get("source") or "",
+                hit.get("table_key") or "",
+                hit.get("record_hash") or "",
+            )
+            if identity in seen_hits:
+                continue
+            seen_hits.add(identity)
+            hits.append(dict(hit, project=item["name"]))
+
+    aggregate = dict(first["aggregate"])
+    aggregate["count"] = len(seen_keys)
+    return {
+        **first,
+        "hits": hits,
+        "aggregate": aggregate,
+        "warnings": warnings,
+        "scope": "全部",
+        "projects": len(results),
+        "kb_dir": str(Path(first_item["dir"]).parent.parent),
     }
 
 
@@ -1999,11 +2238,27 @@ def search_scope(query: str, kb_root: Path = DEFAULT_KB_DIR, scope: str = "",
     scope_label = (scope or "").strip()
     if not targets:
         return {
-            "query": query, "mode": "empty", "tokens": [], "hits": [],
+            "query": query, "query_mode": "empty",
+            "mode": "empty", "tokens": [], "hits": [],
             "retrieval": "none", "bm25_mode": "", "vector": {},
             "warnings": [f"没有找到知识库分类「{scope_label}」"],
             "kb_dir": str(root), "scope": scope_label, "projects": 0,
         }
+
+    if not kwargs.get("kind") or kwargs.get("kind") == "table":
+        structured_results: list[tuple[dict, dict]] = []
+        for item in targets:
+            con = _connect(Path(item["dir"]))
+            try:
+                result = structured_query(con, query)
+            finally:
+                con.close()
+            if result is not None:
+                structured_results.append((item, result))
+        if structured_results and all(
+                result.get("query_mode") == "structured"
+                for _item, result in structured_results):
+            return _merge_structured_results(structured_results)
 
     want = max(1, int(top_k))
     aggregate_query = _query_aggregate(query)
@@ -2027,7 +2282,8 @@ def search_scope(query: str, kb_root: Path = DEFAULT_KB_DIR, scope: str = "",
 
     if not results:
         return {
-            "query": query, "mode": "empty", "tokens": [], "hits": [],
+            "query": query, "query_mode": "empty",
+            "mode": "empty", "tokens": [], "hits": [],
             "retrieval": "none", "bm25_mode": "", "vector": {},
             "warnings": warnings or ["没有可检索的知识库"],
             "kb_dir": str(root), "scope": scope_label or "全部", "projects": 0,
@@ -2121,6 +2377,7 @@ def search_scope(query: str, kb_root: Path = DEFAULT_KB_DIR, scope: str = "",
     } if aggregates else None)
     return {
         "query": query,
+        "query_mode": first.get("query_mode", "rag"),
         "mode": first.get("mode", "and"),
         "tokens": first.get("tokens", []),
         "hits": hits,

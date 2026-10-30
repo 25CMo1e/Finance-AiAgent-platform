@@ -2430,7 +2430,9 @@ async function kbAsk(){
     const modeLabel = res.retrieval === "hybrid" ? "混合（BM25 + 向量）"
       : (res.retrieval === "bm25" ? "仅关键词 BM25"
       : (res.retrieval === "vector" ? "仅向量" : res.retrieval || "—"));
-    const sourceLabel = res.answer_source === "llm" ? "模型结论（依据引用）"
+    const sourceLabel = res.query_mode === "structured"
+      ? "结构化表格查询：数据库筛选与计数"
+      : res.answer_source === "llm" ? "模型结论（依据引用）"
       : (res.answer_source === "exact" ? "精确筛选：程序生成清单与计数"
       : (res.answer_source === "excerpts" ? "未用模型：仅原文片段"
       : (res.answer_source === "unreadable" ? "未用模型：命中片段无法识别" : "无命中")));

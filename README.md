@@ -215,6 +215,13 @@ uv pip install --python .venv/bin/python numpy torch sentence-transformers huggi
 | `kb_search` | 统一检索入口：`retrieval=auto/hybrid/bm25/vector`；`category` 留空 = 全局搜索所有分类，支持 `kind` 过滤 |
 | `kb_vector` | 向量索引 `status` / `rebuild`（只动向量，不动原文与关键词索引） |
 
+**Excel / CSV 结构化查询**：入库时除文本块外，还会把每个工作表保存为表头、
+类型化单元格和行级记录（原始值 + Excel 展示值）。行业、年份、项目名称、金额范围、
+空值、列表和计数等问题会优先生成受校验的查询计划，由 SQLite 参数化执行并返回完整数量；
+结果响应中的 `query_mode="structured"` 表示没有使用 Top-K 或模型自行计数。
+规则无法规划时可设置 `KB_TABLE_LLM_PLANNER=1` 允许模型生成受字段/操作符白名单校验的
+JSON 计划；模型不直接生成或执行 SQL。非结构化问题继续走 BM25 + 向量混合检索。
+
 配置集中在 `.env` / 环境变量（完整清单见 `.env.example`）：`KB_VECTOR_ENABLED`、
 `KB_EMBEDDING_MODEL`、`KB_EMBEDDING_LOCAL_PATH`、`KB_EMBEDDING_BATCH_SIZE`、
 `KB_VECTOR_TOP_K`、`KB_BM25_TOP_K`、`KB_RRF_K`、`KB_VECTOR_FALLBACK_TO_BM25` 等。
