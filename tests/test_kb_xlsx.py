@@ -334,6 +334,27 @@ class TestXlsxRecords(unittest.TestCase):
         )
         self.assertEqual(result["aggregate"]["count"], 10)
 
+    def test_structured_question_contracts(self) -> None:
+        root = self.tmp / "kb-structured-contracts"
+        project = kb.ensure_project(root, "数据总表")
+        kb.index([str(self.path)], kb_dir=project, vectors=False)
+        cases = [
+            ("2026年的投资项目有哪些", 3),
+            ("找到信息技术项目，并列示出名称和金额", 10),
+            ("项目名称为9的信息", 1),
+        ]
+        for question, expected in cases:
+            with self.subTest(question=question):
+                result = kb_qa.ask(
+                    question,
+                    kb_dir=root,
+                    scope="数据总表",
+                    use_llm=False,
+                )
+                self.assertEqual(result["answer_source"], "exact")
+                self.assertEqual(result["query_mode"], "structured")
+                self.assertEqual(result["aggregate"]["count"], expected)
+
     def test_year_aggregate_answer_is_deterministic_without_model(self) -> None:
         root = self.tmp / "kb-aggregate-qa"
         project = kb.ensure_project(root, "数据总表")

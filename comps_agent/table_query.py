@@ -74,8 +74,8 @@ def available_fields(con: sqlite3.Connection, source_ids: list[int]) -> list[str
         return []
     marks = ",".join("?" for _ in source_ids)
     rows = con.execute(
-        f"SELECT DISTINCT name FROM table_columns WHERE source_id IN ({marks}) "
-        "ORDER BY name",
+        f"SELECT name FROM table_columns WHERE source_id IN ({marks}) "
+        "GROUP BY normalized_name ORDER BY MIN(ordinal), name",
         source_ids,
     ).fetchall()
     return [str(row[0]) for row in rows]
@@ -202,6 +202,23 @@ def plan_query(con: sqlite3.Connection, question: str,
                 float(amount_match.group(2).replace(",", "")),
             ))
 
+    if re.search(r"尚未退出|未退出|仍持有|持有中", question):
+        field = _first_column(con, "目前余额", source_ids)
+        if field:
+            filters.append(QueryFilter(field, "gt", 0))
+        else:
+            field = _first_column(con, "退出时间", source_ids)
+            if field:
+                filters.append(QueryFilter(field, "is_null", None))
+    elif re.search(r"已退出|已经退出", question):
+        field = _first_column(con, "目前余额", source_ids)
+        if field:
+            filters.append(QueryFilter(field, "eq", 0))
+        else:
+            field = _first_column(con, "退出时间", source_ids)
+            if field:
+                filters.append(QueryFilter(field, "not_null", None))
+
     if not filters:
         return None
 
@@ -213,6 +230,22 @@ def plan_query(con: sqlite3.Connection, question: str,
             if _normalize(target) == normalized_candidate
         ]
         if any(_normalize(alias) in _normalize(question) for alias in aliases):
+            if candidate not in select:
+                select.append(candidate)
+    hints: list[str] = []
+    if "退出" in question:
+        hints.extend(("退出", "已退出", "目前余额", "延期"))
+    if "收益" in question:
+        hints.extend(("收益", "IRR", "收益率"))
+    if "行业" in question:
+        hints.append("行业")
+    if "金额" in question:
+        hints.extend(("投资金额", "已退出金额"))
+    for candidate in available_fields(con, source_ids):
+        if candidate not in select and any(hint in candidate for hint in hints):
+            select.append(candidate)
+    if lookup and re.search(r"信息|详情|资料|情况|数据", question):
+        for candidate in available_fields(con, source_ids):
             if candidate not in select:
                 select.append(candidate)
     if "金额" in question:

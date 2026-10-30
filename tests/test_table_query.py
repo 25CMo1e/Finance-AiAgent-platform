@@ -71,6 +71,26 @@ class TestPlanning(TestFieldResolution):
         self.assertEqual(plan.intent, "count")
         self.assertEqual(plan.filters[0], QueryFilter("行业", "eq", "信息技术"))
 
+    def test_general_project_information_projects_all_fields(self) -> None:
+        plan = plan_query(self.con, "项目名称为9的信息", [self.source_id])
+        self.assertIsNotNone(plan)
+        self.assertIn("行业", plan.select)
+        self.assertIn("IRR", plan.select)
+        self.assertIn("投资时间", plan.select)
+
+    def test_plans_amount_and_holding_status_filters(self) -> None:
+        plan = plan_query(
+            self.con,
+            "投资金额大于1000且尚未退出的项目",
+            [self.source_id],
+        )
+        self.assertIsNotNone(plan)
+        by_column = {item.column: item for item in plan.filters}
+        self.assertEqual(by_column["投资金额（万元）"].op, "gt")
+        self.assertEqual(by_column["投资金额（万元）"].value, 1000.0)
+        self.assertEqual(by_column["目前余额"].op, "gt")
+        self.assertEqual(by_column["目前余额"].value, 0.0)
+
 
 class TestExecution(TestFieldResolution):
     def test_executes_industry_list_without_top_k_loss(self) -> None:
