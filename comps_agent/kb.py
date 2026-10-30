@@ -29,7 +29,9 @@ from __future__ import annotations
 
 import csv
 import bz2
+import datetime as dt
 import gzip
+import html as html_lib
 import hashlib
 import io
 import os
@@ -42,6 +44,7 @@ import time
 import zipfile
 import lzma
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Iterable, Optional
 
@@ -226,6 +229,148 @@ def _docx_tables(data: bytes) -> list[tuple[str, list[list[str]]]]:
     return out
 
 
+_EXCEL_DATE_FORMAT_IDS = set(range(14, 23)) | set(range(27, 37)) | {45, 46, 47}
+_EXCEL_BUILTIN_FORMATS = {
+    1: "0",
+    2: "0.00",
+    3: "#,##0",
+    4: "#,##0.00",
+    9: "0%",
+    10: "0.00%",
+    11: "0.00E+00",
+    37: "#,##0;(#,##0)",
+    38: "#,##0;[Red](#,##0)",
+    39: "#,##0.00;(#,##0.00)",
+    40: "#,##0.00;[Red](#,##0.00)",
+}
+
+
+def _excel_number(value: str, fmt: str) -> str:
+    """按 Excel 正数段格式生成展示值，主要用于百分比和固定小数位。"""
+
+    section = (fmt or "").split(";", 1)[0]
+    section = re.sub(r'"[^"]*"', "", section)
+    section = re.sub(r"\[[^\]]*\]", "", section)
+    section = re.sub(r"[_*].", "", section)
+    section = re.sub(r"[_*]+$", "", section).replace("\\", "").strip()
+    if not section:
+        return value
+    decimal_match = re.search(r"\.([0#]+)", section)
+    if not decimal_match and "@" in section:
+        return value
+    decimals = len(decimal_match.group(1)) if decimal_match else 0
+    try:
+        number = Decimal(value)
+    except (InvalidOperation, ValueError):
+        return value
+    percent = "%" in section
+    if percent:
+        number *= 100
+    if number == 0:
+        number = abs(number)
+    try:
+        formatted = f"{number:,.{decimals}f}" if "," in section else f"{number:.{decimals}f}"
+    except (ValueError, InvalidOperation):
+        return value
+    return formatted + ("%" if percent else "")
+
+
+def _excel_date(value: str, fmt: str) -> str:
+    """把 Excel 日期序列号还原成可读日期；``fmt`` 是自定义日期格式代码。"""
+
+    try:
+        serial = float(value)
+    except (TypeError, ValueError):
+        return value
+    moment = dt.datetime(1899, 12, 30) + dt.timedelta(days=serial)
+    code = re.sub(r'"[^"]*"', "", fmt or "")
+    code = re.sub(r"\\.", "", code)
+    if re.search(r"[hHsS]", code):
+        return moment.strftime("%Y-%m-%d %H:%M:%S")
+    return moment.strftime("%Y-%m-%d")
+
+
+def _xlsx_styles(zf: zipfile.ZipFile) -> list[tuple[bool, str]]:
+    """返回 ``cellXfs`` 下标 → ``(是否日期, 自定义格式代码)``。"""
+
+    try:
+        xml = zf.read("xl/styles.xml").decode("utf-8", "ignore")
+    except KeyError:
+        return []
+    custom: dict[int, str] = {}
+    for attrs in re.findall(r"<numFmt\b[^>]*/?>", xml):
+        id_match = re.search(r'numFmtId="(\d+)"', attrs)
+        code_match = re.search(r'formatCode="([^"]*)"', attrs)
+        if id_match and code_match:
+            custom[int(id_match.group(1))] = html_lib.unescape(code_match.group(1))
+    cell_xfs = re.search(r"<cellXfs\b.*?</cellXfs>", xml, re.S)
+    if not cell_xfs:
+        return []
+    out: list[tuple[bool, str]] = []
+    for attrs in re.findall(r"<xf\b[^>]*", cell_xfs.group(0)):
+        id_match = re.search(r'numFmtId="(\d+)"', attrs)
+        fmt_id = int(id_match.group(1)) if id_match else 0
+        code = custom.get(fmt_id, _EXCEL_BUILTIN_FORMATS.get(fmt_id, ""))
+        date_like = fmt_id in _EXCEL_DATE_FORMAT_IDS
+        if code:
+            probe = re.sub(r'"[^"]*"', "", code)
+            probe = re.sub(r"\\.", "", probe)
+            probe = re.sub(r"\[[^\]]*\]", "", probe)
+            date_like = date_like or bool(re.search(r"[yYmMdDhHsS]", probe))
+        out.append((date_like, code))
+    return out
+
+
+def _xlsx_column(ref: str) -> int:
+    """``AB12`` → 从 1 开始的列号。"""
+
+    letters = re.match(r"([A-Z]+)", ref.upper())
+    if not letters:
+        return 0
+    value = 0
+    for char in letters.group(1):
+        value = value * 26 + ord(char) - ord("A") + 1
+    return value
+
+
+def _xlsx_cell_value(cell: str, shared: list[str],
+                     styles: list[tuple[bool, str]]) -> str:
+    inline = documents._xml_runs(cell, "t")  # noqa: SLF001
+    if inline:
+        return " ".join(inline).strip()
+    values = documents._xml_runs(cell, "v")  # noqa: SLF001
+    if not values:
+        return ""
+    value = values[0].strip()
+    if re.search(r't="s"', cell) and value.isdigit() and int(value) < len(shared):
+        return shared[int(value)]
+    style_match = re.search(r'\bs="(\d+)"', cell)
+    if style_match and int(style_match.group(1)) < len(styles):
+        is_date, fmt = styles[int(style_match.group(1))]
+        if is_date:
+            return _excel_date(value, fmt)
+        if fmt:
+            return _excel_number(value, fmt)
+    return value
+
+
+def _xlsx_header_index(rows: list[tuple[int, dict[int, str]]]) -> int:
+    """在标题/备注之后的少量行里，选文本字段最多的一行作为表头。"""
+
+    best_index = 0
+    best_score = (-1, -1, -1)
+    for index, (row_number, cells) in enumerate(rows[:20]):
+        values = [value for value in cells.values() if value]
+        text_values = sum(
+            1 for value in values
+            if re.search(r"[A-Za-z\u4e00-\u9fff]", value)
+        )
+        score = (text_values, len(values), -row_number)
+        if score > best_score:
+            best_index, best_score = index, score
+    return best_index
+
+
 def _xlsx_tables(data: bytes) -> list[tuple[str, list[list[str]]]]:
     """从 .xlsx 里按工作表提取表格。"""
 
@@ -237,26 +382,35 @@ def _xlsx_tables(data: bytes) -> list[tuple[str, list[list[str]]]]:
     shared: list[str] = []
     if "xl/sharedStrings.xml" in zf.namelist():
         shared = documents._xml_runs(zf.read("xl/sharedStrings.xml").decode("utf-8", "ignore"), "si")  # noqa: SLF001
+    styles = _xlsx_styles(zf)
     for name in sorted(n for n in zf.namelist() if re.match(r"xl/worksheets/sheet\d+\.xml$", n)):
         xml = zf.read(name).decode("utf-8", "ignore")
-        rows: list[list[str]] = []
+        parsed: list[tuple[int, dict[int, str]]] = []
         for row_xml in re.findall(r"<row\b.*?</row>", xml, re.S):
-            cells: list[str] = []
-            for cell in re.findall(r"<c\b.*?</c>|<c\b[^>]*/>", row_xml, re.S):
-                inline = documents._xml_runs(cell, "t")  # noqa: SLF001
-                if inline:
-                    cells.append(" ".join(inline).strip())
+            row_attrs = re.match(r"<row\b([^>]*)>", row_xml)
+            row_match = re.search(r'\br="(\d+)"', row_attrs.group(1) if row_attrs else "")
+            row_number = int(row_match.group(1)) if row_match else len(parsed) + 1
+            cells: dict[int, str] = {}
+            for cell in re.findall(r"<c\b[^>]*/>|<c\b[^>]*>.*?</c>", row_xml, re.S):
+                ref_match = re.match(r'<c\b[^>]*\br="([A-Z]+\d+)"', cell)
+                if not ref_match:
                     continue
-                values = documents._xml_runs(cell, "v")  # noqa: SLF001
-                if not values:
-                    cells.append("")
-                    continue
-                value = values[0].strip()
-                if re.search(r't="s"', cell) and value.isdigit() and int(value) < len(shared):
-                    value = shared[int(value)]
-                cells.append(value)
-            if any(c.strip() for c in cells):
-                rows.append(cells)
+                col = _xlsx_column(ref_match.group(1))
+                value = _xlsx_cell_value(cell, shared, styles)
+                if col and value:
+                    cells[col] = value
+            if cells:
+                parsed.append((row_number, cells))
+        if parsed:
+            header_index = _xlsx_header_index(parsed)
+            parsed = parsed[header_index:]
+            width = max((max(cells, default=0) for _row, cells in parsed), default=0)
+            rows = [
+                [cells.get(col, "") for col in range(1, width + 1)]
+                for _row, cells in parsed
+            ]
+        else:
+            rows = []
         if rows:
             out.append((Path(name).stem, rows))
     return out
@@ -308,10 +462,14 @@ def chunks_of(path: Path) -> tuple[list[Chunk], str]:
     for name, rows in tables_of(path, data):
         lines = _kv_lines(name, rows, sheet=name if path.suffix.lower() in
                           {".xlsx", ".xlsm", ".xltx"} else "")
-        if lines:
-            for start in range(0, len(lines), 40):      # 40 行一组，便于定位
-                group = lines[start:start + 40]
-                chunks.append(Chunk(section=name, kind="table", text="\n".join(group)))
+        for line in lines:
+            # 一条数据一行块：问答上下文按块截断时，目标记录不会被同块的其他行挤掉。
+            while len(line) > CHUNK_SIZE:
+                chunks.append(Chunk(section=name, kind="table",
+                                    text=line[:CHUNK_SIZE]))
+                line = line[CHUNK_SIZE - CHUNK_OVERLAP:]
+            if line:
+                chunks.append(Chunk(section=name, kind="table", text=line))
 
     # 2) 正文（纯表格文件不再重复索引原始文本，避免同一内容两份）
     if chunks and path.suffix.lower() in (
@@ -508,7 +666,7 @@ def parser_signature() -> str:
 
     libraries = [name for name in ("pypdf", "PyPDF2", "pdfminer")   # 与 documents._extract_pdf 顺序一致
                  if importlib.util.find_spec(name) is not None]
-    return ("parse-v3+" + ("+".join(libraries) if libraries else "naive")
+    return ("parse-v6+" + ("+".join(libraries) if libraries else "naive")
             + "+" + ocr.signature())
 
 
@@ -1244,6 +1402,194 @@ def _match_query(seg: str, mode: str) -> str:
     return _match_tokens([t for t in seg.split() if t], mode)
 
 
+_LOOKUP_QUERY = re.compile(
+    r"(项目名称|项目编号|序号|编号|ID)\s*"
+    r"(?:为|是|等于|[:：=])?\s*"
+    r"(?:[\"'“”](?P<quoted>[^\"'“”]+)[\"'“”]|"
+    r"(?P<plain>[^\"'“”\s，。；,;|]+?)(?=$|[\s，。；,;|]|的))",
+    re.I,
+)
+_LOOKUP_STOP_VALUES = {"什么", "哪些", "哪家", "哪个", "多少", "谁"}
+_AGGREGATE_INTENT = re.compile(
+    r"有哪些|哪些|多少个|几个|数量|总数|清单|列出|列示|列表|全部|盘点|找到|筛选|统计"
+)
+_AGGREGATE_YEAR = re.compile(r"(?<!\d)(20\d{2})\s*年")
+
+
+def _query_lookups(query: str) -> list[tuple[str, str]]:
+    """从「项目名称为 9」「序号 9」这类明确表述中提取字段约束。"""
+
+    out: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for match in _LOOKUP_QUERY.finditer(query or ""):
+        field = match.group(1)
+        value = (match.group("quoted") or match.group("plain") or "").strip()
+        for suffix in ("的相关信息", "的信息", "的资料", "的记录", "的情况", "的内容"):
+            if value.endswith(suffix):
+                value = value[:-len(suffix)]
+                break
+        if not value or value in _LOOKUP_STOP_VALUES:
+            continue
+        item = (field, value)
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
+def _has_exact_field(text: str, field: str, value: str) -> bool:
+    return re.search(
+        rf"(?:^|[ |]){re.escape(field)}={re.escape(value)}(?=$| [|])",
+        text or "",
+    ) is not None
+
+
+def _field_value(text: str, field: str, default: str = "") -> str:
+    """从键值化表格记录中取一个字段的展示值。"""
+
+    match = re.search(
+        rf"(?:^|[ |]){re.escape(field)}=([^|]*?)(?: \||$)",
+        text or "",
+    )
+    return match.group(1).strip() if match else default
+
+
+def _aggregate_fields(text: str, primary: str) -> list[str]:
+    fields = ["项目名称", primary]
+    amount_field = "已退出金额" if primary == "退出时间" else "投资金额（万元）"
+    for hint, name in (
+        ("金额", amount_field),
+        ("行业", "行业"),
+        ("余额", "目前余额"),
+        ("收益情况", "收益情况(万元）"),
+        ("IRR", "IRR"),
+        ("退出时间", "退出时间"),
+        ("延期", "延期情况"),
+        ("涉诉", "涉诉情况"),
+    ):
+        if hint.lower() in text.lower() and name not in fields:
+            fields.append(name)
+    return fields
+
+
+def _query_aggregate(query: str) -> Optional[dict]:
+    """识别「某年投资/退出项目有哪些」这类需要完整枚举的查询。"""
+
+    text = query or ""
+    has_intent = bool(_AGGREGATE_INTENT.search(text))
+    bare_listing = text.strip().endswith("项目") and bool(
+        re.search(r"投资|退出", text)
+    )
+    if not has_intent and not bare_listing:
+        return None
+    year_match = _AGGREGATE_YEAR.search(text)
+    if not year_match:
+        return None
+    if re.search(r"投资.{0,16}项目|项目.{0,16}投资|投了", text):
+        field = "投资时间"
+    elif "退出" in text:
+        field = "退出时间"
+    else:
+        return None
+    return {
+        "field": field,
+        "year": year_match.group(1),
+        "op": "year",
+        "fields": _aggregate_fields(text, field),
+    }
+
+
+def _query_categorical_aggregate(con: sqlite3.Connection, query: str,
+                                 extra: str, params: list) -> Optional[dict]:
+    """从库内已知行业值中识别「半导体材料项目」这类完整枚举条件。"""
+
+    text = query or ""
+    if not _AGGREGATE_INTENT.search(text) or "项目" not in text:
+        return None
+    rows = con.execute(
+        "SELECT c.text FROM chunks c JOIN documents d ON d.id = c.doc_id "
+        f"WHERE c.kind='table' AND instr(c.text, '行业=') > 0{extra} LIMIT 5000",
+        [*params],
+    ).fetchall()
+    industries = {
+        match.strip()
+        for (body,) in rows
+        for match in re.findall(r"(?:^|[ |])行业=([^|]+?)(?= \||$)", body or "")
+        if match.strip()
+    }
+    matches = sorted((value for value in industries if value in text), key=len, reverse=True)
+    if not matches:
+        return None
+    value = matches[0]
+    return {
+        "field": "行业",
+        "value": value,
+        "year": "",
+        "op": "equals",
+        "fields": _aggregate_fields(text, "行业"),
+    }
+
+
+def _aggregate_candidates(con: sqlite3.Connection, aggregate: Optional[dict],
+                          extra: str, params: list) -> list[tuple]:
+    """精确筛选某个年份的全部表格记录，不受 Top-K 与向量排序限制。"""
+
+    if not aggregate:
+        return []
+    field = aggregate["field"]
+    value = aggregate["value"] if aggregate.get("op") == "equals" else aggregate["year"]
+    sql = (
+        "SELECT c.id, c.chunk_id, c.text, c.section, c.kind, d.path, d.title,"
+        " 0.0 AS score, c.doc_id, c.seq "
+        "FROM fts JOIN chunks c ON c.id = fts.rowid JOIN documents d ON d.id = c.doc_id "
+        f"WHERE c.kind='table' AND instr(c.text, ?) > 0{extra}"
+        " ORDER BY c.doc_id, c.seq LIMIT 500"
+    )
+    needle = f"{field}={value}"
+    rows = con.execute(
+        sql.replace(
+            "WHERE c.kind='table'",
+            "WHERE c.kind='table' AND d.kind IN ('xlsx','xlsm','xltx','csv','tsv')",
+        ),
+        [needle, *params],
+    ).fetchall()
+    if aggregate.get("op") == "equals":
+        pattern = re.compile(
+            rf"(?:^|[ |]){re.escape(field)}={re.escape(value)}(?=$| [|])"
+        )
+    else:
+        pattern = re.compile(
+            rf"(?:^|[ |]){re.escape(field)}={re.escape(value)}[-/]"
+        )
+    matches = [row for row in rows if pattern.search(row[2] or "")]
+    if matches:
+        return matches
+    # 没有电子表格命中时，才把 Word/PPT 等文档里的表格作为兜底。
+    rows = con.execute(sql, [needle, *params]).fetchall()
+    return [row for row in rows if pattern.search(row[2] or "")]
+
+
+def _exact_lookup_candidates(con: sqlite3.Connection, lookups: list[tuple[str, str]],
+                             extra: str, params: list) -> list[tuple]:
+    """按用户明确写出的键值查找记录，不受 BM25 OR 模式和向量融合影响。"""
+
+    if not lookups:
+        return []
+    checks = " AND ".join("instr(c.text, ?) > 0" for _lookup in lookups)
+    needles = [f"{field}={value}" for field, value in lookups]
+    sql = (
+        "SELECT c.id, c.chunk_id, c.text, c.section, c.kind, d.path, d.title,"
+        " bm25(fts) AS score, c.doc_id, c.seq "
+        "FROM fts JOIN chunks c ON c.id = fts.rowid JOIN documents d ON d.id = c.doc_id "
+        f"WHERE {checks}{extra} ORDER BY c.doc_id, c.seq LIMIT 200"
+    )
+    rows = con.execute(sql, [*needles, *params]).fetchall()
+    return [
+        row for row in rows
+        if all(_has_exact_field(row[2], field, value) for field, value in lookups)
+    ]
+
+
 def _filter_clause(kind: Optional[str]) -> tuple[str, list]:
     """业务过滤（SQL 层执行，先过滤再排序/打分）。"""
 
@@ -1400,6 +1746,12 @@ def search(query: str, kb_dir: Path = DEFAULT_KB_DIR, top_k: int = 6,
     con = _connect(Path(kb_dir))
     try:
         extra, params = _filter_clause(kind)
+        lookups = _query_lookups(query)
+        aggregate = _query_aggregate(query)
+        if not aggregate:
+            aggregate = _query_categorical_aggregate(con, query, extra, params)
+        aggregate_rows = _aggregate_candidates(con, aggregate, extra, params)
+        exact_rows = _exact_lookup_candidates(con, lookups, extra, params)
 
         bm25_rows: list[tuple] = []
         if want in ("auto", "bm25", "hybrid", "vector"):
@@ -1441,7 +1793,9 @@ def search(query: str, kb_dir: Path = DEFAULT_KB_DIR, top_k: int = 6,
 
         # 真实采用的检索模式：显式指定的模式必须被尊重（否则"仅向量"的对照实验会被
         # BM25 悄悄污染），auto/hybrid 才做融合。
-        if want == "vector":
+        if aggregate:
+            actual = "exact"
+        elif want == "vector":
             actual = "vector"
         elif want == "bm25":
             actual = "bm25"
@@ -1481,7 +1835,19 @@ def search(query: str, kb_dir: Path = DEFAULT_KB_DIR, top_k: int = 6,
         bm25_record = {row[0]: row for row in bm25_rows}
         vector_record = {row[0][0]: row[0] for row in vector_rows}
 
-        if actual == "vector":
+        if aggregate:
+            hits = [
+                _make_hit(
+                    row[2], row[3], row[4], row[5], row[6], row[1],
+                    score=float(row[7]), bm25_rank=None, vector_rank=None,
+                    bm25_score=None, vector_score=None,
+                )
+                for row in aggregate_rows
+            ]
+            for hit in hits:
+                hit["exact_match"] = True
+                hit["matched"] = "aggregate"
+        elif actual == "vector":
             for row, cosine in vector_rows[:top_k]:
                 hits.append(_make_hit(
                     row[2], row[3], row[4], row[5], row[6], row[1],
@@ -1526,6 +1892,33 @@ def search(query: str, kb_dir: Path = DEFAULT_KB_DIR, top_k: int = 6,
                     text, section, chunk_kind, path, title, chunk_id,
                     score=score, bm25_rank=index, vector_rank=None,
                     bm25_score=round(float(score), 3), vector_score=None))
+
+        if exact_rows:
+            exact_ids = {row[1] for row in exact_rows}
+            ranked_exact: list[dict] = []
+            vector_score = {row[0][0]: row[1] for row in vector_rows}
+            for row in exact_rows[:top_k]:
+                current = next(
+                    (hit for hit in hits if hit.get("chunk_id") == row[1]),
+                    None,
+                )
+                if current is None:
+                    current = _make_hit(
+                        row[2], row[3], row[4], row[5], row[6], row[1],
+                        score=1.0,
+                        bm25_rank=bm25_rank.get(row[0]),
+                        vector_rank=vector_rank.get(row[0]),
+                        bm25_score=round(float(row[7]), 3),
+                        vector_score=(round(vector_score[row[0]], 4)
+                                      if row[0] in vector_score else None),
+                    )
+                current["exact_match"] = True
+                current["matched"] = "exact"
+                ranked_exact.append(current)
+            hits = ranked_exact + [
+                hit for hit in hits if hit.get("chunk_id") not in exact_ids
+            ]
+            hits = hits[:top_k]
     finally:
         con.close()
 
@@ -1537,6 +1930,24 @@ def search(query: str, kb_dir: Path = DEFAULT_KB_DIR, top_k: int = 6,
         "retrieval": actual,
         "bm25_mode": mode,
         "vector": vector_info,
+        "lookups": [{"field": field, "value": value} for field, value in lookups],
+        "aggregate": ({
+            "field": aggregate["field"],
+            "value": aggregate.get("value", ""),
+            "year": aggregate["year"],
+            "op": aggregate.get("op", "year"),
+            "source_kind": (
+                "spreadsheet"
+                if aggregate_rows and all(
+                    Path(row[5]).suffix.lower() in {
+                        ".xlsx", ".xlsm", ".xltx", ".csv", ".tsv"
+                    }
+                    for row in aggregate_rows
+                ) else "document"
+            ),
+            "fields": aggregate.get("fields") or ["项目名称", aggregate["field"]],
+            "count": len(hits),
+        } if aggregate else None),
         "warnings": warnings,
         "kb_dir": str(kb_dir),
     }
@@ -1595,6 +2006,11 @@ def search_scope(query: str, kb_root: Path = DEFAULT_KB_DIR, scope: str = "",
         }
 
     want = max(1, int(top_k))
+    aggregate_query = _query_aggregate(query)
+    enumeration_query = bool(
+        aggregate_query or (_AGGREGATE_INTENT.search(query or "") and "项目" in (query or ""))
+    )
+    result_limit = 500 if enumeration_query else want
     results: list[tuple[dict, dict]] = []
     warnings: list[str] = []
     for item in targets:
@@ -1617,6 +2033,16 @@ def search_scope(query: str, kb_root: Path = DEFAULT_KB_DIR, scope: str = "",
             "kb_dir": str(root), "scope": scope_label or "全部", "projects": 0,
         }
 
+    aggregate_results = [result for _item, result in results
+                         if result.get("aggregate")]
+    if aggregate_results and any(
+            result["aggregate"].get("source_kind") == "spreadsheet"
+            for result in aggregate_results):
+        results = [
+            (item, result) for item, result in results
+            if (result.get("aggregate") or {}).get("source_kind") == "spreadsheet"
+        ]
+
     if len(results) == 1:
         item, result = results[0]
         out = dict(result)
@@ -1629,10 +2055,29 @@ def search_scope(query: str, kb_root: Path = DEFAULT_KB_DIR, scope: str = "",
     fusion_k = int(kwargs.get("rrf_k") or retrieval_config()["rrf_k"])
     fused: dict[tuple, float] = {}
     store: dict[tuple, dict] = {}
+    seen_aggregate: set[tuple] = set()
     for item, result in results:
-        for rank, hit in enumerate(result.get("hits") or [], start=1):
-            key = (item["name"], hit.get("chunk_id") or hit.get("path") or
-                   (hit.get("text") or "")[:80])
+        result_aggregate = result.get("aggregate")
+        effective_rank = 0
+        for raw_rank, hit in enumerate(result.get("hits") or [], start=1):
+            if result_aggregate:
+                text = hit.get("text") or ""
+                identity = (
+                    hit.get("source") or Path(hit.get("path", "")).name,
+                    hit.get("section") or "",
+                    _field_value(text, "项目名称"),
+                    _field_value(text, result_aggregate["field"]),
+                )
+                if identity in seen_aggregate:
+                    continue
+                seen_aggregate.add(identity)
+                key = ("aggregate", *identity)
+                effective_rank += 1
+                rank = effective_rank
+            else:
+                key = (item["name"], hit.get("chunk_id") or hit.get("path") or
+                       (hit.get("text") or "")[:80])
+                rank = raw_rank
             fused[key] = fused.get(key, 0.0) + 1.0 / (fusion_k + rank)
             if key not in store:
                 store[key] = dict(hit, project=item["name"])
@@ -1640,14 +2085,21 @@ def search_scope(query: str, kb_root: Path = DEFAULT_KB_DIR, scope: str = "",
             warnings.append(f"【{item['name']}】{warning}")
 
     hits: list[dict] = []
-    for key, score in sorted(fused.items(), key=lambda pair: -pair[1])[:want]:
+    for key, score in sorted(
+            fused.items(),
+            key=lambda pair: (not store[pair[0]].get("exact_match"), -pair[1])):
+        if len(hits) >= result_limit:
+            break
         hit = store[key]
         hit["kb_score"] = hit.get("score")
         hit["score"] = round(score, 6)
         hits.append(hit)
 
-    modes = {result.get("retrieval") for _item, result in results if result.get("hits")}
-    if modes == {"bm25"}:
+    modes = {result.get("retrieval") for _item, result in results
+             if result.get("retrieval")}
+    if modes == {"exact"}:
+        actual = "exact"
+    elif modes == {"bm25"}:
         actual = "bm25"
     elif modes == {"vector"}:
         actual = "vector"
@@ -1655,11 +2107,24 @@ def search_scope(query: str, kb_root: Path = DEFAULT_KB_DIR, scope: str = "",
         actual = "hybrid"
 
     first = results[0][1]
+    aggregates = [result.get("aggregate") for _item, result in results
+                  if result.get("aggregate")]
+    aggregate = ({
+        "field": aggregates[0]["field"],
+        "value": aggregates[0].get("value", ""),
+        "year": aggregates[0]["year"],
+        "op": aggregates[0].get("op", "year"),
+        "source_kind": aggregates[0].get("source_kind", ""),
+        "fields": aggregates[0].get("fields") or
+                  ["项目名称", aggregates[0]["field"]],
+        "count": len(hits),
+    } if aggregates else None)
     return {
         "query": query,
         "mode": first.get("mode", "and"),
         "tokens": first.get("tokens", []),
         "hits": hits,
+        "aggregate": aggregate,
         "retrieval": actual,
         "bm25_mode": "or" if any(
             result.get("bm25_mode") == "or" for _item, result in results) else "and",

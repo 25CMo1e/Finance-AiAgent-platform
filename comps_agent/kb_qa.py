@@ -21,6 +21,7 @@ from . import documents, kb, llm
 DEFAULT_TOP_K = 5
 CONTEXT_CHARS = 600          # 送进模型的单个片段长度
 MAX_CONTEXT_CHUNKS = 8       # 即使 top_k 更大，也不无限膨胀上下文
+MAX_AGGREGATE_CHUNKS = 100   # 精确枚举结果的上限，不按普通 Top-K 截断
 
 
 def _snippet(hit: dict, limit: int = 240) -> str:
@@ -30,12 +31,13 @@ def _snippet(hit: dict, limit: int = 240) -> str:
     return text[:limit] + "…"
 
 
-def build_context(hits: list[dict]) -> tuple[str, list[dict]]:
+def build_context(hits: list[dict],
+                  max_chunks: int = MAX_CONTEXT_CHUNKS) -> tuple[str, list[dict]]:
     """把命中片段编号成 [1][2]…，返回 (给模型的上下文, 引用列表)。"""
 
     blocks: list[str] = []
     citations: list[dict] = []
-    for index, hit in enumerate(hits[:MAX_CONTEXT_CHUNKS], start=1):
+    for index, hit in enumerate(hits[:max_chunks], start=1):
         source = hit.get("source") or Path(hit.get("path", "")).name
         section = hit.get("section") or ""
         project = hit.get("project") or ""
@@ -58,6 +60,36 @@ def build_context(hits: list[dict]) -> tuple[str, list[dict]]:
             "vector_rank": hit.get("vector_rank"),
         })
     return "\n\n".join(blocks), citations
+
+
+def _aggregate_answer(aggregate: dict, citations: list[dict]) -> str:
+    """结构化枚举题直接根据精确结果计数和列项，不让模型自行统计。"""
+
+    field = str(aggregate.get("field") or "")
+    year = str(aggregate.get("year") or "")
+    value = str(aggregate.get("value") or "")
+    total = int(aggregate.get("count") or 0)
+    if aggregate.get("op") == "equals" and field == "行业":
+        scope = f"{value}行业的项目"
+    else:
+        noun = "投资项目" if field == "投资时间" else "退出项目"
+        scope = f"{year}年{noun}"
+    fields = list(aggregate.get("fields") or ["项目名称", field])
+    lines = [f"知识库精确筛选到共 {total} 个{scope}。"]
+    for cite in citations:
+        text = cite.get("text") or ""
+        name = kb._field_value(text, "项目名称", cite.get("source") or "")  # noqa: SLF001
+        pieces = [f"项目名称：{name}"]
+        for wanted in fields:
+            if wanted == "项目名称":
+                continue
+            value = kb._field_value(text, wanted)  # noqa: SLF001
+            if value:
+                pieces.append(f"{wanted}：{value}")
+        lines.append(f"[{cite['index']}] " + "；".join(pieces))
+    if total > len(citations):
+        lines.append(f"（结果较多，以上列出前 {len(citations)} 条）")
+    return "\n".join(lines)
 
 
 def _fallback_answer(citations: list[dict], reason: str) -> str:
@@ -91,14 +123,20 @@ def ask(question: str, kb_dir: Path = kb.DEFAULT_KB_DIR, *, scope: str = "",
                              top_k=max(1, int(top_k)),
                              retrieval=retrieval, snippet_chars=CONTEXT_CHARS)
     hits = result.get("hits") or []
-    context, citations = build_context(hits)
+    aggregate = result.get("aggregate")
+    context_limit = (min(len(hits), MAX_AGGREGATE_CHUNKS)
+                     if aggregate else MAX_CONTEXT_CHUNKS)
+    context, citations = build_context(hits, max_chunks=context_limit)
     warnings = list(result.get("warnings") or [])
 
     answer = ""
     answer_source = "none"
     llm_info: dict = {"used": False, "model": "", "error": ""}
     quality = documents.text_quality("\n".join(hit.get("text", "") for hit in hits)) if hits else None
-    if not hits:
+    if aggregate and not hits:
+        answer = _aggregate_answer(aggregate, citations)
+        answer_source = "exact"
+    elif not hits:
         answer = ("知识库中没有检索到相关内容。可能原因：文件还没入库、问题里的说法与资料差别较大，"
                   "或所选分类里没有相关资料（可以切到「全局搜索」再试一次）。")
         answer_source = "none"
@@ -114,6 +152,9 @@ def ask(question: str, kb_dir: Path = kb.DEFAULT_KB_DIR, *, scope: str = "",
         )
         answer_source = "unreadable"
         warnings.append(f"命中片段可读性过低（{quality['reason']}），已跳过模型生成")
+    elif aggregate:
+        answer = _aggregate_answer(aggregate, citations)
+        answer_source = "exact"
     elif not use_llm:
         answer = _fallback_answer(citations, "已按设置关闭模型生成")
         answer_source = "excerpts"
@@ -142,7 +183,7 @@ def ask(question: str, kb_dir: Path = kb.DEFAULT_KB_DIR, *, scope: str = "",
     used: set[int] = set()
     if answer_source == "llm":
         used = {int(n) for n in re.findall(r"\[(\d+)\]", answer) if n.isdigit()}
-    elif answer_source == "excerpts":
+    elif answer_source in ("excerpts", "exact"):
         used = {cite["index"] for cite in citations}
     for cite in citations:
         cite["used"] = cite["index"] in used
@@ -151,6 +192,7 @@ def ask(question: str, kb_dir: Path = kb.DEFAULT_KB_DIR, *, scope: str = "",
         "question": question,
         "answer": answer,
         "answer_source": answer_source,     # llm / excerpts / none
+        "aggregate": aggregate,
         "citations": citations,
         "used_count": sum(1 for cite in citations if cite["used"]),
         "hits": len(hits),

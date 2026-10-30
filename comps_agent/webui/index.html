@@ -2431,8 +2431,9 @@ async function kbAsk(){
       : (res.retrieval === "bm25" ? "仅关键词 BM25"
       : (res.retrieval === "vector" ? "仅向量" : res.retrieval || "—"));
     const sourceLabel = res.answer_source === "llm" ? "模型结论（依据引用）"
+      : (res.answer_source === "exact" ? "精确筛选：程序生成清单与计数"
       : (res.answer_source === "excerpts" ? "未用模型：仅原文片段"
-      : (res.answer_source === "unreadable" ? "未用模型：命中片段无法识别" : "无命中"));
+      : (res.answer_source === "unreadable" ? "未用模型：命中片段无法识别" : "无命中")));
     const v = res.vector || {};
     const meta = [
       `<span>${res.projects > 1 ? "全局搜索 · " + res.projects + " 个知识库" : (res.scope && res.scope !== "全部" ? "知识库：" + escapeHtml(res.scope) : "全局搜索")}</span>`,
