@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import re
 import json
+import os
 import sqlite3
 from dataclasses import dataclass
+
+from . import llm
 
 
 @dataclass(frozen=True)
@@ -400,3 +403,80 @@ def execute_plan(con: sqlite3.Connection, plan: QueryPlan) -> StructuredResult:
     return StructuredResult(
         plan.intent, count, tuple(rows), plan, count > len(rows),
         record_keys)
+
+
+def _llm_enabled() -> bool:
+    return (os.environ.get("KB_TABLE_LLM_PLANNER") or "").strip().lower() in {
+        "1", "true", "yes", "on",
+    }
+
+
+def plan_query_with_llm(con: sqlite3.Connection, question: str,
+                        source_ids: list[int]) -> QueryPlan | None:
+    """Ask the model for a validated query object, never executable SQL."""
+
+    if not _llm_enabled() or not source_ids:
+        return None
+    fields = available_fields(con, source_ids)
+    if not fields:
+        return None
+    prompt = {
+        "question": question,
+        "columns": fields,
+        "aliases": FIELD_ALIASES,
+        "allowed_operators": sorted(VALID_OPERATORS),
+        "allowed_intents": sorted(VALID_INTENTS),
+    }
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "Return exactly one JSON object describing a read-only table query. "
+                "Never return SQL. Use only listed columns, operators, and intents."
+            ),
+        },
+        {
+            "role": "user",
+            "content": json.dumps(prompt, ensure_ascii=False),
+        },
+    ]
+    try:
+        raw = llm._chat(messages, temperature=0, max_tokens=1200, scope="internal")  # noqa: SLF001
+        text = raw.strip()
+        if text.startswith("```"):
+            text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.I)
+            text = re.sub(r"\s*```$", "", text)
+        payload = json.loads(text)
+        intent = str(payload.get("intent") or "")
+        filters: list[QueryFilter] = []
+        for item in payload.get("filters") or []:
+            refs = resolve_column(con, str(item.get("column") or ""), source_ids)
+            operator = str(item.get("op") or "")
+            if not refs or operator not in VALID_OPERATORS:
+                return None
+            filters.append(QueryFilter(refs[0].name, operator, item.get("value")))
+        select: list[str] = []
+        for name in payload.get("select") or ["项目名称"]:
+            refs = resolve_column(con, str(name), source_ids)
+            if not refs:
+                return None
+            if refs[0].name not in select:
+                select.append(refs[0].name)
+        if intent not in VALID_INTENTS or not filters:
+            return None
+        try:
+            limit = min(100, max(1, int(payload.get("limit") or 100)))
+        except (TypeError, ValueError):
+            limit = 100
+        plan = QueryPlan(
+            intent=intent,
+            source_ids=tuple(source_ids),
+            filters=tuple(filters),
+            select=tuple(select),
+            sort=tuple((filters[0].column, "asc"),),
+            limit=limit,
+        )
+        _validate_plan(con, plan)
+        return plan
+    except Exception:  # noqa: BLE001 - any planner failure falls back to RAG
+        return None

@@ -2086,6 +2086,8 @@ def structured_query(con: sqlite3.Connection, question: str) -> dict | None:
         return None
     plan = table_query.plan_query(con, question, source_ids)
     if plan is None:
+        plan = table_query.plan_query_with_llm(con, question, source_ids)
+    if plan is None:
         return None
     try:
         result = table_query.execute_plan(con, plan)

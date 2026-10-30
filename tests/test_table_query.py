@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
+import os
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from comps_agent import kb
+from comps_agent import kb, table_query
 from comps_agent.table_query import (
     QueryFilter,
     QueryPlan,
@@ -104,6 +107,32 @@ class TestExecution(TestFieldResolution):
         )
         result = execute_plan(self.con, plan)
         self.assertEqual(result.count, 0)
+
+
+class TestModelPlanning(TestFieldResolution):
+    def test_llm_plan_is_validated_before_execution(self) -> None:
+        payload = {
+            "intent": "list",
+            "filters": [{"column": "行业", "op": "eq", "value": "信息技术"}],
+            "select": ["项目名称", "投资金额（万元）"],
+        }
+        with mock.patch.dict(os.environ, {"KB_TABLE_LLM_PLANNER": "1"}), \
+                mock.patch.object(table_query.llm, "_chat",
+                                  return_value=json.dumps(payload)) as call:
+            plan = table_query.plan_query_with_llm(
+                self.con, "查一下这种行业的项目", [self.source_id])
+        self.assertIsNotNone(plan)
+        self.assertEqual(plan.filters[0].column, "行业")
+        self.assertEqual(call.call_args.kwargs.get("scope"), "internal")
+
+    def test_llm_sql_text_is_rejected(self) -> None:
+        with mock.patch.dict(os.environ, {"KB_TABLE_LLM_PLANNER": "1"}), \
+                mock.patch.object(
+                    table_query.llm, "_chat",
+                    return_value="SELECT * FROM table_records"):
+            plan = table_query.plan_query_with_llm(
+                self.con, "查项目", [self.source_id])
+        self.assertIsNone(plan)
 
 
 if __name__ == "__main__":
