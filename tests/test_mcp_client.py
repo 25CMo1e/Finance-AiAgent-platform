@@ -43,6 +43,15 @@ class McpClientTests(unittest.TestCase):
         request = json.loads(run.call_args.kwargs["input"])
         self.assertEqual(request, {"mode": "list_tools", "server_type": "news"})
 
+    def test_law_server_is_allowed_and_routed(self):
+        payload = {"ok": True, "status_code": 200, "data": {"result": {"tools": []}}}
+        with patch("subprocess.run", return_value=FakeCompleted(payload)) as run:
+            result = self.client.list_tools("law")
+
+        self.assertEqual(result, [])
+        request = json.loads(run.call_args.kwargs["input"])
+        self.assertEqual(request, {"mode": "list_tools", "server_type": "law"})
+
     def test_nonzero_bridge_exit_raises_mcp_error(self):
         failed = FakeCompleted(returncode=2, stderr="missing key")
         with patch("subprocess.run", return_value=failed):

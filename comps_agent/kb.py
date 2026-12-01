@@ -8,12 +8,12 @@
 3. **表格键值化**：表格行转成 ``表=xx | 公司=xx | 指标=xx | 数值=xx`` 的行文本，
    否则「去年营收多少」这类问题必漏。
 4. **增量更新**：按文件 sha256 哈希比对，未变跳过、变了重编、删了清理。
-5. **本地向量（P3）**：向量只在本机算（``embedding.py``：sentence-transformers +
-   ``models/bge-small-zh-v1.5``），与 chunk 用稳定的内容寻址 id（``chunks.chunk_id``）
+5. **向量（P3）**：向量由 ``embedding.py`` 生成——默认调用内网 Qwen3-Embedding 网关，
+   ``KB_EMBEDDING_BASE_URL`` 留空时回退本地 sentence-transformers；与 chunk 用稳定的内容寻址 id（``chunks.chunk_id``）
    关联，存在各自分类的 ``kb/projects/<分类>/index.db``；BM25 与向量用 RRF 融合，不做
    「BM25 分值 + 余弦相似度」这种量纲不一致的相加。
 6. **数据边界**：调用方（tools.py）把 kb_index / kb_search 标为 internal，
-   检索结果只允许进本地模型。
+   检索结果只允许进本地或配置好的内网模型。
 
 向量相关的表/字段：
 
@@ -44,7 +44,7 @@ import tarfile
 import time
 import zipfile
 import lzma
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Iterable, Optional
@@ -61,6 +61,10 @@ EXTRACTED_DIRNAME = "extracted"
 DEFAULT_KB_DIR = Path(__file__).resolve().parent.parent / "kb"
 CHUNK_SIZE = 900        # 每块目标字符数
 CHUNK_OVERLAP = 120     # 相邻块重叠，避免切断句子
+
+# 解析行为发生变化时必须递增。文件字节没变，但已入库的旧文本仍含旧语义，
+# 需要依靠该指纹触发重新解析；不能只依赖文件哈希。
+PARSER_VERSION = "parse-v11-docx-structured"
 
 # 分类（项目）知识库：每个分类一个独立目录，各自一套 index.db + materials/
 #   kb/projects/<分类>/index.db
@@ -103,6 +107,11 @@ def normalize(text: str, *, expand_years: bool = False, now_year: Optional[int] 
     out = text or ""
     for src, dst in _SYNONYMS.items():
         out = out.replace(src, dst)
+    # 业务问题里常见「24年」「25年」；统一成四位年份，避免与原文的 2024/2025 对不上。
+    out = re.sub(r"(?<!\d)(\d{2})\s*年",
+                 lambda m: f"{2000 + int(m.group(1))}年"
+                 if int(m.group(1)) < 50 else f"{1900 + int(m.group(1))}年",
+                 out)
     if expand_years:
         year = now_year or time.localtime().tm_year
         for word, offset in _RELATIVE_YEARS.items():
@@ -186,7 +195,154 @@ class Chunk:
     text: str = ""
 
 
-def _kv_lines(name: str, rows: list[list[str]], sheet: str = "") -> list[str]:
+@dataclass
+class TableBlock:
+    """一张表及其可用于检索的语义元数据。"""
+
+    name: str
+    rows: list[list[str]]
+    sheet: str = ""
+    report_type: str = ""
+    period: str = ""
+
+
+_REPORT_TYPES = ("资产负债表", "利润表", "现金流量表")
+_CN_PERIOD_RE = re.compile(
+    r"(?<!\d)(\d{2}|\d{4})\s*年"
+    r"(?:\s*(\d{1,2})\s*月)?"
+    r"(?:\s*(\d{1,2})\s*日?)?"
+)
+_ISO_PERIOD_RE = re.compile(
+    r"(?<!\d)(20\d{2})[-/.](\d{1,2})(?:[-/.](\d{1,2}))?"
+)
+_YEAR_END_RE = re.compile(r"(?<!\d)(\d{2})\s*年末")
+
+
+def _period_label(year: str, month: str = "", day: str = "") -> str:
+    if len(year) == 2:
+        number = int(year)
+        year = str(2000 + number if number < 50 else 1900 + number)
+    value = f"{int(year):04d}"
+    if month:
+        value += f"-{int(month):02d}"
+        if day:
+            value += f"-{int(day):02d}"
+    return value
+
+
+def query_periods(text: str) -> list[str]:
+    """提取问题里的报表期间，保留出现顺序并把两位年份归一化。"""
+
+    found: list[tuple[int, str]] = []
+    for match in _CN_PERIOD_RE.finditer(text or ""):
+        found.append((match.start(), _period_label(
+            match.group(1), match.group(2) or "", match.group(3) or "")))
+    for match in _ISO_PERIOD_RE.finditer(text or ""):
+        found.append((match.start(), _period_label(
+            match.group(1), match.group(2), match.group(3) or "")))
+    for match in _YEAR_END_RE.finditer(text or ""):
+        found.append((match.start(), _period_label(match.group(1), "12", "31")))
+    out: list[str] = []
+    for _position, period in sorted(found):
+        if period not in out:
+            out.append(period)
+    return [
+        period for period in out
+        if not any(
+            other != period
+            and (other.startswith(period + "-") or period.startswith(other + "-"))
+            and len(other) > len(period)
+            for other in out
+        )
+    ]
+
+
+def strip_periods(text: str) -> str:
+    """去掉期间表达，便于按期间拆成独立的子查询。"""
+
+    value = _CN_PERIOD_RE.sub(" ", text or "")
+    value = _ISO_PERIOD_RE.sub(" ", value)
+    value = _YEAR_END_RE.sub(" ", value)
+    return re.sub(r"\s+", " ", value).strip(" ，。；,;")
+
+
+def query_report_types(text: str) -> list[str]:
+    """只识别问题显式点名的报表类型，不从科目名反推报表类型。
+
+    报表类型是入库时根据工作表名、表头和科目结构标注的数据元信息；查询侧若用
+    「货币资金」「净利润」等词表去猜，会把某几个问题固化成规则，换一种说法就失效。
+    泛称「财务报表 / 三张表」可以明确映射到三张主表，这是报表集合本身的语义。
+    """
+
+    value = re.sub(r"\s+", "", text or "")
+    aliases = {
+        "资产负债表": ("资产负债表",),
+        "利润表": ("利润表", "损益表"),
+        "现金流量表": ("现金流量表", "现金流表"),
+    }
+    explicit = [
+        name for name in _REPORT_TYPES
+        if any(alias in value for alias in aliases[name])
+    ]
+    if explicit:
+        return explicit
+    if any(word in value for word in (
+            "财务报表", "全部报表", "完整报表", "所有报表",
+            "三张表", "三大表", "三张报表", "三大报表")):
+        return list(_REPORT_TYPES)
+    return []
+
+
+def _infer_report_type(text: str) -> str:
+    value = re.sub(r"\s+", "", text or "")
+    if "资产负债表" in value or ("流动资产" in value and "流动负债" in value):
+        return "资产负债表"
+    if "现金流量表" in value or "经营活动产生的现金流量" in value:
+        return "现金流量表"
+    if "利润表" in value or "营业收入" in value or "营业成本" in value:
+        return "利润表"
+    return ""
+
+
+def _period_from_values(values: Iterable[str]) -> str:
+    candidates: list[str] = []
+    for value in values:
+        candidates.extend(query_periods(str(value or "")))
+    if not candidates:
+        return ""
+    return max(candidates, key=lambda item: (item.count("-"), len(item)))
+
+
+_MISSING_MARK = "（缺失，不是0）"
+_DASH_ZERO_TOKENS = {"-", "--", "—", "——", "–", "－", "‐", "‑", "‒"}
+_MISSING_TOKENS = {
+    "", "/", "\\", "n/a", "na", "null",
+    "不适用", "未提供", "未填", "未列示", "缺失",
+}
+_VALUE_HEADER_TOKENS = (
+    "余额", "金额", "累计", "本期", "上期", "期初", "期末", "数量", "占比",
+    "比例", "比率", "收益率", "价格", "成本", "收入", "利润", "现金流",
+    "资产", "负债", "权益", "投资额", "估值", "市值", "注册资本",
+)
+
+
+def _is_dash_zero_cell(value: str) -> bool:
+    """财务金额栏的横线是零值写法；横线不是缺失。"""
+
+    return (value or "").strip().casefold() in _DASH_ZERO_TOKENS
+
+
+def _is_missing_cell(value: str) -> bool:
+    return (value or "").strip().casefold() in _MISSING_TOKENS
+
+
+def _is_value_header(header: str) -> bool:
+    compact = re.sub(r"\s+", "", header or "")
+    return any(token in compact for token in _VALUE_HEADER_TOKENS)
+
+
+def _kv_lines(name: str, rows: list[list[str]], sheet: str = "",
+              report_type: str = "", period: str = "") -> list[str]:
     """表格 → 键值行文本（表头作为键）。"""
 
     lines: list[str] = []
@@ -197,20 +353,31 @@ def _kv_lines(name: str, rows: list[list[str]], sheet: str = "") -> list[str]:
         pairs = []
         for col, value in enumerate(row):
             value = (value or "").strip()
-            if not value:
-                continue
             key = header[col] if col < len(header) and header[col] else f"列{col + 1}"
+            if _is_dash_zero_cell(value):
+                pairs.append(f"{key}=0.00" if _is_value_header(key)
+                             else f"{key}={value}")
+                continue
+            if _is_missing_cell(value):
+                if _is_value_header(key):
+                    pairs.append(f"{key}={_MISSING_MARK}")
+                continue
             pairs.append(f"{key}={value}")
         if pairs:
-            prefix = f"表={name} " + (f"页签={sheet} " if sheet else "")
+            prefix = f"表={name} "
+            if report_type:
+                prefix += f"报表类型={report_type} "
+            if period:
+                prefix += f"报表日期={period} "
+            prefix += f"页签={sheet} " if sheet else ""
             lines.append(f"{prefix}行={index} " + " | ".join(pairs))
     return lines
 
 
-def _docx_tables(data: bytes) -> list[tuple[str, list[list[str]]]]:
+def _docx_tables(data: bytes) -> list[TableBlock]:
     """从 .docx 里提取表格（w:tbl → w:tr → w:tc）。"""
 
-    out: list[tuple[str, list[list[str]]]] = []
+    out: list[TableBlock] = []
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
         xml = zf.read("word/document.xml").decode("utf-8", "ignore")
@@ -226,7 +393,15 @@ def _docx_tables(data: bytes) -> list[tuple[str, list[list[str]]]]:
             if any(cells):
                 rows.append(cells)
         if rows:
-            out.append((f"表格{t_index}", rows))
+            raw_name = f"表格{t_index}"
+            report_type = _infer_report_type(
+                " ".join(cell for row in rows[:3] for cell in row))
+            out.append(TableBlock(
+                name=report_type or raw_name,
+                rows=rows,
+                sheet=raw_name,
+                report_type=report_type,
+            ))
     return out
 
 
@@ -372,10 +547,40 @@ def _xlsx_header_index(rows: list[tuple[int, dict[int, str]]]) -> int:
     return best_index
 
 
-def _xlsx_tables(data: bytes) -> list[tuple[str, list[list[str]]]]:
+def _xlsx_sheet_names(zf: zipfile.ZipFile) -> dict[str, str]:
+    """工作簿内部 sheet1.xml → 用户可见的「资产负债表-合并」等名称。"""
+
+    try:
+        workbook = zf.read("xl/workbook.xml").decode("utf-8", "ignore")
+        rels = zf.read("xl/_rels/workbook.xml.rels").decode("utf-8", "ignore")
+    except KeyError:
+        return {}
+    targets: dict[str, str] = {}
+    for rel in re.findall(r"<Relationship\b[^>]*/?>", rels):
+        rel_id = re.search(r'\bId="([^"]+)"', rel)
+        target = re.search(r'\bTarget="([^"]+)"', rel)
+        if not rel_id or not target:
+            continue
+        value = html_lib.unescape(target.group(1)).lstrip("/")
+        if not value.startswith("xl/"):
+            value = "xl/" + value
+        targets[rel_id.group(1)] = re.sub(r"/+", "/", value)
+    out: dict[str, str] = {}
+    for sheet in re.findall(r"<sheet\b[^>]*/?>", workbook):
+        name = re.search(r'\bname="([^"]+)"', sheet)
+        rel_id = re.search(r'\br:id="([^"]+)"', sheet)
+        if not name or not rel_id:
+            continue
+        target = targets.get(rel_id.group(1))
+        if target:
+            out[target] = html_lib.unescape(name.group(1))
+    return out
+
+
+def _xlsx_tables(data: bytes) -> list[TableBlock]:
     """从 .xlsx 里按工作表提取表格。"""
 
-    out: list[tuple[str, list[list[str]]]] = []
+    out: list[TableBlock] = []
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile:
@@ -384,7 +589,13 @@ def _xlsx_tables(data: bytes) -> list[tuple[str, list[list[str]]]]:
     if "xl/sharedStrings.xml" in zf.namelist():
         shared = documents._xml_runs(zf.read("xl/sharedStrings.xml").decode("utf-8", "ignore"), "si")  # noqa: SLF001
     styles = _xlsx_styles(zf)
-    for name in sorted(n for n in zf.namelist() if re.match(r"xl/worksheets/sheet\d+\.xml$", n)):
+    sheet_names = _xlsx_sheet_names(zf)
+    sheet_files = [name for name in sheet_names if name in zf.namelist()]
+    sheet_files.extend(
+        name for name in sorted(zf.namelist())
+        if re.match(r"xl/worksheets/sheet\d+\.xml$", name) and name not in sheet_files
+    )
+    for name in sheet_files:
         xml = zf.read(name).decode("utf-8", "ignore")
         parsed: list[tuple[int, dict[int, str]]] = []
         for row_xml in re.findall(r"<row\b.*?</row>", xml, re.S):
@@ -404,6 +615,9 @@ def _xlsx_tables(data: bytes) -> list[tuple[str, list[list[str]]]]:
                 parsed.append((row_number, cells))
         if parsed:
             header_index = _xlsx_header_index(parsed)
+            period = _period_from_values(
+                value for _row, cells in parsed[:header_index]
+                for value in cells.values())
             parsed = parsed[header_index:]
             width = max((max(cells, default=0) for _row, cells in parsed), default=0)
             rows = [
@@ -411,13 +625,28 @@ def _xlsx_tables(data: bytes) -> list[tuple[str, list[list[str]]]]:
                 for _row, cells in parsed
             ]
         else:
+            period = ""
             rows = []
         if rows:
-            out.append((Path(name).stem, rows))
+            sheet_name = sheet_names.get(name, Path(name).stem)
+            report_type = _infer_report_type(
+                " ".join([sheet_name] + [
+                    cell for row in rows[:3] for cell in row
+                ]))
+            display_name = report_type or sheet_name
+            if sheet_name and not re.fullmatch(r"sheet\d+", sheet_name):
+                display_name = sheet_name
+            out.append(TableBlock(
+                name=display_name,
+                rows=rows,
+                sheet=sheet_name,
+                report_type=report_type,
+                period=period,
+            ))
     return out
 
 
-def _csv_table(path: Path) -> list[tuple[str, list[list[str]]]]:
+def _csv_table(path: Path) -> list[TableBlock]:
     try:
         text = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError):
@@ -427,10 +656,12 @@ def _csv_table(path: Path) -> list[tuple[str, list[list[str]]]]:
             return []
     delimiter = "\t" if path.suffix.lower() == ".tsv" else ","
     rows = [row for row in csv.reader(io.StringIO(text), delimiter=delimiter) if any(c.strip() for c in row)]
-    return [(path.stem, rows)] if rows else []
+    report_type = _infer_report_type(
+        " ".join(cell for row in rows[:3] for cell in row)) if rows else ""
+    return [TableBlock(path.stem, rows, report_type=report_type)] if rows else []
 
 
-def tables_of(path: Path, data: Optional[bytes] = None) -> list[tuple[str, list[list[str]]]]:
+def tables_of(path: Path, data: Optional[bytes] = None) -> list[TableBlock]:
     """从支持的文件里提取表格（xlsx / docx / csv / tsv）。"""
 
     ext = path.suffix.lower()
@@ -459,24 +690,39 @@ def chunks_of(path: Path) -> tuple[list[Chunk], str]:
     except OSError as exc:
         return [], f"读取失败：{exc}"
 
+    ext = path.suffix.lower()
+    doc = None
+    doc_text = ""
+    if ext not in {".csv", ".tsv", ".xlsx", ".xlsm", ".xltx"}:
+        doc = documents.read_document(path, data)
+        if doc.ok:
+            doc_text = doc.text or ""
+    doc_period = ""
+    if doc_text:
+        periods = query_periods(doc_text[:2000])
+        doc_period = periods[0] if periods else ""
+
     # 1) 表格键值化
-    for name, rows in tables_of(path, data):
-        lines = _kv_lines(name, rows, sheet=name if path.suffix.lower() in
-                          {".xlsx", ".xlsm", ".xltx"} else "")
+    for table in tables_of(path, data):
+        if not table.period and doc_period:
+            table = replace(table, period=doc_period)
+        lines = _kv_lines(table.name, table.rows, sheet=table.sheet,
+                          report_type=table.report_type, period=table.period)
         for line in lines:
             # 一条数据一行块：问答上下文按块截断时，目标记录不会被同块的其他行挤掉。
             while len(line) > CHUNK_SIZE:
-                chunks.append(Chunk(section=name, kind="table",
+                chunks.append(Chunk(section=table.name, kind="table",
                                     text=line[:CHUNK_SIZE]))
                 line = line[CHUNK_SIZE - CHUNK_OVERLAP:]
             if line:
-                chunks.append(Chunk(section=name, kind="table", text=line))
+                chunks.append(Chunk(section=table.name, kind="table", text=line))
 
     # 2) 正文（纯表格文件不再重复索引原始文本，避免同一内容两份）
-    if chunks and path.suffix.lower() in (
+    if chunks and ext in (
             ".csv", ".tsv", ".xlsx", ".xlsm", ".xltx"):
         return chunks, ""
-    doc = documents.read_document(path, data)
+    if doc is None:
+        doc = documents.read_document(path, data)
     note = doc.note or ""
     if not doc.ok:
         return chunks, note or "解析失败"
@@ -529,6 +775,8 @@ CREATE TABLE IF NOT EXISTS table_sources(
   header_row INTEGER,
   record_count INTEGER NOT NULL,
   fingerprint TEXT NOT NULL,
+  report_type TEXT NOT NULL DEFAULT '',
+  period TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS table_columns(
@@ -602,10 +850,11 @@ def store_structured_tables(con: sqlite3.Connection, doc_id: int,
     for table in tables:
         source_id = con.execute(
             "INSERT INTO table_sources(doc_id,table_key,title,sheet_name,"
-            "header_row,record_count,fingerprint,created_at)"
-            " VALUES(?,?,?,?,?,?,?,?)",
+            "header_row,record_count,fingerprint,report_type,period,created_at)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?)",
             (doc_id, table.table_key, table.title, table.sheet_name,
              table.header_row, len(table.records), table.fingerprint,
+             table.report_type, table.period,
              time.strftime("%Y-%m-%d %H:%M:%S")),
         ).lastrowid
         column_ids: dict[str, int] = {}
@@ -637,6 +886,231 @@ def store_structured_tables(con: sqlite3.Connection, doc_id: int,
             )
             record_count += 1
     return {"tables": len(tables), "records": record_count}
+
+
+_REPORT_ORDER = {"资产负债表": 0, "利润表": 1, "现金流量表": 2}
+
+
+def _readonly_connect(kb_dir: Path) -> sqlite3.Connection:
+    """Open an existing knowledge base strictly read-only.
+
+    Preview endpoints must never migrate the schema, update a fingerprint or
+    otherwise touch the index while somebody is simply looking at a report.
+    """
+
+    path = Path(kb_dir) / "index.db"
+    if not path.is_file():
+        raise FileNotFoundError(f"知识库索引不存在：{path}")
+    con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def _table_summary(item: dict, row: sqlite3.Row,
+                   columns: list[dict]) -> dict:
+    return {
+        "id": int(row["id"]),
+        "project": item["name"] or UNCATEGORIZED,
+        "project_key": item.get("key") or "",
+        "document_title": str(row["document_title"] or ""),
+        "file_name": Path(str(row["document_path"] or "")).name,
+        "kind": str(row["document_kind"] or ""),
+        "table_title": str(row["title"] or ""),
+        "sheet_name": str(row["sheet_name"] or ""),
+        "header_row": row["header_row"],
+        "report_type": str(row["report_type"] or ""),
+        "period": str(row["period"] or ""),
+        "row_count": int(row["record_count"] or 0),
+        "column_count": len(columns),
+        "columns": columns,
+    }
+
+
+def _table_display_columns(columns: list[dict]) -> list[dict]:
+    """Give duplicate physical headers human-readable panel labels.
+
+    A side-by-side balance sheet stores two ``项目`` columns as ``项目`` and
+    ``项目_2``.  The suffix is an internal uniqueness aid, not a report label.
+    """
+
+    counts: dict[str, int] = {}
+    for column in columns:
+        base = re.sub(r"_\d+$", "", column["name"])
+        counts[base] = counts.get(base, 0) + 1
+    used: dict[str, int] = {}
+    rendered: list[dict] = []
+    for column in columns:
+        base = re.sub(r"_\d+$", "", column["name"])
+        used[base] = used.get(base, 0) + 1
+        display = base
+        if counts[base] > 1:
+            display += f"（第{used[base]}栏）"
+        rendered.append({**column, "display_name": display})
+    return rendered
+
+
+def structured_table_catalog(kb_root: Path = DEFAULT_KB_DIR,
+                             scope: str = "") -> dict:
+    """List persisted tables without parsing source files or rebuilding indexes."""
+
+    root = Path(kb_root)
+    targets = _scope_targets(root, scope)
+    tables: list[dict] = []
+    for item in targets:
+        try:
+            con = _readonly_connect(Path(item["dir"]))
+        except (FileNotFoundError, sqlite3.DatabaseError):
+            continue
+        try:
+            source_columns = {
+                str(row[1]) for row in con.execute("PRAGMA table_info(table_sources)")
+            }
+            if not source_columns:
+                continue
+            report_type = (
+                "COALESCE(ts.report_type,'')"
+                if "report_type" in source_columns else "''"
+            )
+            period = (
+                "COALESCE(ts.period,'')"
+                if "period" in source_columns else "''"
+            )
+            rows = con.execute(
+                "SELECT ts.id,ts.title,ts.sheet_name,ts.header_row,ts.record_count,"
+                f"{report_type} AS report_type,{period} AS period,"
+                "d.title AS document_title,d.path AS document_path,"
+                "d.kind AS document_kind "
+                "FROM table_sources ts JOIN documents d ON d.id=ts.doc_id "
+                "ORDER BY ts.id"
+            ).fetchall()
+            column_rows = con.execute(
+                "SELECT source_id,ordinal,name,normalized_name,data_type "
+                "FROM table_columns ORDER BY source_id,ordinal"
+            ).fetchall()
+        except sqlite3.DatabaseError:
+            continue
+        finally:
+            con.close()
+
+        columns_by_source: dict[int, list[dict]] = {}
+        for column in column_rows:
+            columns_by_source.setdefault(int(column["source_id"]), []).append({
+                "ordinal": int(column["ordinal"]),
+                "name": str(column["name"]),
+                "normalized_name": str(column["normalized_name"]),
+                "data_type": str(column["data_type"]),
+            })
+        for row in rows:
+            tables.append(_table_summary(
+                item, row,
+                _table_display_columns(columns_by_source.get(int(row["id"]), []))))
+
+    tables.sort(key=lambda table: (
+        table["period"] or "9999",
+        _REPORT_ORDER.get(table["report_type"], 9),
+        table["project"],
+        table["document_title"],
+        table["id"],
+    ))
+    result = {
+        "tables": tables,
+        "count": len(tables),
+        "row_count": sum(table["row_count"] for table in tables),
+        "periods": sorted({table["period"] for table in tables if table["period"]}),
+        "report_types": sorted(
+            {table["report_type"] for table in tables if table["report_type"]},
+            key=lambda name: (_REPORT_ORDER.get(name, 9), name)),
+        "scope": (scope or "").strip(),
+    }
+    if scope and not targets:
+        result["warnings"] = [f"没有找到知识库分类「{scope}」"]
+    return result
+
+
+def structured_table_preview(kb_root: Path = DEFAULT_KB_DIR, *, project: str,
+                             table_id: int, limit: int = 40,
+                             offset: int = 0) -> dict:
+    """Return headers and a bounded page of persisted rows for one table."""
+
+    limit = max(1, min(int(limit), 200))
+    offset = max(0, int(offset))
+    targets = _scope_targets(Path(kb_root), project)
+    if len(targets) != 1:
+        raise ValueError(f"找不到知识库分类「{project}」")
+    item = targets[0]
+    con = _readonly_connect(Path(item["dir"]))
+    try:
+        source_columns = {
+            str(row[1]) for row in con.execute("PRAGMA table_info(table_sources)")
+        }
+        if not source_columns:
+            raise ValueError("这个知识库还没有结构化表")
+        report_type = (
+            "COALESCE(ts.report_type,'')"
+            if "report_type" in source_columns else "''"
+        )
+        period = (
+            "COALESCE(ts.period,'')"
+            if "period" in source_columns else "''"
+        )
+        row = con.execute(
+            "SELECT ts.id,ts.title,ts.sheet_name,ts.header_row,ts.record_count,"
+            f"{report_type} AS report_type,{period} AS period,"
+            "d.title AS document_title,d.path AS document_path,"
+            "d.kind AS document_kind "
+            "FROM table_sources ts JOIN documents d ON d.id=ts.doc_id "
+            "WHERE ts.id=?", (int(table_id),),
+        ).fetchone()
+        if row is None:
+            raise ValueError(f"找不到表 #{table_id}")
+        columns = _table_display_columns([
+            {
+                "ordinal": int(column["ordinal"]),
+                "name": str(column["name"]),
+                "normalized_name": str(column["normalized_name"]),
+                "data_type": str(column["data_type"]),
+            }
+            for column in con.execute(
+                "SELECT ordinal,name,normalized_name,data_type FROM table_columns "
+                "WHERE source_id=? ORDER BY ordinal", (int(table_id),),
+            ).fetchall()
+        ])
+        total = int(con.execute(
+            "SELECT COUNT(*) FROM table_records WHERE source_id=?",
+            (int(table_id),),
+        ).fetchone()[0])
+        rows = con.execute(
+            "SELECT row_number,display_json FROM table_records "
+            "WHERE source_id=? ORDER BY row_number LIMIT ? OFFSET ?",
+            (int(table_id), int(limit), int(offset)),
+        ).fetchall()
+    finally:
+        con.close()
+
+    rendered_rows: list[dict] = []
+    for record in rows:
+        try:
+            values = json.loads(record["display_json"] or "{}")
+        except (TypeError, ValueError):
+            values = {}
+        if not isinstance(values, dict):
+            values = {}
+        rendered_rows.append({
+            "row_number": int(record["row_number"]),
+            "values": {
+                column["name"]: values.get(column["name"], "")
+                for column in columns
+            },
+        })
+    return {
+        "table": _table_summary(item, row, columns),
+        "columns": columns,
+        "rows": rendered_rows,
+        "row_count": total,
+        "offset": int(offset),
+        "limit": int(limit),
+        "has_more": int(offset) + len(rendered_rows) < total,
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -706,18 +1180,23 @@ def list_projects(kb_root: Path = DEFAULT_KB_DIR) -> list[dict]:
         if not child.is_dir() or not (child / "index.db").exists():
             continue
         name = project_name(child)
-        documents = chunks = 0
+        documents = chunks = tables = table_rows = 0
         try:
             con = sqlite3.connect(child / "index.db")
             try:
                 documents = con.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
                 chunks = con.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+                tables, table_rows = con.execute(
+                    "SELECT COUNT(*), COALESCE(SUM(record_count),0) "
+                    "FROM table_sources").fetchone()
             finally:
                 con.close()
         except sqlite3.DatabaseError:
             pass
         out.append({"name": name, "key": child.name, "dir": str(child),
-                    "documents": documents, "chunks": chunks})
+                    "documents": documents, "chunks": chunks,
+                    "tables": int(tables or 0),
+                    "table_rows": int(table_rows or 0)})
     return sorted(out, key=lambda item: item["name"])
 
 
@@ -729,7 +1208,7 @@ def _chunk_id(kind: str, section: str, text: str) -> str:
 
 
 def _migrate(con: sqlite3.Connection) -> None:
-    """老库升级：补 ``chunks.chunk_id`` / ``documents.parser`` 列并回填（幂等）。"""
+    """老库升级：补齐检索与结构化表格所需列并回填（幂等）。"""
 
     cols = {row[1] for row in con.execute("PRAGMA table_info(chunks)")}
     if "chunk_id" not in cols:
@@ -740,6 +1219,16 @@ def _migrate(con: sqlite3.Connection) -> None:
         # 没有解析器指纹的老库：下次索引时会被判定为"需要重新解析"，
         # 这正是我们想要的（解析器升级后老的乱码文本要重算）。
         con.execute("ALTER TABLE documents ADD COLUMN parser TEXT")
+    table_cols = {row[1] for row in con.execute("PRAGMA table_info(table_sources)")}
+    if "report_type" not in table_cols:
+        con.execute(
+            "ALTER TABLE table_sources ADD COLUMN report_type TEXT NOT NULL DEFAULT ''")
+    if "period" not in table_cols:
+        con.execute(
+            "ALTER TABLE table_sources ADD COLUMN period TEXT NOT NULL DEFAULT ''")
+    con.execute(
+        "CREATE INDEX IF NOT EXISTS idx_table_sources_report "
+        "ON table_sources(report_type, period)")
     pending = con.execute(
         "SELECT id, kind, section, text FROM chunks WHERE chunk_id IS NULL OR chunk_id=''"
     ).fetchall()
@@ -775,7 +1264,7 @@ def parser_signature() -> str:
 
     libraries = [name for name in ("pypdf", "PyPDF2", "pdfminer")   # 与 documents._extract_pdf 顺序一致
                  if importlib.util.find_spec(name) is not None]
-    return ("parse-v7+" + ("+".join(libraries) if libraries else "naive")
+    return (PARSER_VERSION + "+" + ("+".join(libraries) if libraries else "naive")
             + "+" + ocr.signature())
 
 
@@ -2207,6 +2696,141 @@ def _scope_targets(kb_root: Path, scope: str = "") -> list[dict]:
              "key": "", "dir": str(root)}]
 
 
+def _period_prefix(period: str) -> str:
+    """2025-06-30 → 2025-06；用于兼容只标到月份的报表。"""
+
+    parts = (period or "").split("-")
+    if len(parts) >= 2:
+        return "-".join(parts[:2])
+    return period or ""
+
+
+def period_table_hits(query: str, kb_root: Path = DEFAULT_KB_DIR, scope: str = "",
+                      limit: int = 500, *, scan_all: bool = False) -> dict:
+    """按期间或报表类型整表取回表格行，不参与 Top-K 相似度排序。
+
+    这是报表数据的完整性保障：点名期间时取回该期间的全部报表行，点名报表类型
+    时取回该类型；``scan_all`` 用于比较/分析类问题，在没有显式类型时扫描全部
+    已入库财务报表行。查询措辞不参与报表类型推断。
+    """
+
+    root = Path(kb_root)
+    periods = query_periods(query)
+    report_types = query_report_types(query)
+    prefixes = list(dict.fromkeys(_period_prefix(item) for item in periods if item))
+    result = {
+        "query": query,
+        "periods": periods,
+        "report_types": report_types,
+        "hits": [],
+        "coverage": {prefix: 0 for prefix in prefixes},
+        "warnings": [],
+        "limit": max(1, int(limit)),
+        "truncated": False,
+        "scan_all": bool(scan_all),
+    }
+    if not prefixes and not report_types and not scan_all:
+        return result
+
+    targets = _scope_targets(root, scope)
+    if not targets:
+        result["warnings"].append(f"没有找到知识库分类「{scope}」")
+        return result
+
+    seen: set[tuple[str, str]] = set()
+    discovered_periods: set[str] = set()
+    for item in targets:
+        con = _connect(Path(item["dir"]))
+        try:
+            where = ["c.kind='table'"]
+            params: list[str] = []
+            if prefixes:
+                period_clause = " OR ".join(
+                    "instr(c.text, ?) > 0" for _prefix in prefixes)
+                where.append(f"({period_clause})")
+                params.extend(f"报表日期={prefix}" for prefix in prefixes)
+            if report_types:
+                report_clause = " OR ".join(
+                    "instr(c.text, ?) > 0" for _name in report_types)
+                where.append(f"({report_clause})")
+                params.extend(f"报表类型={name}" for name in report_types)
+            if not prefixes and not report_types:
+                # 没有期间和类型约束时，只接受入库时已标注为财务报表的表格行。
+                where.append(
+                    "(instr(c.text, '报表类型=') > 0 OR instr(c.text, '报表日期=') > 0)")
+            rows = con.execute(
+                "SELECT c.id, c.chunk_id, c.text, c.section, c.kind,"
+                " d.path, d.title, c.doc_id, c.seq "
+                "FROM chunks c JOIN documents d ON d.id=c.doc_id "
+                f"WHERE {' AND '.join(where)} "
+                "ORDER BY c.doc_id, c.seq LIMIT ?",
+                [*params, max(1, int(limit))],
+            ).fetchall()
+            if len(rows) >= max(1, int(limit)):
+                result["truncated"] = True
+        finally:
+            con.close()
+
+        for _cid, chunk_id, text, section, kind, path, title, _doc_id, _seq in rows:
+            identity = (str(path), str(chunk_id or text[:80]))
+            if identity in seen:
+                continue
+            seen.add(identity)
+            period_match = re.search(
+                r"报表日期=(\d{4}-\d{2}(?:-\d{2})?)", text or "")
+            actual_period = period_match.group(1) if period_match else ""
+            if actual_period:
+                discovered_periods.add(actual_period)
+            actual_prefix = _period_prefix(actual_period)
+            if actual_prefix and not prefixes:
+                result["coverage"].setdefault(actual_prefix, 0)
+            hit_period = ""
+            for prefix in (prefixes or list(result["coverage"])):
+                if f"报表日期={prefix}" in (text or ""):
+                    hit_period = prefix
+                    result["coverage"][prefix] = result["coverage"].get(prefix, 0) + 1
+                    break
+            result["hits"].append({
+                "text": text,
+                "section": section or "",
+                "kind": kind,
+                "source": title or Path(path).name,
+                "path": path,
+                "chunk_id": chunk_id or "",
+                "score": 1.0,
+                "bm25_rank": None,
+                "vector_rank": None,
+                "bm25_score": None,
+                "vector_score": None,
+                "matched": "table_scan",
+                "exact_match": True,
+                "table_scan": True,
+                "period": hit_period,
+                "project": item["name"],
+            })
+
+    if not periods and discovered_periods:
+        ordered_periods = sorted(discovered_periods)
+        result["periods"] = [
+            period for period in ordered_periods
+            if not any(
+                other != period
+                and other.startswith(period + "-")
+                and len(other) > len(period)
+                for other in ordered_periods
+            )
+        ]
+
+    for prefix, count in result["coverage"].items():
+        if not count:
+            result["warnings"].append(
+                f"整表扫描未找到 {prefix} 的报表行，请确认该期间是否已入库")
+    if result["truncated"]:
+        result["warnings"].append(
+            f"整表扫描达到 {result['limit']} 行上限，部分表格行可能未纳入上下文")
+    return result
+
+
 def _merge_vector_info(blocks: list[dict]) -> dict:
     chunks = sum(int(block.get("chunks") or 0) for block in blocks)
     vectors = sum(int(block.get("vectors") or 0) for block in blocks)
@@ -2401,15 +3025,21 @@ def stats(kb_dir: Path = DEFAULT_KB_DIR) -> dict:
         docs = con.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
         chunks = con.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
         kinds = dict(con.execute("SELECT kind, COUNT(*) FROM chunks GROUP BY kind").fetchall())
+        table_count, table_rows = con.execute(
+            "SELECT COUNT(*), COALESCE(SUM(record_count),0) FROM table_sources"
+        ).fetchone()
         files = [
             {"title": row[0], "path": row[1], "kind": row[2],
-             "indexed_at": row[3], "note": row[4]}
+             "indexed_at": row[3], "note": row[4], "tables": row[5]}
             for row in con.execute(
-                "SELECT title, path, kind, indexed_at, note FROM documents ORDER BY title")
+                "SELECT d.title, d.path, d.kind, d.indexed_at, d.note,"
+                " (SELECT COUNT(*) FROM table_sources ts WHERE ts.doc_id=d.id)"
+                " FROM documents d ORDER BY d.title")
         ]
     finally:
         con.close()
     return {"documents": docs, "chunks": chunks, "by_kind": kinds, "files": files,
+            "tables": int(table_count or 0), "table_rows": int(table_rows or 0),
             "vector": vector_status(kb_dir), "kb_dir": str(kb_dir)}
 
 
@@ -2428,13 +3058,14 @@ def overview(kb_root: Path = DEFAULT_KB_DIR) -> dict:
         return {
             "documents": 0, "chunks": 0, "by_kind": {}, "files": [],
             "projects": [], "mode": "projects",
+            "tables": 0, "table_rows": 0,
             "vector": {"enabled": cfg.enabled, "ready": True, "coverage": 1.0,
                        "vectors": 0, "chunks": 0, "pending": 0, "model": cfg.model,
                        "dim": None, "reason": "知识库还是空的：上传文件入库时会自动生成向量"},
             "kb_dir": str(root),
         }
 
-    documents = chunks = 0
+    documents = chunks = tables = table_rows = 0
     kinds: dict[str, int] = {}
     files: list[dict] = []
     vectors: list[dict] = []
@@ -2442,8 +3073,12 @@ def overview(kb_root: Path = DEFAULT_KB_DIR) -> dict:
         data = stats(Path(item["dir"]))
         item["documents"] = data["documents"]
         item["chunks"] = data["chunks"]
+        item["tables"] = data.get("tables", 0)
+        item["table_rows"] = data.get("table_rows", 0)
         documents += data["documents"]
         chunks += data["chunks"]
+        tables += int(data.get("tables") or 0)
+        table_rows += int(data.get("table_rows") or 0)
         for kind, count in (data.get("by_kind") or {}).items():
             kinds[kind] = kinds.get(kind, 0) + int(count)
         for entry in data.get("files") or []:
@@ -2452,6 +3087,7 @@ def overview(kb_root: Path = DEFAULT_KB_DIR) -> dict:
     files.sort(key=lambda entry: (entry.get("project", ""), entry.get("title", "")))
     return {
         "documents": documents, "chunks": chunks, "by_kind": kinds, "files": files,
+        "tables": tables, "table_rows": table_rows,
         "projects": projects, "mode": "projects",
         "vector": _merge_vector_info(vectors),
         "kb_dir": str(root),

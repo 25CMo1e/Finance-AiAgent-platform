@@ -173,7 +173,7 @@ def _write_audit(name: str, args: dict, result: dict, seconds: float,
 
 
 def _register_builtin_tools() -> None:
-    from . import documents, kb
+    from . import documents, gov, kb
 
     register(Tool(
         name="read_document",
@@ -325,11 +325,11 @@ def _register_builtin_tools() -> None:
         description=(
             "把文件或目录索引进本地知识库（支持 docx/xlsx/pptx/pdf/txt/md/csv/tsv/json/html）。"
             "按文件哈希增量更新：未变跳过、变了重编、删了清理；表格会自动转成键值行文本。"
-            "同时为新增/变化的文本块生成本地向量（模型在本机离线运行，未变的块复用已有向量）；"
+            "同时为新增/变化的文本块生成向量（默认走内网 Embedding 网关，未变的块复用已有向量）；"
             "扫描件 PDF 本地抽不出可用文字时，会自动转内网 OCR 服务再试一次（配 "
             "COMPS_OCR_URL 才启用，只允许发往内网/组网地址）；服务不可用时退回普通解析失败。"
             "注意图片文件（png/jpg）不在收录范围内。"
-            "知识库内容属于内部资料，除上述内网 OCR 外不产生任何外发请求。"
+            "知识库内容属于内部资料，除上述内网 OCR / 内网 Embedding 外不产生任何外发请求。"
         ),
         parameters={
             "type": "object",
@@ -418,6 +418,40 @@ def _register_builtin_tools() -> None:
         source="comps_agent/kb.py",
         tags=("知识库", "内部数据"),
         audit_extra=lambda args, result: _kb_vector_audit(result),
+    ))
+
+    register(Tool(
+        name="gov_scan",
+        title="文件台账与跨文件差异核对",
+        description=(
+            "只读扫描一组本地文件或上传材料，生成文件台账、关键指标事实表和跨文件差异清单。"
+            "自动识别格式、版本标记、主体、期间、单位并统一金额到元；同一主体/指标/期间出现不同值时，"
+            "区分真冲突、版本冲突、单位/口径问题和疑似数量级错误。只给建议，不修改源文件，也不自动裁决。"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "paths": {"type": "array", "items": {"type": "string"},
+                          "description": "文件或目录路径列表"},
+                "tolerance_pct": {"type": "number",
+                                  "description": "数值相对容差（百分比），默认 0.1"},
+                "default_period": {"type": "string",
+                                   "description": "文件名没有期间时使用的期间，如 2025 或 2025H1"},
+                "include_generic": {"type": "boolean",
+                                    "description": "是否比较报表中的全部科目，默认 false（只比关键指标）"},
+            },
+            "required": ["paths"],
+        },
+        handler=lambda paths, tolerance_pct=0.1, default_period="",
+        include_generic=False: gov.scan(paths, options={
+            "tolerance_pct": tolerance_pct,
+            "default_period": default_period,
+            "include_generic": include_generic,
+        }),
+        scopes=("internal",),
+        read_only=True,
+        source="comps_agent/gov.py",
+        tags=("数据治理", "内部数据", "只读"),
     ))
 
 

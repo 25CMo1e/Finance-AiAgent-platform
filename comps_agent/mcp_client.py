@@ -22,6 +22,7 @@ SERVER_TYPES = (
     "global_stock",
     "index",
     "future",
+    "law",
 )
 
 

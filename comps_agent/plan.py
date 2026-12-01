@@ -302,7 +302,7 @@ def parse(prompt: str, use_llm: bool = True) -> Plan:
     base = heuristic_parse(prompt)
     if not use_llm or not llm.available():
         if use_llm and not llm.available():
-            base.warnings.append("未配置 DeepSeek API key，使用规则解析（可比组可能不完整）。")
+            base.warnings.append("未配置服务器1 模型 API Key，使用规则解析（可比组可能不完整）。")
         return _finalise(base)
 
     smart = llm_parse(prompt)

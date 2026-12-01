@@ -19,3 +19,11 @@ windows_ocr/probe_orientation.out.txt
 /charts/
 /ocr-table-prepass/
 /projects/
+
+# Codex/local report build artifacts
+.codex_tmp_*/
+.report_build/
+/outputs/
+/reports/
+/AI_Agent*.docx
+/AI_Agent*.pdf

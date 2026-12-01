@@ -1481,8 +1481,9 @@ def read_document(path: str | Path, data: bytes | None = None) -> DocText:
     ``ok=False`` 并给出可操作的原因。这样乱码既不会进知识库被当成"原文引用"，
     也不会被塞给模型当上下文。文本本身仍挂在 ``text`` 上，便于排查。
 
-    本地拿不到可用文字时，如果配了 Windows 上的 OCR 服务（``COMPS_OCR_URL``），就把它
-    当兜底再试一次；OCR 结果同样要过一遍 ``text_quality``。服务没配或连不上时，
+    本地拿不到可用文字时，如果配了内网 OCR 服务（``COMPS_OCR_URL``），就把它
+    当兜底再试一次（PaddleOCR-VL 网关或 Windows PP-StructureV3）；OCR 结果同样要过一遍
+    ``text_quality``。服务没配或连不上时，
     行为与改造前完全一致。
     """
 
@@ -1608,7 +1609,7 @@ def offline_insight(docs: list[DocText], reason: str = "") -> DocumentInsight:
     readable = [d for d in docs if d.ok]
     if readable:
         warnings.append(
-            "未配置 DeepSeek API key，材料只做了原文摘录、未做结构化解读；"
+            "未配置服务器1 模型 API Key，材料只做了原文摘录、未做结构化解读；"
             "配置 key 后会自动抽取目标公司与同行业公司信息。"
         )
     return DocumentInsight(

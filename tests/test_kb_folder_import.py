@@ -9,9 +9,34 @@ from pathlib import Path
 from unittest import mock
 
 from comps_agent import gui, kb
+from tests.test_kb_xlsx import _financial_xlsx_fixture
 
 
 class TestKbFolderImport(unittest.TestCase):
+    def test_report_structure_catalog_and_preview_follow_kb_scope(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "kb"
+            project = kb.ensure_project(root, "aa")
+            target = project / kb.MATERIALS_DIRNAME / "资产负债表.xlsx"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(_financial_xlsx_fixture(
+                "2025年6月30日", "115,698,755.64", "79,191,670.70"))
+            kb.index([str(target)], kb_dir=project, vectors=False)
+
+            with mock.patch.object(gui, "KB_DIR", root):
+                status = gui._kb_info()
+                catalog = gui._kb_table_catalog()
+                table = catalog["tables"][0]
+                preview = gui._kb_table_preview(
+                    table["project_key"], table["id"], limit=1)
+
+            self.assertEqual(status["tables"], 1)
+            self.assertEqual(status["files"][0]["tables"], 1)
+            self.assertEqual(catalog["count"], 1)
+            self.assertEqual(table["period"], "2025-06-30")
+            self.assertEqual(table["report_type"], "资产负债表")
+            self.assertEqual(preview["rows"][0]["values"]["项目"], "货币资金")
+
     def test_nested_paths_keep_same_named_files_apart(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             materials = Path(tmp) / "materials"

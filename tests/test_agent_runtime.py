@@ -231,3 +231,71 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertEqual(result["stopped_reason"], "report")
         self.assertEqual(len(chat.requests), 1)
         self.assertEqual(session.messages[-1]["artifacts"][0]["path"], "reports/report.md")
+
+    def test_contract_review_injects_law_routing_instructions(self):
+        session = self.store.create()
+        chat = ScriptedChat(
+            [{"role": "assistant", "content": "合同审查完成"}]
+        )
+        runtime = AgentRuntime(
+            session,
+            chat,
+            allowed_tools={"runtime_echo"},
+        )
+
+        runtime.run("帮我审查这份合同的违约责任和争议解决条款")
+
+        system_messages = [
+            item["content"]
+            for item in chat.requests[0]["messages"]
+            if item["role"] == "system"
+        ]
+        route = "\n".join(system_messages)
+        self.assertIn("合同审查", route)
+        self.assertIn("legal_article_search", route)
+        self.assertIn("case_search", route)
+        self.assertIn("不得编造", route)
+
+    def test_non_contract_question_does_not_inject_contract_route(self):
+        session = self.store.create()
+        chat = ScriptedChat(
+            [{"role": "assistant", "content": "收入趋势已分析"}]
+        )
+        runtime = AgentRuntime(
+            session,
+            chat,
+            allowed_tools={"runtime_echo"},
+        )
+
+        runtime.run("分析同花顺最近三年的收入趋势")
+
+        system_messages = [
+            item["content"]
+            for item in chat.requests[0]["messages"]
+            if item["role"] == "system"
+        ]
+        route = "\n".join(system_messages)
+        self.assertNotIn("合同审查流程", route)
+
+    def test_contract_attachment_routes_generic_review_question(self):
+        session = self.store.create()
+        chat = ScriptedChat(
+            [{"role": "assistant", "content": "文件审查完成"}]
+        )
+        runtime = AgentRuntime(
+            session,
+            chat,
+            allowed_tools={"runtime_echo"},
+        )
+
+        runtime.run(
+            "帮我看看有没有遗漏",
+            attachments=[{"name": "股权转让协议.pdf"}],
+        )
+
+        route = "\n".join(
+            item["content"]
+            for item in chat.requests[0]["messages"]
+            if item["role"] == "system"
+        )
+        self.assertIn("合同审查流程", route)

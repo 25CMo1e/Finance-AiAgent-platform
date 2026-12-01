@@ -226,6 +226,24 @@ def _escape(text) -> str:
     )
 
 
+def generic_bar_svg(
+    labels: list[str],
+    series: list[tuple[str, list[float]]],
+    *,
+    title: str = "",
+    ref_line: float | None = None,
+    x_max: float | None = None,
+) -> str:
+    """生成通用横向柱状图 SVG：labels 为类别，series 为 [(系列名, 数值列表), ...]。"""
+
+    colored = [
+        (name, list(values), DEFAULT_COLORS[i % len(DEFAULT_COLORS)])
+        for i, (name, values) in enumerate(series)
+    ]
+    svg = _h_bar_chart(list(labels), colored, ref_line=ref_line, x_max=x_max)
+    return _with_title(svg, title)
+
+
 def generic_bar(
     labels: list[str],
     series: list[tuple[str, list[float]]],
@@ -237,14 +255,11 @@ def generic_bar(
 ) -> Path:
     """通用横向柱状图：labels 为类别，series 为 [(系列名, 数值列表), ...]。"""
 
-    colored = [
-        (name, list(values), DEFAULT_COLORS[i % len(DEFAULT_COLORS)])
-        for i, (name, values) in enumerate(series)
-    ]
-    svg = _h_bar_chart(list(labels), colored, ref_line=ref_line, x_max=x_max)
+    svg = generic_bar_svg(
+        labels, series, title=title, ref_line=ref_line, x_max=x_max)
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(_with_title(svg, title), encoding="utf-8")
+    out.write_text(svg, encoding="utf-8")
     return out
 
 

@@ -1,4 +1,4 @@
-"""Structured Excel/CSV extraction for knowledge-base table queries."""
+"""Structured Excel/CSV/DOCX/PPTX extraction for knowledge-base table queries."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import io
 import json
 import re
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -55,6 +55,8 @@ class StructuredTable:
     columns: tuple[TableColumn, ...]
     records: tuple[TableRecord, ...]
     fingerprint: str
+    report_type: str = ""
+    period: str = ""
 
 
 @dataclass(frozen=True)
@@ -79,6 +81,12 @@ _BUILTIN_FORMATS = {
 _DATE_FORMAT_IDS = set(range(14, 23)) | set(range(27, 37)) | {45, 46, 47}
 _NUMBER_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$")
 _DATE_RE = re.compile(r"^\d{4}[-/]\d{1,2}[-/]\d{1,2}$")
+
+_CN_PERIOD_RE = re.compile(
+    r"(?<!\d)(20\d{2})\s*年\s*(\d{1,2})\s*月(?:\s*(\d{1,2})\s*日)?")
+_ISO_PERIOD_RE = re.compile(
+    r"(?<!\d)(20\d{2})[-/](\d{1,2})(?:[-/](\d{1,2}))?")
+_COMPACT_PERIOD_RE = re.compile(r"(?<!\d)(20\d{2})(\d{2})(?!\d)")
 
 
 def _styles(zf: zipfile.ZipFile) -> list[_Style]:
@@ -239,7 +247,9 @@ def _unique_headers(values: list[str]) -> list[str]:
     out: list[str] = []
     seen: dict[str, int] = {}
     for ordinal, value in enumerate(values, start=1):
-        name = value.strip() or f"列{ordinal}"
+        name = re.sub(r"\s+", "", value or "") or f"列{ordinal}"
+        if name == "目项":
+            name = "项目"
         count = seen.get(name, 0) + 1
         seen[name] = count
         out.append(name if count == 1 else f"{name}_{count}")
@@ -259,8 +269,56 @@ def _record_hash(raw: dict[str, object]) -> str:
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
+def _period_from_text(text: str) -> str:
+    """Return the most specific report period found in a title/header block."""
+
+    candidates: list[str] = []
+    value = text or ""
+    for match in _CN_PERIOD_RE.finditer(value):
+        year, month, day = match.groups()
+        candidates.append(f"{year}-{int(month):02d}"
+                          + (f"-{int(day):02d}" if day else ""))
+    for match in _ISO_PERIOD_RE.finditer(value):
+        year, month, day = match.groups()
+        candidates.append(f"{year}-{int(month):02d}"
+                          + (f"-{int(day):02d}" if day else ""))
+    for match in _COMPACT_PERIOD_RE.finditer(value):
+        candidates.append(f"{match.group(1)}-{match.group(2)}")
+    if not candidates:
+        return ""
+    return max(candidates, key=lambda item: (item.count("-"), len(item), item))
+
+
+def _prefer_period(period: str, document_period: str) -> str:
+    if not period:
+        return document_period
+    if document_period and document_period.startswith(period + "-"):
+        return document_period
+    return period
+
+
+def _report_type_from_text(text: str) -> str:
+    value = re.sub(r"\s+", "", text or "")
+    if "资产负债表" in value or ("流动资产" in value and "流动负债" in value):
+        return "资产负债表"
+    if "现金流量表" in value or "经营活动产生的现金流量" in value:
+        return "现金流量表"
+    if "利润表" in value or "营业收入" in value or "营业成本" in value:
+        return "利润表"
+    return ""
+
+
+def _header_width(headers: list[str]) -> int:
+    """Keep the columns covered by a real header; drop stray cells to the right."""
+
+    last = max((index for index, value in enumerate(headers, start=1)
+                if (value or "").strip()), default=0)
+    return last
+
+
 def _matrix_table(path: Path, name: str, header_row: int,
-                  headers: list[str], rows: list[tuple[int, list[NormalizedValue]]]) -> StructuredTable:
+                  headers: list[str], rows: list[tuple[int, list[NormalizedValue]]],
+                  *, report_type: str = "", period: str = "") -> StructuredTable:
     header_names = _unique_headers(headers)
     columns = []
     for ordinal, name_value in enumerate(header_names, start=1):
@@ -305,7 +363,37 @@ def _matrix_table(path: Path, name: str, header_row: int,
         columns=tuple(columns),
         records=tuple(records),
         fingerprint=fingerprint,
+        report_type=report_type,
+        period=period,
     )
+
+
+def _xlsx_sheet_names(zf: zipfile.ZipFile) -> dict[str, str]:
+    try:
+        workbook = zf.read("xl/workbook.xml").decode("utf-8", "ignore")
+        rels = zf.read("xl/_rels/workbook.xml.rels").decode("utf-8", "ignore")
+    except KeyError:
+        return {}
+    targets: dict[str, str] = {}
+    for rel in re.findall(r"<Relationship\b[^>]*/?>", rels):
+        rel_id = re.search(r'\bId="([^"]+)"', rel)
+        target = re.search(r'\bTarget="([^"]+)"', rel)
+        if not rel_id or not target:
+            continue
+        value = html_lib.unescape(target.group(1)).lstrip("/")
+        if not value.startswith("xl/"):
+            value = "xl/" + value
+        targets[rel_id.group(1)] = re.sub(r"/+", "/", value)
+    out: dict[str, str] = {}
+    for sheet in re.findall(r"<sheet\b[^>]*/?>", workbook):
+        name = re.search(r'\bname="([^"]+)"', sheet)
+        rel_id = re.search(r'\br:id="([^"]+)"', sheet)
+        if not name or not rel_id:
+            continue
+        target = targets.get(rel_id.group(1))
+        if target:
+            out[target] = html_lib.unescape(name.group(1))
+    return out
 
 
 def _xlsx_tables(path: Path, data: bytes) -> list[StructuredTable]:
@@ -319,8 +407,13 @@ def _xlsx_tables(path: Path, data: bytes) -> list[StructuredTable]:
             zf.read("xl/sharedStrings.xml").decode("utf-8", "ignore"), "si")
     styles = _styles(zf)
     out: list[StructuredTable] = []
-    for name in sorted(n for n in zf.namelist()
-                       if re.match(r"xl/worksheets/sheet\d+\.xml$", n)):
+    sheet_names = _xlsx_sheet_names(zf)
+    sheet_files = [name for name in sheet_names if name in zf.namelist()]
+    sheet_files.extend(
+        name for name in sorted(zf.namelist())
+        if re.match(r"xl/worksheets/sheet\d+\.xml$", name) and name not in sheet_files
+    )
+    for name in sheet_files:
         xml = zf.read(name).decode("utf-8", "ignore")
         parsed: list[tuple[int, dict[int, NormalizedValue]]] = []
         for row_xml in re.findall(r"<row\b.*?</row>", xml, re.S):
@@ -345,6 +438,13 @@ def _xlsx_tables(path: Path, data: bytes) -> list[StructuredTable]:
             for row_number, cells in parsed
         ])
         header_number, header_cells = parsed[header_index]
+        pre_header_text = " ".join(
+            value.display
+            for _number, cells in parsed[:header_index]
+            for _col, value in sorted(cells.items())
+        )
+        period = (_period_from_text(pre_header_text)
+                  or _period_from_text(path.stem))
         parsed = parsed[header_index + 1:]
         width = max(
             [max(header_cells, default=0)]
@@ -353,13 +453,152 @@ def _xlsx_tables(path: Path, data: bytes) -> list[StructuredTable]:
         headers = [header_cells.get(col, NormalizedValue(
             "", "", "", None, None, "empty")).display
                    for col in range(1, width + 1)]
+        header_width = _header_width(headers)
+        if header_width:
+            width = min(width, header_width)
+            headers = headers[:width]
+        sample_text = " ".join(
+            [sheet_names.get(name, Path(name).stem), path.stem]
+            + [cell for row in [headers] for cell in row]
+            + [value.display for _number, cells in parsed[:3]
+               for _col, value in sorted(cells.items())]
+        )
+        report_type = _report_type_from_text(sample_text)
         rows = []
         for row_number, cells in parsed:
             values = [cells.get(col, NormalizedValue(
                 "", "", "", None, None, "empty"))
                       for col in range(1, width + 1)]
             rows.append((row_number, values))
-        out.append(_matrix_table(path, Path(name).stem, header_number, headers, rows))
+        out.append(_matrix_table(
+            path, sheet_names.get(name, Path(name).stem),
+            header_number, headers, rows,
+            report_type=report_type, period=period))
+    document_period = _period_from_text(" ".join(
+        table.period for table in out if table.period))
+    if document_period:
+        out = [
+            replace(table, period=_prefer_period(table.period, document_period))
+            for table in out
+        ]
+    return out
+
+
+def _docx_tables(path: Path, data: bytes) -> list[StructuredTable]:
+    """Extract Word tables without OCR, preserving rows, cells and report metadata."""
+
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+        xml = zf.read("word/document.xml").decode("utf-8", "ignore")
+    except (zipfile.BadZipFile, KeyError):
+        return []
+
+    document_period = _period_from_text(
+        " ".join(documents._xml_runs(xml, "w:t")) + " " + path.stem)  # noqa: SLF001
+    out: list[StructuredTable] = []
+    tables = list(re.finditer(r"<w:tbl\b.*?</w:tbl>", xml, re.S))
+    previous_end = 0
+    for table_index, match in enumerate(tables, start=1):
+        rows: list[list[str]] = []
+        for row_xml in re.findall(r"<w:tr\b.*?</w:tr>", match.group(0), re.S):
+            cells = [
+                " ".join(documents._xml_runs(cell, "w:t")).strip()  # noqa: SLF001
+                for cell in re.findall(r"<w:tc\b.*?</w:tc>", row_xml, re.S)
+            ]
+            if any(cells):
+                rows.append(cells)
+        if not rows:
+            continue
+
+        header_index = _header_index([
+            (index, {col + 1: value for col, value in enumerate(row) if value})
+            for index, row in enumerate(rows, start=1)
+        ])
+        header_row = rows[header_index]
+        header_number = header_index + 1
+        width = _header_width(header_row)
+        if not width:
+            width = max((len(row) for row in rows), default=0)
+        if not width:
+            continue
+        headers = (header_row + [""] * width)[:width]
+
+        data_rows: list[tuple[int, list[NormalizedValue]]] = []
+        for row_number, row in enumerate(rows[header_index + 1:], start=header_number + 1):
+            values = [_from_text(cell, cell) for cell in (row + [""] * width)[:width]]
+            data_rows.append((row_number, values))
+
+        before = re.sub(r"<[^>]+>", " ", xml[previous_end:match.start()])
+        previous_end = match.end()
+        table_text = " ".join(cell for row in rows[:3] for cell in row)
+        period = (_period_from_text(before + " " + table_text)
+                  or _period_from_text(path.stem))
+        period = _prefer_period(period, document_period)
+        report_type = _report_type_from_text(
+            f"{path.stem} {before[-500:]} {table_text}")
+        out.append(_matrix_table(
+            path, f"表格{table_index}", header_number, headers, data_rows,
+            report_type=report_type, period=period))
+    return out
+
+
+def _pptx_tables(path: Path, data: bytes) -> list[StructuredTable]:
+    """Extract DrawingML tables from PowerPoint slides as row/column records."""
+
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        return []
+    slides = sorted(
+        (name for name in zf.namelist()
+         if re.match(r"ppt/slides/slide\d+\.xml$", name)),
+        key=lambda name: int(re.search(r"(\d+)", name).group(1)),
+    )
+    out: list[StructuredTable] = []
+    for slide_number, slide_name in enumerate(slides, start=1):
+        try:
+            xml = zf.read(slide_name).decode("utf-8", "ignore")
+        except KeyError:
+            continue
+        slide_text = " ".join(documents._xml_runs(xml, "a:t"))  # noqa: SLF001
+        period = _period_from_text(slide_text) or _period_from_text(path.stem)
+        report_type = _report_type_from_text(f"{path.stem} {slide_text}")
+        for table_number, table_xml in enumerate(
+                re.findall(r"<a:tbl\b.*?</a:tbl>", xml, re.S), start=1):
+            rows: list[list[str]] = []
+            for row_xml in re.findall(r"<a:tr\b.*?</a:tr>", table_xml, re.S):
+                cells = [
+                    " ".join(documents._xml_runs(cell, "a:t")).strip()  # noqa: SLF001
+                    for cell in re.findall(r"<a:tc\b.*?</a:tc>", row_xml, re.S)
+                ]
+                if any(cells):
+                    rows.append(cells)
+            if not rows:
+                continue
+            header_index = _header_index([
+                (index, {col + 1: value for col, value in enumerate(row) if value})
+                for index, row in enumerate(rows, start=1)
+            ])
+            header_row = rows[header_index]
+            header_number = header_index + 1
+            width = _header_width(header_row)
+            if not width:
+                width = max((len(row) for row in rows), default=0)
+            if not width:
+                continue
+            headers = (header_row + [""] * width)[:width]
+            data_rows = [
+                (
+                    row_number,
+                    [_from_text(cell, cell) for cell in (row + [""] * width)[:width]],
+                )
+                for row_number, row in enumerate(
+                    rows[header_index + 1:], start=header_number + 1)
+            ]
+            out.append(_matrix_table(
+                path, f"幻灯片{slide_number}表格{table_number}", header_number,
+                headers, data_rows, report_type=report_type, period=period,
+            ))
     return out
 
 
@@ -378,11 +617,17 @@ def _csv_tables(path: Path, data: bytes) -> list[StructuredTable]:
         (line_number, [_from_text(cell, cell) for cell in row])
         for line_number, row in enumerate(matrix[1:], start=2)
     ]
-    return [_matrix_table(path, path.stem, 1, headers, rows)]
+    period = _period_from_text(path.stem + " " + " ".join(headers))
+    report_type = _report_type_from_text(
+        path.stem + " " + " ".join(headers) + " "
+        + " ".join(cell for row in matrix[:3] for cell in row))
+    return [_matrix_table(
+        path, path.stem, 1, headers, rows,
+        report_type=report_type, period=period)]
 
 
 def extract_tables(path: Path, data: bytes | None = None) -> list[StructuredTable]:
-    """Extract typed records from an Excel or CSV workbook."""
+    """Extract typed records from an Excel, CSV, Word or PowerPoint document."""
 
     raw = data if data is not None else path.read_bytes()
     ext = path.suffix.lower()
@@ -390,4 +635,8 @@ def extract_tables(path: Path, data: bytes | None = None) -> list[StructuredTabl
         return _xlsx_tables(path, raw)
     if ext in {".csv", ".tsv"}:
         return _csv_tables(path, raw)
+    if ext in {".docx", ".docm", ".dotx"}:
+        return _docx_tables(path, raw)
+    if ext in {".pptx", ".pptm", ".potx"}:
+        return _pptx_tables(path, raw)
     return []

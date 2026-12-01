@@ -1,16 +1,27 @@
-# The agent runs with the Python standard library only.
-# Optional: install the official OpenAI SDK to use the --llm polish pass more
-# robustly (the stdlib urllib client in llm.py works without it too).
-# openai>=1.0
+# Agent runtime (required).  The financial research Agent is built on LangChain's
+# create_agent graph; deterministic calculations and the web UI remain plain
+# Python.  Use Python 3.10+ (the project's .venv is 3.12).
+langchain>=1.4,<2
+langchain-openai>=1.7,<2
+langgraph>=1.2,<2
+
+# llm.py still uses its stdlib urllib client for deterministic narrative and
+# extraction helpers, so openai is only pulled in transitively by
+# langchain-openai.
 #
 # --- 可选：本地向量检索（知识库 P3，BM25 混合检索）-----------------------------
 # 只有做「本地 Embedding + 向量召回」时才需要，装在项目自己的 .venv 里，
 # 不要装进系统 Python 或任何 bundled runtime：
 #
 #   uv venv --python /Users/cole/.local/bin/python3.12 .venv
+#   uv pip install --python .venv/bin/python -r requirements.txt
 #   uv pip install --python .venv/bin/python numpy==2.5.3 torch==2.14.1 \
 #       sentence-transformers==6.1.0 transformers==5.19.0 huggingface-hub==1.33.0 \
 #       pypdf==6.20.0 pdfminer.six==20260107
+#
+# 走内网 PaddleOCR-VL 网关时，PDF 需要逐页渲染成图片；没装 PyMuPDF 时
+# 图片仍可识别，PDF 会返回明确的安装提示：
+#   uv pip install --python .venv/bin/python 'pymupdf>=1.24'
 #
 # pypdf / pdfminer.six 严格来说是可选的（不装也能跑），但**强烈建议装**：
 # 没有它们时 PDF 只能用内置兜底解析，遇到子集字体/CID 编码会抽出乱码。装了以后

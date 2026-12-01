@@ -9,6 +9,25 @@ class FakeClient:
         self.calls = []
 
     def list_tools(self, server_type):
+        if server_type == "law":
+            return [
+                {
+                    "name": name,
+                    "description": name,
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {"query": {"type": "string"}},
+                    },
+                }
+                for name in (
+                    "case_search",
+                    "case_browser",
+                    "legal_article_search",
+                    "law_content_visit",
+                    "legal_practical_search",
+                    "webpage_visit",
+                )
+            ]
         return [
             {
                 "name": "get_stock_info",
@@ -74,3 +93,24 @@ class McpToolsTests(unittest.TestCase):
         self.assertIn("get_stock_info", names)
         self.assertIn("read_document", names)
         self.assertIn("generate_comps_report", names)
+
+    def test_law_tools_are_registered_and_route_to_law_server(self):
+        count = register_mcp_tools(self.client, server_types=("law",))
+
+        self.assertEqual(count, 6)
+        self.assertIn("legal_article_search", agent_tool_names())
+        out = tools.call(
+            "legal_article_search",
+            query="合同解除 法定情形",
+        )
+        self.assertTrue(out["ok"])
+        self.assertEqual(
+            self.client.calls,
+            [
+                (
+                    "law",
+                    "legal_article_search",
+                    {"query": "合同解除 法定情形"},
+                )
+            ],
+        )

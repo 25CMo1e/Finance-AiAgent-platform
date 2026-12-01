@@ -1,14 +1,16 @@
-"""DeepSeek-backed narrative layer (OpenAI-compatible API).
+"""OpenAI-compatible narrative layer backed by the internal Server 1 gateway.
 
 The deterministic engine computes every number, table and chart. This module
 only uses a model for the parts that genuinely require reasoning/writing: the
 conclusion summary, per-section analysis, bear-case counterarguments and the
 final integrated judgement.
 
-Configuration is read from the environment:
-    DEEPSEEK_API_KEY      (required)
-    DEEPSEEK_BASE_URL     (optional, default https://api.deepseek.com)
-    DEEPSEEK_MODEL        (optional, default deepseek-flash)
+Configuration is read from the environment. The historical ``DEEPSEEK_*`` names
+are kept for compatibility, but both default endpoint and model are internal:
+    DEEPSEEK_API_KEY      (required; Server 1 API key)
+    DEEPSEEK_BASE_URL     (default http://10.128.67.9:30031/v1)
+    DEEPSEEK_MODEL        (default Qwen3.8-Flash-Next-bQzB)
+    KB_LLM_MODEL          (default Qwen3.8-Flash-Next-bQzB; KB Q&A only)
 
 Only the standard library is used, so there is no hard dependency on any SDK.
 """
@@ -49,8 +51,7 @@ def _load_dotenv(path: str = ".env") -> None:
         # 会让"口令写进 .env 就不再变"失效——每次重启都会换成新口令。
         if (key.startswith("DEEPSEEK_") or key.startswith("KB_")
                 or key.startswith("COMPS_")
-                or key == "IFIND_MCP_SKILL_DIR"
-                or key == "OPENAI_API_KEY"):
+                or key == "IFIND_MCP_SKILL_DIR"):
             os.environ.setdefault(key, value)
 
 
@@ -109,16 +110,27 @@ def internal_egress_allowed(base_url: str) -> tuple[bool, str]:
 
 def _config() -> dict:
     _load_dotenv()
+    default_base_url = "http://10.128.67.9:30031/v1"
+    default_model = "Qwen3.8-Flash-Next-bQzB"
     return {
-        "api_key": os.environ.get("DEEPSEEK_API_KEY")
-        or os.environ.get("OPENAI_API_KEY"),
-        "base_url": os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/"),
-        "model": os.environ.get("DEEPSEEK_MODEL", "deepseek-flash"),
+        "api_key": os.environ.get("DEEPSEEK_API_KEY"),
+        "base_url": os.environ.get("DEEPSEEK_BASE_URL", default_base_url).rstrip("/"),
+        "model": os.environ.get("DEEPSEEK_MODEL", default_model),
+        # 知识库问答需要正文输出。推理型模型的输出额度可能全部被
+        # reasoning_content 消耗，导致 content 恒为空。KB 用独立配置，
+        # 不影响 Agent 侧仍可选择其他模型。
+        "kb_model": os.environ.get("KB_LLM_MODEL", default_model),
     }
 
 
 def available() -> bool:
     return bool(_config()["api_key"])
+
+
+def kb_model_name() -> str:
+    """知识库问答实际使用的模型名（供界面与审计展示）。"""
+
+    return _config()["kb_model"]
 
 
 def _chat_message(
@@ -128,6 +140,7 @@ def _chat_message(
     scope: str = "public",
     tools: list[dict] | None = None,
     enforce_scope: bool = True,
+    model: str | None = None,
 ) -> dict:
     """Call the configured chat endpoint and return the assistant message."""
     cfg = _config()
@@ -142,7 +155,7 @@ def _chat_message(
             )
     url = f"{cfg['base_url']}/chat/completions"
     payload = {
-        "model": cfg["model"],
+        "model": model or cfg["model"],
         "messages": messages,
         "temperature": temperature,
         "stream": False,
@@ -186,7 +199,7 @@ def _chat_message(
 
 
 def _chat(messages: list[dict], temperature: float = 0.2, max_tokens: int = 8000,
-          scope: str = "public") -> str:
+          scope: str = "public", model: str | None = None) -> str:
     """Legacy text-only model entry with the existing deployment boundary."""
 
     message = _chat_message(
@@ -195,8 +208,15 @@ def _chat(messages: list[dict], temperature: float = 0.2, max_tokens: int = 8000
         max_tokens=max_tokens,
         scope=scope,
         enforce_scope=True,
+        model=model,
     )
-    return str(message.get("content") or "")
+    content = str(message.get("content") or "")
+    if not content.strip() and str(message.get("reasoning_content") or "").strip():
+        raise RuntimeError(
+            "模型只返回了推理内容，正文为空；知识库问答请将 KB_LLM_MODEL "
+            "配置为会输出正文的模型（服务器1 当前为 Qwen3.8-Flash-Next-bQzB）。"
+        )
+    return content
 
 
 def chat_with_tools(
@@ -206,10 +226,13 @@ def chat_with_tools(
     max_tokens: int = 8000,
     scope: str = "public",
 ) -> dict:
-    """Return an OpenAI-compatible assistant message with optional tool calls.
+    """Legacy OpenAI-compatible tool-calling entry.
 
-    The financial Agent records ``scope`` for audit/display, but does not
-    terminate a request solely because it contains internal material.
+    The financial Agent now runs through LangChain
+    (``comps_agent.langchain_runtime``).  This function is kept for callers and
+    tests that still use the dict-based transport directly; ``scope`` remains
+    recorded for audit/display but does not terminate a request solely because
+    it contains internal material.
     """
 
     return _chat_message(
@@ -453,18 +476,42 @@ def interpret_documents(payload: str, target_hint: str = "", sector: str = "") -
         return {}
 
 
-_KB_SYS = """你是公司内部知识库的问答助手。回答必须**完全依据**用户给出的【参考资料】：
+_KB_SYS = """你是公司内部知识库的分析助手。回答必须**完全依据**用户给出的【参考资料】：
 
 1. 只用参考资料里的信息，不得使用你的预训练知识，不得推测、不得编造；
-2. 每条结论后面用 [1][2] 标注它来自哪条资料（编号与参考资料一致）；
+2. 每条事实、判断和分析后面用 [1][2] 标注来源（编号与参考资料一致）；
 3. 如果参考资料里没有足够信息，直接说明"知识库中没有找到相关内容"，并指出还缺什么资料；
-4. 数字、比例、日期、公司名、编号必须与资料逐字一致，不要换算、不要四舍五入；
-5. 用中文，先给结论，再给依据；控制在 6 句以内，不要复述整段原文。
+4. 数字、比例、日期、公司名、编号必须与资料逐字一致；需要计算时使用【系统计算的对比数据】，不要重新计算；
+5. 【系统计算的对比数据】本身不是引文，不得写成 [系统计算的对比数据]；引用来源使用表格「来源」列中的 [n]；
+6. 参考资料可能是为分析筛选出的关键行，不代表原表中只有这些项目；未列示某项时写「本次对比未列示」，不得写「资料缺少」或「知识库没有」，缺失判断以「覆盖情况」为准；
+7. 金额/余额列中的横线 `-`、`—`、`–` 是原表对**零值**的写法，按 0 处理。空白、`/`、`N/A`、`不适用` 以及系统表中的「缺失（非0）」才是**缺失值，不是0**；不得把缺失值当作0，不得据此求和、计算变化或变化率、画图，也不得下「无余额/为零」的结论。原文明确写 `0`、`0.0` 或 `0.00` 时也作为零值；
+8. 用中文 Markdown 输出，固定使用以下三个二级标题：
+   ## 结论
+   ## 关键分析
+   ## 关注点
+9. 「结论」给出 2-4 条最重要判断；「关键分析」解释变化、差异和驱动因素，但只有资料明确支持时才写原因；
+10. 「关注点」列出数据口径、期间可比性、缺失项、异常波动或后续核查事项，不得把未经资料证明的风险写成事实；
+11. 不要输出对比表格或图表，系统会在正文后追加；不要复述整段原文。
 只输出回答本身，不要输出 JSON，也不要解释你的规则。"""
 
 
+class ModelEmptyResponse(RuntimeError):
+    """模型结束但正文为空（常见于推理模型耗尽输出额度）。"""
+
+
+def _kb_messages(question: str, context: str, calculated: str = "") -> list[dict]:
+    user = f"【参考资料】\n{context}"
+    if (calculated or "").strip():
+        user += f"\n\n【系统计算的对比数据】\n{calculated.strip()}"
+    user += f"\n\n【问题】\n{question}"
+    return [
+        {"role": "system", "content": _KB_SYS},
+        {"role": "user", "content": user},
+    ]
+
+
 def answer_from_context(question: str, context: str, temperature: float = 0.1,
-                        max_tokens: int = 1200) -> str:
+                        max_tokens: int = 6000, *, calculated: str = "") -> str:
     """基于检索到的资料回答问题。
 
     这里送出去的是**知识库正文**，属于 ``internal``：因此走 ``scope="internal"``，
@@ -474,15 +521,145 @@ def answer_from_context(question: str, context: str, temperature: float = 0.1,
 
     if not available() or not (context or "").strip():
         return ""
-    user = f"【参考资料】\n{context}\n\n【问题】\n{question}"
     return _chat(
-        [
-            {"role": "system", "content": _KB_SYS},
-            {"role": "user", "content": user},
-        ],
+        _kb_messages(question, context, calculated),
         temperature=temperature,
         max_tokens=max_tokens,
         scope="internal",
+        model=kb_model_name(),
+    )
+
+
+def _chat_stream(
+    messages: list[dict],
+    temperature: float = 0.2,
+    max_tokens: int = 8000,
+    scope: str = "public",
+    model: str | None = None,
+    meta: dict | None = None,
+):
+    """Yield assistant text deltas from an OpenAI-compatible SSE endpoint.
+
+    ``reasoning_content`` is deliberately ignored: it is not part of the answer
+    and must never be rendered to the user. If the stream ends with no visible
+    content, raise instead of silently returning an empty answer.
+    """
+
+    cfg = _config()
+    if not cfg["api_key"]:
+        return
+    if scope == "internal":
+        allowed, why = internal_egress_allowed(cfg["base_url"])
+        if not allowed:
+            raise RuntimeError(
+                f"数据边界拦截：internal 级内容不得发送到{why}（{cfg['base_url']}）。"
+                "请改用内网模型端点，或经批准后设置 KB_LLM_ALLOW_INTERNAL=1。"
+            )
+    selected_model = model or cfg["model"]
+    payload = {
+        "model": selected_model,
+        "messages": messages,
+        "temperature": temperature,
+        "stream": True,
+    }
+    if max_tokens:
+        payload["max_tokens"] = max_tokens
+    body = json.dumps(payload).encode("utf-8")
+    url = f"{cfg['base_url']}/chat/completions"
+
+    last_exc: Exception | None = None
+    for attempt in range(3):
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "text/event-stream",
+                "Authorization": f"Bearer {cfg['api_key']}",
+            },
+        )
+        emitted = False
+        try:
+            with urllib.request.urlopen(req, timeout=180) as resp:
+                content_chars = 0
+                reasoning_chars = 0
+                finish_reason = ""
+                for raw in resp:
+                    line = raw.decode("utf-8", "replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    chunk = line[5:].strip()
+                    if not chunk:
+                        continue
+                    if chunk == "[DONE]":
+                        break
+                    try:
+                        event = json.loads(chunk)
+                    except json.JSONDecodeError:
+                        continue
+                    choices = event.get("choices") or []
+                    if not choices:
+                        continue
+                    choice = choices[0]
+                    delta = choice.get("delta") or {}
+                    reasoning = str(delta.get("reasoning_content") or "")
+                    reasoning_chars += len(reasoning)
+                    text = str(delta.get("content") or "")
+                    if text:
+                        content_chars += len(text)
+                        emitted = True
+                        yield text
+                    if choice.get("finish_reason"):
+                        finish_reason = str(choice["finish_reason"])
+            if meta is not None:
+                meta.update({
+                    "model": selected_model,
+                    "content_chars": content_chars,
+                    "reasoning_chars": reasoning_chars,
+                    "finish_reason": finish_reason,
+                })
+            if content_chars == 0:
+                detail = (
+                    f"（推理内容 {reasoning_chars} 字符）" if reasoning_chars else ""
+                )
+                raise ModelEmptyResponse(
+                    "模型没有返回正文" + detail
+                    + "；知识库问答请将 KB_LLM_MODEL 配置为会输出正文的模型"
+                    "（服务器1 当前为 Qwen3.8-Flash-Next-bQzB）。"
+                )
+            return
+        except urllib.error.HTTPError as exc:
+            last_exc = exc
+            if (not emitted and exc.code in (429, 500, 502, 503, 504)
+                    and attempt < 2):
+                time.sleep(2.0 * (attempt + 1))
+                continue
+            raise
+        except urllib.error.URLError as exc:
+            last_exc = exc
+            if not emitted and attempt < 2:
+                time.sleep(2.0 * (attempt + 1))
+                continue
+            raise
+    raise last_exc  # type: ignore[misc]
+
+
+def answer_from_context_stream(question: str, context: str,
+                               temperature: float = 0.1,
+                               max_tokens: int = 6000, *,
+                               calculated: str = "",
+                               meta: dict | None = None):
+    """知识库问答的流式版本：只产出正文增量，不产出 reasoning。"""
+
+    if not available() or not (context or "").strip():
+        return
+    yield from _chat_stream(
+        _kb_messages(question, context, calculated),
+        temperature=temperature,
+        max_tokens=max_tokens,
+        scope="internal",
+        model=kb_model_name(),
+        meta=meta,
     )
 
 
@@ -744,5 +921,5 @@ def generate_report(base_report: str, prompt: str) -> str:
         TypeError,
         ValueError,
     ) as exc:
-        print(f"[llm] DeepSeek 调用失败，已退回确定性模板：{exc}")
+        print(f"[llm] 模型调用失败，已退回确定性模板：{exc}")
         return base_report

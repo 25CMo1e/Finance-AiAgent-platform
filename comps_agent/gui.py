@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from . import mdrender, tools
+from . import gov as gov_module, mdrender, tools
 from .agent_api import agent_chat_payload
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -72,7 +72,7 @@ IDLE_CONNECTION_TIMEOUT = 75.0
 
 # Bumped whenever the frontend/backend contract changes; shown in the UI so it
 # is obvious whether the running process is the current code.
-GUI_BUILD = "v15 · AI 平台 Demo"   # v15：ChatGPT 风格金融研究 Agent
+GUI_BUILD = "v22 · 数据治理台账与跨文件核对"
 
 
 def lan_ips() -> list[str]:
@@ -229,6 +229,8 @@ def _ocr_status() -> dict:
     return {
         "configured": bool(cfg["url"]),
         "url": cfg["url"],
+        "provider": cfg.get("provider", "windows"),
+        "model": cfg.get("model", ""),
         "token_set": bool(cfg["token"]),
         "dpi": cfg["dpi"],
         "max_pages": cfg["max_pages"],
@@ -343,8 +345,10 @@ def _kb_info() -> dict:
             "path": path,
             "kind": item.get("kind", ""),
             "project": item.get("project", ""),
+            "project_key": item.get("project_key", ""),
             "indexed_at": item.get("indexed_at", ""),
             "note": item.get("note", ""),
+            "tables": int(item.get("tables") or 0),
             # 只有落在某个分类 materials/ 里的文件才允许在页面上删除
             "deletable": deletable,
         })
@@ -356,6 +360,8 @@ def _kb_info() -> dict:
         "projects_dir": str(KB_PROJECTS_DIR),
         "documents": overview.get("documents", 0),
         "chunks": overview.get("chunks", 0),
+        "tables": overview.get("tables", 0),
+        "table_rows": overview.get("table_rows", 0),
         "by_kind": overview.get("by_kind", {}),
         "files": files,
         "vector": {
@@ -372,7 +378,9 @@ def _kb_info() -> dict:
         },
         "projects": projects,
         "embedding": {
+            "provider": "gateway" if embed_cfg.remote else "local",
             "model": embed_cfg.model,
+            "base_url": embed_cfg.base_url,
             "local_path": embed_cfg.local_path,
             "batch_size": embed_cfg.batch_size,
             "python": sys.version.split()[0],
@@ -384,6 +392,7 @@ def _kb_info() -> dict:
         "llm": {
             "available": bool(cfg["api_key"]),
             "model": cfg["model"],
+            "kb_model": cfg["kb_model"],
             "base_url": cfg["base_url"],
             "internal_egress_allowed": allowed,
             "internal_egress_reason": why,
@@ -391,6 +400,30 @@ def _kb_info() -> dict:
         },
         "build": GUI_BUILD,
     }
+
+
+def _kb_table_catalog(scope: str = "") -> dict:
+    """Read the local structured-table catalog; never parses source files."""
+
+    from . import kb
+
+    return kb.structured_table_catalog(KB_DIR, scope=scope)
+
+
+def _kb_table_preview(project: str, table_id: int, *,
+                      limit: int = 40, offset: int = 0) -> dict:
+    """Read a bounded table page from the local index."""
+
+    from . import kb
+
+    project = (project or "").strip()
+    if not project:
+        raise ValueError("请选择一个知识库分类")
+    if int(table_id) <= 0:
+        raise ValueError("表编号无效")
+    return kb.structured_table_preview(
+        KB_DIR, project=project, table_id=int(table_id),
+        limit=max(1, min(int(limit), 200)), offset=max(0, int(offset)))
 
 
 def _using_project_venv() -> bool:
@@ -472,6 +505,34 @@ def _kb_delete(payload: dict) -> dict:
     return {"error": f"文件不存在：{requested.as_posix()}"}
 
 
+def _kb_export_result(payload: dict) -> dict:
+    """导出问答结果为 Word / Markdown / 对比 CSV。"""
+
+    from . import kb_export
+
+    result = payload.get("result")
+    if not isinstance(result, dict):
+        raise ValueError("缺少要导出的回答内容。")
+    return kb_export.export_answer(result, str(payload.get("format") or "docx"))
+
+
+def _kb_archive_result(payload: dict) -> dict:
+    """把同一份 Word 报告直接写入知识库并更新索引。"""
+
+    from . import kb_export
+
+    result = payload.get("result")
+    if not isinstance(result, dict):
+        raise ValueError("缺少要入库的回答内容。")
+    result_scope = str(result.get("scope") or "").strip()
+    category = (str(payload.get("category") or "").strip()
+                or result_scope
+                or "未分类")
+    if category == "全部":
+        category = "未分类"
+    return kb_export.archive_answer(result, category, kb_root=KB_DIR)
+
+
 # ---- 文件脱敏：OCR / 版式还原 → 可编辑 Word --------------------------------
 
 _DESENS_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")
@@ -514,12 +575,14 @@ def _desens_convert(payload: dict) -> dict:
     return result
 
 
-def _kb_ask(payload: dict) -> dict:
+def _kb_request(payload: dict) -> tuple[dict, Optional[str]]:
+    """校验并转换 /api/kb/ask{,/stream} 的请求参数。"""
+
     from . import kb_qa
 
     question = str(payload.get("question") or "").strip()
     if not question:
-        return {"error": "请输入问题。"}
+        return {}, "请输入问题。"
     top_k = payload.get("top_k") or kb_qa.DEFAULT_TOP_K
     try:
         top_k = max(1, min(10, int(top_k)))
@@ -528,11 +591,46 @@ def _kb_ask(payload: dict) -> dict:
     retrieval = str(payload.get("retrieval") or "auto").strip().lower() or "auto"
     if retrieval not in ("auto", "hybrid", "bm25", "vector"):
         retrieval = "auto"
-    return kb_qa.ask(
-        question, kb_dir=KB_DIR, top_k=top_k,
-        scope=str(payload.get("scope") or "").strip(),
-        retrieval=retrieval,
-        use_llm=bool(payload.get("use_llm", True)),
+    return {
+        "question": question,
+        "kb_dir": KB_DIR,
+        "top_k": top_k,
+        "scope": str(payload.get("scope") or "").strip(),
+        "retrieval": retrieval,
+        "use_llm": bool(payload.get("use_llm", True)),
+    }, None
+
+
+def _kb_ask(payload: dict) -> dict:
+    from . import kb_qa
+
+    kwargs, error = _kb_request(payload)
+    if error:
+        return {"error": error}
+    return kb_qa.ask(**kwargs)
+
+
+def _gov_scan(payload: dict) -> dict:
+    """上传文件 → 文件台账、事实表和跨文件差异；整个过程只读源文件。"""
+
+    try:
+        files = _decode_uploads(payload.get("files"))
+        if not files:
+            return {"error": "请至少上传一个文件。"}
+        options = payload.get("options") or {}
+        if not isinstance(options, dict):
+            return {"error": "options 必须是对象。"}
+        return gov_module.scan(files, options=options)
+    except Exception as exc:  # noqa: BLE001 - 页面需要看到可操作的原因
+        return {"error": f"{type(exc).__name__}: {exc}"}
+
+
+def _gov_feedback(payload: dict) -> dict:
+    return gov_module.save_review(
+        str(payload.get("conflict_id") or ""),
+        str(payload.get("action") or ""),
+        chosen=str(payload.get("chosen") or ""),
+        note=str(payload.get("note") or ""),
     )
 
 
@@ -630,6 +728,68 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, payload, code: int = 200, extra: Optional[dict] = None) -> None:
         self._send(code, json.dumps(payload, ensure_ascii=False).encode("utf-8"),
                    "application/json; charset=utf-8", extra)
+
+    # -- SSE：知识库问答流式输出 -----------------------------------------
+    def _sse_open(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache, no-transform")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("Transfer-Encoding", "chunked")
+        for name, value in getattr(self, "new_cookies", {}).items():
+            self.send_header("Set-Cookie", f"{name}={value}; Path=/; HttpOnly; SameSite=Lax")
+        self.end_headers()
+        self._sse_closed = False
+
+    def _sse_send(self, event: str, data: dict) -> None:
+        if getattr(self, "_sse_closed", False):
+            return
+        raw = (
+            f"event: {event}\n"
+            f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
+        ).encode("utf-8")
+        chunk = f"{len(raw):X}\r\n".encode("ascii") + raw + b"\r\n"
+        try:
+            self.wfile.write(chunk)
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self._sse_closed = True
+
+    def _sse_finish(self) -> None:
+        if getattr(self, "_sse_closed", False):
+            return
+        try:
+            self.wfile.write(b"0\r\n\r\n")
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self._sse_closed = True
+
+    def _kb_ask_stream(self, payload: dict) -> None:
+        from . import kb_qa
+
+        kwargs, error = _kb_request(payload)
+        if error:
+            self._error(400, error)
+            return
+        self._sse_open()
+        self._sse_send("status", {"stage": "retrieval",
+                                  "message": "正在检索知识库并规划对比…"})
+
+        def on_stage(stage: str, data: dict) -> None:
+            message = "正在生成回答…" if stage == "generating" else stage
+            self._sse_send("status", {"stage": stage, "message": message, **data})
+
+        def on_delta(text: str) -> None:
+            self._sse_send("delta", {"text": text})
+
+        try:
+            result = kb_qa.ask(**kwargs, on_delta=on_delta, on_stage=on_stage)
+        except Exception as exc:  # noqa: BLE001 - 流已开始，错误只能作为事件返回
+            self._sse_send("error", {"error": f"{type(exc).__name__}: {exc}"})
+            self._sse_finish()
+            return
+        self._sse_send("done", result)
+        self._sse_finish()
 
     def _error(self, code: int, message: str, extra: Optional[dict] = None) -> None:
         self._json({"error": message}, code=code, extra=extra)
@@ -833,6 +993,26 @@ class Handler(BaseHTTPRequestHandler):
             self._json(_kb_info())
             return
 
+        if path == "/api/kb/tables":
+            try:
+                self._json(_kb_table_catalog(
+                    (query.get("scope") or [""])[0]))
+            except Exception as exc:  # noqa: BLE001 - 预览错误要回显原因
+                self._agent_error(exc)
+            return
+
+        if path == "/api/kb/table":
+            try:
+                table_id = int((query.get("id") or query.get("table_id") or ["0"])[0])
+                limit = int((query.get("limit") or ["40"])[0])
+                offset = int((query.get("offset") or ["0"])[0])
+                self._json(_kb_table_preview(
+                    (query.get("project") or [""])[0], table_id,
+                    limit=limit, offset=offset))
+            except Exception as exc:  # noqa: BLE001 - 预览错误要回显原因
+                self._agent_error(exc)
+            return
+
         if path == "/api/ocr/status":
             self._json(_ocr_status())
             return
@@ -964,6 +1144,23 @@ class Handler(BaseHTTPRequestHandler):
             self._json(result)
             return
 
+        # ---- 数据治理：文件台账 / 跨文件差异 / 人工确认 ---------------------
+        if path == "/api/gov/scan":
+            result = _gov_scan(payload)
+            if result.get("error"):
+                self._error(400, str(result["error"]))
+                return
+            self._json(result)
+            return
+
+        if path == "/api/gov/feedback":
+            result = _gov_feedback(payload)
+            if result.get("error"):
+                self._error(400, str(result["error"]))
+                return
+            self._json(result)
+            return
+
         # ---- 知识库：上传入库 / 删除 / 问答 / 重建向量 ----------------------
         if path == "/api/kb/upload":
             result = _kb_upload(payload)
@@ -990,6 +1187,42 @@ class Handler(BaseHTTPRequestHandler):
                 self._error(400, str(result["error"]))
                 return
             self._json(result)
+            return
+
+        if path == "/api/kb/ask/stream":
+            self._kb_ask_stream(payload)
+            return
+
+        if path == "/api/kb/export":
+            try:
+                exported = _kb_export_result(payload)
+            except ValueError as exc:
+                self._error(400, str(exc))
+                return
+            except Exception as exc:  # noqa: BLE001 - 导出失败要回显原因
+                self._error(500, f"{type(exc).__name__}: {exc}")
+                return
+            name = exported["filename"]
+            ascii_name = re.sub(r"[^0-9A-Za-z._-]+", "_", name) or "answer"
+            self._send(
+                200, exported["body"], exported["content_type"],
+                {"Content-Disposition": (
+                    f'attachment; filename="{ascii_name}"; '
+                    f"filename*=UTF-8''{quote(name)}"
+                )},
+            )
+            return
+
+        if path == "/api/kb/archive":
+            try:
+                archived = _kb_archive_result(payload)
+            except ValueError as exc:
+                self._error(400, str(exc))
+                return
+            except Exception as exc:  # noqa: BLE001 - 入库失败要回显原因
+                self._error(500, f"{type(exc).__name__}: {exc}")
+                return
+            self._json({**archived, "status": _kb_info()})
             return
 
         if path == "/api/kb/rebuild-vectors":

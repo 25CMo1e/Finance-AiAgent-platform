@@ -16,9 +16,9 @@ Markdown 报告和 SVG 图表；目标公司与可比组由需求解析得出，
 |---|---|---|
 | **工具注册表（skill 化）** | 每个能力声明 名称/说明/参数 schema/数据等级/读写，统一审计 | `tools.py`（`python -m comps_agent.tools` 可查） |
 | 目标公司材料解读 | 收集目标公司发来的文件（公司介绍 / 业务说明 / 财务摘要等），先由模型读出目标公司与材料中提到的同行业公司 | `documents.py` + `llm.interpret_documents` |
-| 扫描件 / 图片 OCR 兜底 | 本地抽不出可用文字时，把原始 PDF/图片交给内网 Windows 上的 PP-StructureV3 服务重试；知识库入库与同行比较的材料读取共用同一套 | `ocr.py` + `documents.py`（见 3.5） |
+| 扫描件 / 图片 OCR 兜底 | 本地抽不出可用文字时，把 PDF/图片交给内网 PaddleOCR-VL 网关（或 Windows PP-StructureV3）重试；知识库入库与同行比较的材料读取共用同一套 | `ocr.py` + `documents.py`（见 3.5） |
 | 需求解析 | 从一句话里抽出目标公司 / 可比组 / 赛道 / 关注指标（LLM + 规则兜底） | `plan.py` |
-| 金融研究 Agent | 模型自主选择工具、读取结果、继续追问，需要时生成报告 | `agent_runtime.py` + `agent_api.py` |
+| 金融研究 Agent | LangChain `create_agent` 自主选择工具、读取结果、继续追问，需要时生成报告 | `langchain_runtime.py` + `agent_runtime.py` + `agent_api.py` |
 | 金融数据采集 | A股、港美股、基金、债券、指数、宏观、公告新闻 | 同花顺 MCP + `mcp_finance.py` |
 | 口径对齐 | LTM 跨财年归一、GAAP/Non-GAAP 区分、剔除退市标的 | `data.py` / `report.py` |
 | 估值计算 | EV/Revenue、EV/GP、Rule of 40、增长调整倍数、中位数 | `metrics.py` |
@@ -26,18 +26,25 @@ Markdown 报告和 SVG 图表；目标公司与可比组由需求解析得出，
 | 可视化 | 倍数对比图、Rule of 40 拆解图、增长-估值气泡图 | `charts.py`（纯 SVG，零依赖） |
 | 报告撰写 | 结构化中文投行风格报告 + 来源与免责声明 | `report.py` |
 | 公司动态 / 行业数据 | 通过 MCP 公告、新闻和 EDB 工具按需查询 | `mcp_tools.py` + `report.py` |
-| 语言/推理（可选） | 结论摘要、分析性文字、综合判断的生成 | `llm.py`（有 `DEEPSEEK_API_KEY` 时启用） |
+| 语言/推理（可选） | 结论摘要、分析性文字、综合判断的生成 | `llm.py`（有 `DEEPSEEK_API_KEY` 时启用，默认服务器1 内网模型） |
 | 文档转可编辑 Word（版式还原 + 可选脱敏） | PDF / 图片 / Word → `.docx`：数字版 PDF 按逐行坐标还原版式（页边距 / 字号 / 居中标题 / 缩进 / 表格 / 图片），扫描件走 OCR 按结构还原；导出前可遮掉手机号 / 身份证 / 银行卡 / 邮箱 / 统一社会信用代码 / 金额与自定义关键词 | `page_layout.py` + `desens.py`（见 3.6） |
 | 交互界面 | 本地网页控制台：金融研究 Agent、知识库问答、OCR 对照、文件脱敏 | `gui.py` + `comps_agent/webui/index.html` |
 
 ## 二、架构
 
 ```
-prompt ──► Agent tool loop ──► 同花顺 MCP ──► 确定性计算 ──► charts(SVG) ──► report.md
-                                   │
-                                   ├── 浏览器 GUI（本地 http.server + 任务线程 + 内联 SVG）
-                                   └── 生产环境替换为行情/财报 API 适配器
+prompt ──► LangChain create_agent ──► 工具注册表 ──► 同花顺 MCP ──► 确定性计算
+                    │                                              │
+                    ├── middleware：调用上限 / 审计 / 固定报告终止    ├── charts(SVG)
+                    │                                              └── report.md
+                    ├── 浏览器 GUI（本地 http.server + 任务线程 + 内联 SVG）
+                    └── 生产环境替换为行情/财报 API 适配器
 ```
+
+Agent 的模型/工具循环由 `langchain.agents.create_agent` 驱动；平台代码通过
+`AgentMiddleware` 保留调用次数上限、工具审计、结果落盘和同行报告“一次返回固定报告即结束”
+的业务约束。确定性计算、图表和报告模板不经过模型，数字仍可由工具结果完整复核。
+旧的 `llm.chat_with_tools()` 仅作为兼容入口保留，Agent 不再调用它。
 
 - `agent.py`：编排入口（CLI）。
 - `comps_agent/documents.py`：目标公司材料的收集与解读（纯标准库解析 PDF / Word / Excel / PPT / 文本，交给模型抽取结构化信息）。
@@ -46,12 +53,13 @@ prompt ──► Agent tool loop ──► 同花顺 MCP ──► 确定性计�
 - `comps_agent/mcp_client.py` / `mcp_tools.py`：连接官方 iFinD Skill，并把工具注册进统一审计层。
 - `comps_agent/mcp_finance.py`：MCP 公司资料、财务、行情、行业与汇率的标准化。
 - `comps_agent/finance_math.py`：TTM、市值、EV 和估值倍数计算。
-- `comps_agent/agent_runtime.py`：有调用上限的模型工具调用循环。
+- `comps_agent/agent_runtime.py`：LangChain Agent 的会话编排层（历史消息、系统路由、结果回写）。
+- `comps_agent/langchain_runtime.py`：LangChain 模型/工具适配器与 middleware（调用上限、审计、固定报告终止）。
 - `comps_agent/agent_api.py` / `agent_session.py`：会话、后台任务与产物持久化。
 - `comps_agent/metrics.py`：纯函数估值计算，结果可审计。
 - `comps_agent/charts.py`：零依赖 SVG 图表。
 - `comps_agent/report.py`：确定性报告生成。
-- `comps_agent/llm.py`：可选 DeepSeek 叙事层（OpenAI 兼容接口，标准库 `urllib`，无硬依赖）。
+- `comps_agent/llm.py`：叙事/抽取层（OpenAI 兼容接口，默认接入服务器1 内网 LLM，保留标准库 `urllib` 实现）。
 - `comps_agent/gui.py`：本地网页 GUI（标准库 `http.server`，后台线程跑任务，`/api/*` 接口）。
 - `comps_agent/webui/index.html`：单文件前端（内联 CSS/JS，无 CDN）。
 - `comps_agent/mdrender.py`：极简 Markdown→HTML 渲染器（GUI 用，零依赖）。
@@ -62,7 +70,15 @@ prompt ──► Agent tool loop ──► 同花顺 MCP ──► 确定性计�
 > 目标公司完全由你的输入决定——不会出现「问 A 公司、答 B 公司」的情况；无法覆盖的字段会
 > 在报告里标成 n/a 并注明原因，而不是悄悄换一份现成报告。
 
-零第三方依赖，Python 3.9+ 即可：
+Agent 运行时依赖 LangChain（Python 3.10+）；确定性计算、文档解析和网页服务仍只依赖标准库。
+首次部署先安装依赖：
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+```
+
+已有 `.venv` 时只需确认其中包含 `langchain`、`langchain-openai` 和 `langgraph`。
 
 ### 3.1 图形界面（推荐）
 
@@ -120,15 +136,15 @@ macOS 直接双击 **`启动网页版.command`**，Windows 双击 **`start-web-w
 
 **换一台电脑部署（比如换成自己的笔记本）**需要带上：
 
-1. **整个项目文件夹**，包括 `.env`（里面是 DeepSeek key，别外传；多人共享使用建议单独申请一个 key）；
-2. 该机器上有 **Python 3.9+**（Windows 安装时记得勾选 *Add python.exe to PATH*）；
+1. **整个项目文件夹**，包括 `.env`（里面是服务器1 内网模型 Key，别外传；多人共享使用建议单独申请一个内网 Key）；
+2. 该机器上有 **Python 3.10+**（Agent 运行时依赖 LangChain；Windows 安装时记得勾选 *Add python.exe to PATH*）；
 3. 同花顺 `ifind-finance-data` Skill 和 Node.js；MCP 密钥保存在该 Skill 自己的配置文件中；
 4. 不需要拷 `.cache/` 和 `output/`，程序会自动生成。
 
 长期挂在办公室机器上：
 
 ```bash
-nohup python gui.py --lan --token 你的口令 > /tmp/comps-gui.log 2>&1 &
+nohup .venv/bin/python gui.py --lan --token 你的口令 > /tmp/comps-gui.log 2>&1 &
 caffeinate -i &     # macOS：防止跑任务时机器休眠（可选）
 ```
 
@@ -160,22 +176,35 @@ python agent.py "帮我做 XX 公司的同行分析" --files 公司介绍.pdf �
 > （或 `PyPDF2` / `pdfminer`）优先用它们，否则走内置兜底解析（扫描版 / 图片型 PDF 取不到文字，
 > 报告里会标注「未读取」并提示换文字版）。旧版 `.doc/.xls/.ppt` 会优先尝试 LibreOffice /
 > macOS `textutil` 转换；没有转换器时退回 OLE 文本兼容解析，可能不完整。
-> 没配 `DEEPSEEK_API_KEY` 时，材料只做原文摘录、不做结构化抽取。
+> 没配服务器1 模型 Key（`DEEPSEEK_API_KEY`）时，材料只做原文摘录、不做结构化抽取。
 
-可选启用 DeepSeek 生成「结论摘要 / 分析性文字 / 综合判断」（数字与表格仍由代码计算）：
+可选启用模型生成「结论摘要 / 分析性文字 / 综合判断」（数字与表格仍由代码计算）。
+默认接入服务器1 的内网模型网关；LLM、Embedding、OCR 共用同一个 Key。变量名沿用
+`DEEPSEEK_*`，仅为兼容已有代码：
 
 ```bash
-export DEEPSEEK_API_KEY=sk-xxxx
+export DEEPSEEK_API_KEY=<服务器1 APIKey>
+export DEEPSEEK_BASE_URL=http://10.128.67.9:30031/v1
+export DEEPSEEK_MODEL=Qwen3.8-Flash-Next-bQzB
 python agent.py "..." --llm
 ```
 
 可选环境变量：
 
-| 变量 | 说明 | 默认值 |
+| 变量 | 说明 | 本部署值 |
 |---|---|---|
-| `DEEPSEEK_API_KEY` | 必填 | — |
-| `DEEPSEEK_BASE_URL` | OpenAI 兼容接口地址 | `https://api.deepseek.com` |
-| `DEEPSEEK_MODEL` | 模型名（`deepseek-flash` = DeepSeek-V4.1-Flash，`deepseek-v4-pro` = V4-Pro） | `deepseek-flash` |
+| `DEEPSEEK_API_KEY` | 服务器1 内网模型 API Key | — |
+| `DEEPSEEK_BASE_URL` | OpenAI 兼容接口地址 | `http://10.128.67.9:30031/v1` |
+| `DEEPSEEK_MODEL` | 对话模型名 | `Qwen3.8-Flash-Next-bQzB` |
+| `KB_LLM_MODEL` | 知识库问答专用模型；需输出正文，推理型模型可能耗尽额度导致正文为空 | `Qwen3.8-Flash-Next-bQzB` |
+
+服务器1 当前使用的三类模型：
+
+| 能力 | 模型 | 配置变量 |
+|---|---|---|
+| LLM / 知识库问答 | `Qwen3.8-Flash-Next-bQzB` | `DEEPSEEK_MODEL` / `KB_LLM_MODEL` |
+| 向量化 | `Qwen3-Embedding-8B-o9w2` | `KB_EMBEDDING_MODEL` |
+| OCR | `PaddleOCR-VL-15-wZUI` | `COMPS_OCR_MODEL` |
 
 > `--llm` 只是把「确定性底稿」交给模型重写分析性/总结性文字；所有表格、倍数、百分比、
 > 情景表、图与免责声明都会要求模型逐字保留，避免数字漂移。未配置 key 时 `--llm` 会自动
@@ -183,17 +212,21 @@ python agent.py "..." --llm
 
 ### 3.4 本地知识库（BM25 + 向量混合检索）
 
-知识库工具把内部资料按项目分类索引到本地 SQLite（`kb/projects/<分类>/index.db`），检索走「关键词（FTS5 + BM25）+
-本地向量（sentence-transformers）」两路召回，再用 RRF（倒数排名融合）合并。**向量在本机
-计算，文档正文、查询、向量都不出网**。
+知识库工具把内部资料按项目分类索引到本地 SQLite（`kb/projects/<分类>/index.db`），检索走
+「关键词（FTS5 + BM25）+ 向量」两路召回，再用 RRF（倒数排名融合）合并。向量默认调用服务器1
+的内网网关 `Qwen3-Embedding-8B-o9w2`；把 `KB_EMBEDDING_BASE_URL` 留空则回退到本地
+`sentence-transformers` 模型。两种模式都只连配置好的地址，不会顺带访问公网。
 
 ```bash
 # 1) 项目自己的虚拟环境（Python 3.12；不要装进系统 Python / bundled runtime）
 uv venv --python /Users/cole/.local/bin/python3.12 .venv
-uv pip install --python .venv/bin/python numpy torch sentence-transformers huggingface_hub pypdf pdfminer.six
+uv pip install --python .venv/bin/python -r requirements.txt numpy pypdf pdfminer.six
 
-# 2) 一次性下载公开模型权重（唯一需要联网的步骤，约 92MB）
-.venv/bin/python -m comps_agent.embedding download
+# 2) 内网网关模式：只需在 .env 配好
+#    KB_EMBEDDING_BASE_URL / KB_EMBEDDING_API_KEY / KB_EMBEDDING_MODEL
+#    本地模式才需要下面两步（torch + 下载公开权重，约 92MB）
+# uv pip install --python .venv/bin/python torch sentence-transformers huggingface_hub
+# .venv/bin/python -m comps_agent.embedding download
 
 # 3) 入库 + 检索（也可直接调用 agent 工具 kb_index / kb_search）
 .venv/bin/python -m comps_agent.kb --index ./我的资料 --category 投后 --status
@@ -203,9 +236,14 @@ uv pip install --python .venv/bin/python numpy torch sentence-transformers huggi
 .venv/bin/python -c "from comps_agent import kb; print(kb.search_scope('回款变慢', top_k=3))"
 ```
 
-模型文件默认在 `models/bge-small-zh-v1.5/`（`BAAI/bge-small-zh-v1.5`，512 维，约 92MB）。
-加载时强制 `local_files_only` + `HF_HUB_OFFLINE=1` + 关闭 `trust_remote_code`，因此**推理阶段
-完全离线**；模型缺失时 `kb_search` 会返回可读提示而不是伪造结果。
+本地模式模型文件默认在 `models/bge-small-zh-v1.5/`（512 维，约 92MB），加载时强制
+`local_files_only` + `HF_HUB_OFFLINE=1`。网关模式在 `status()` 里显示 `provider=gateway`、
+`base_url` 和实际向量维度（Qwen3-Embedding-8B 为 4096）；网关不可达时 `kb_search` 会明确
+降级到 BM25/报错，而不是伪造结果。
+
+**换向量模型后必须重建一次**：`model_key` 变了，旧向量不会被混用。
+`.venv/bin/python -m comps_agent.kb --rebuild-vectors --force`（或在页面/工具里执行
+`kb_vector rebuild`）。
 
 工具（均标记 `internal`，调用写审计 `output/tool_calls.jsonl`，含调用者、检索模式、命中文件）：
 
@@ -215,10 +253,48 @@ uv pip install --python .venv/bin/python numpy torch sentence-transformers huggi
 | `kb_search` | 统一检索入口：`retrieval=auto/hybrid/bm25/vector`；`category` 留空 = 全局搜索所有分类，支持 `kind` 过滤 |
 | `kb_vector` | 向量索引 `status` / `rebuild`（只动向量，不动原文与关键词索引） |
 
-**Excel / CSV 结构化查询**：入库时除文本块外，还会把每个工作表保存为表头、
-类型化单元格和行级记录（原始值 + Excel 展示值）。行业、年份、项目名称、金额范围、
-空值、列表和计数等问题会优先生成受校验的查询计划，由 SQLite 参数化执行并返回完整数量；
+**Excel / CSV / Word 结构化查询**：入库时除文本块外，还会把每个工作表或原生 Word
+表格保存为表头、类型化单元格和行级记录（原始值 + 展示值）。Word 表格直接读取
+OOXML 的 `w:tbl → w:tr → w:tc`，不经过 OCR。行业、年份、项目名称、金额范围、空值、
+列表和计数等问题会优先生成受校验的查询计划，由 SQLite 参数化执行并返回完整数量；
 结果响应中的 `query_mode="structured"` 表示没有使用 Top-K 或模型自行计数。
+
+**报表结构预览**：知识库状态区新增「查看报表结构」，直接读取本地 `index.db` 中的
+`table_sources / table_columns / table_records`，按分类、期间和报表类型列出行列数与完整表头，
+点开即可看到按原表顺序保存的全部行。资产负债表的左右并排栏位会显示为「第1栏 / 第2栏」，
+不再暴露内部的 `项目_2` 列名。预览接口 `/api/kb/tables`、`/api/kb/table?id=...`
+只读本地结构化索引，不重新解析文件、不调用 OCR，也不会补算向量。
+
+**跨期报表比较**：表格块会保留真实工作表名、报表类型和期间（如
+`报表日期=2025-06-30`）。问题点名多个期间时，问答会整表取回对应期间，而不是依赖 Top-K
+碰运气；单点事实只取点名的期间和报表类型，再按固定字符预算装配上下文。`24年 / 25年`
+会归一化为四位年份；只写“2024年”时优先解析到该年的年末报表，避免误取 6 月中期数。
+单期科目事实直接保留“本期 / 本年累计 / 期末 / 期初”等全部金额口径。实现细节见
+[KB_DESIGN.md](./KB_DESIGN.md) 9.9。
+
+知识库回答默认整理为「结论 / 关键分析 / 关注点」。跨期报表问题还会追加程序计算的
+科目对比表、变化额和变化率，并为可比报表生成柱状图；期间累计指标会明确提示口径
+不可直接同比。实现细节见 [KB_DESIGN.md](./KB_DESIGN.md) 9.10。
+
+跨期对比不维护固定科目白名单：优先按规范化科目标签对齐，`合计 / 总计` 做通用归一化；
+不用会随报表版本变化的「行次」作为跨期主键。默认表只展示问题点名科目，没有点名时才按
+实际变化额选择，并保留一个默认折叠的「展开全部可比科目」。完整科目表只用于页面展开，
+不进入模型上下文，避免上下文膨胀和模型重新计算。
+
+网页版问答走 `/api/kb/ask/stream` 的 SSE 流式输出：先返回检索状态，再逐段显示模型正文，
+最后用完整结果替换为带 Markdown、对比表、图表和可点击引用的版本。模型只返回推理内容、
+正文为空时不会再显示成“没有结论 + 上百条引用”：问答会明确报错原因，并且只列前 5 条
+关键原文，完整召回仍保留在默认折叠的「引文来源」中。
+
+每条回答下方可以直接导出或归档：
+
+- **Word 报告**：问题、完整回答、全部期间对比表、柱状图和已引用来源，由
+  `POST /api/kb/export` 生成 `.docx`；
+- **Markdown / 对比 CSV**：Markdown 保留可编辑正文和表格；CSV 包含每期原值、相邻期
+  变化额与变化率，可直接用 Excel 打开；
+- **存入知识库**：把同一份 Word 报告直接写入当前回答所属分类，并立即建立索引
+  （`POST /api/kb/archive`）。报告首部标注“由知识库问答生成”，避免后续检索时误当成原始底稿。
+
 规则无法规划时可设置 `KB_TABLE_LLM_PLANNER=1` 允许模型生成受字段/操作符白名单校验的
 JSON 计划；模型不直接生成或执行 SQL。非结构化问题继续走 BM25 + 向量混合检索。
 
@@ -276,7 +352,7 @@ RSS ≈550MB、`index.db` 220KB。语料小，召回差异体现在 MRR 上（�
 
 | 区域 | 功能 |
 |---|---|
-| 知识库状态 | 分类数 / 文档数 / 文本块数（每个分类各自计数）、向量就绪与覆盖率、模型与本地路径；`刷新` / `重建向量索引` / `强制全量重建` |
+| 知识库状态 | 分类数 / 文档数 / 文本块数 / 结构化表数与行数、向量就绪与覆盖率、模型与本地路径；`刷新` / `重建向量索引` / `强制全量重建`；`查看报表结构` 可直接核对表头与全部行 |
 | 上传文件进知识库 | 拖拽文件或**整个文件夹**（也可点「选择文件夹」），会递归读取所有子文件夹。常见文档（PDF / Word / Excel / PPT / 图片 / 文本 / Markdown / CSV / HTML / RTF / ODF / EPUB / OFD / 邮件）都会尝试解析；压缩包（zip/tar/gz/7z/rar）自动安全展开，旧版 Office（.doc/.xls/.ppt/.wps/.et/.dps）优先用 LibreOffice 或 textutil 转换。文件夹名自动填入「项目分类」，树形目录结构保留在 `materials/` 下，不同子目录的同名文件不会互相覆盖；同一相对路径再次上传视为更新，大批量文件夹会自动分批提交 |
 | 已入库文件 | 按相对路径列出每个文件及所属分类；网页上传的文件右侧有 `×` 可删除（只删该分类的索引，原内容立刻检索不到） |
 | 右侧问答框 | 一整块固定的长问答框（高度贴合视口，问答按时间往下累积，内容在框内滚动向下查看，输入区固定贴在框底）。输入问题（⌘/Ctrl + Enter 发送）→ 服务器先用 BM25 + 向量检索，再把命中的片段交给模型组织回答，逐条标注 `[1][2]` 引用；引用列表默认只显示「编号 + 来源文件 + 章节」和是否被引用的标记，点文件名展开下拉框才显示该片段的完整原文、关键词排名 / 向量排名 / 融合分（点正文里的 `[n]` 也会直接展开对应条目） |
@@ -284,7 +360,7 @@ RSS ≈550MB、`index.db` 220KB。语料小，召回差异体现在 MRR 上（�
 问答区的几个开关与提示：
 
 - **用模型生成结论**：勾上 = 模型基于检索结果写结论；不勾 = 只返回检索到的原文片段（不生成结论）。
-  没配 `DEEPSEEK_API_KEY` 时会自动退化成「只给原文片段」。
+  没配服务器1 模型 Key（`DEEPSEEK_API_KEY`）时会自动退化成「只给原文片段」。
 - **知识库 / 检索模式 / 条数**：下拉框第一项固定是「全局搜索（所有知识库）」，忘了文件放哪个分类时直接用它；
   选具体分类则只在该分类的库里检索，召回范围更小、更快，也不会串到别的项目资料。
   检索方式和命令行一致（`自动 / 混合 / 仅关键词 / 仅向量`）。
@@ -296,35 +372,49 @@ RSS ≈550MB、`index.db` 220KB。语料小，召回差异体现在 MRR 上（�
   设置 `KB_BLOCK_INTERNAL_EGRESS=1` 后，问答只返回原文片段、不把正文发出去（页面会显示拦截原因）。
 - **回答卡片底部**会写清本次实际用了哪种检索模式（混合 / 仅关键词 / 仅向量）、命中块数、向量覆盖率，
   以及「模型结论」还是「未用模型：仅原文片段」——不会假装用了模型。
+- **横线是零值，空白才是缺失**：金额/余额栏中的 `-`、`—`、`–` 按 `0.00` 处理；
+  空白、`/`、`N/A`、`不适用` 显示为「缺失（非0）」，不计算变化额/变化率，也不进入图表。
+- **报表问题不依赖 Top-K 碰运气**：显式点名报表、给出期间，或提出比较/分析类问题时，
+  系统按资料自身的报表类型和日期整表扫描；没有日期就覆盖全部已入库财务报表期间。
+  查询侧不靠「货币资金 / 净利润 / 偿债能力」等词表猜报表类型，因此换一种问法不会失效。
 
 ### 3.5 扫描件 / 图片：内网 OCR 兜底
 
 本地解析拿不下的时候（扫描件没有文字层、PDF 子集字体抽出乱码、只有水印的电子签章件），
-可以把**原始字节**交给一台 Windows 机器上跑的 PP-StructureV3 服务再做一次 OCR。
+可以把**原始字节**交给内网 OCR 服务再做一次。默认后端是服务器1 的 PaddleOCR-VL 网关
+（OpenAI 兼容 `/v1/chat/completions`，图片 base64 输入）；也保留 Windows PP-StructureV3
+任务服务作为备选。
 两条链路共用这一套，不需要分别配置：
 
 - **知识库入库**（`kb_index`）：扫描件 PDF 在入库前会走 OCR，结果同样过一遍可读性体检；
 - **同行比较的目标公司材料**（`read_document`）：PDF 和**图片**（png/jpg/tif/bmp/webp）
   都能读，OCR 来源与耗时写进报告「目标公司提供材料解读」表的**备注列**
-  （`OCR 兜底（pp-structure-v3，N 页，…）`）。
+  （`OCR 兜底（paddleocr-vl:PaddleOCR-VL-15-wZUI，N 页，…）`）。
 
 **触发条件是"本地失手"，不是"所有文件都发"**：本地能正常抽出可用文字的文件绝不会调用
 远程服务，不会白白占用那台机器的 GPU。OCR 回来的文本还要过同一道质量闸，不合格就退回
 "解析失败"，不会把半成品塞进索引或喂给模型。
 
-Windows 侧的安装、引擎选型（GPU / CPU 兜底）、显存要求与自检脚本见
+网关模式先用 PyMuPDF 把 PDF 逐页渲染成 PNG，再逐页调用 PaddleOCR-VL；图片则直接
+base64 发送。Windows 侧 PP-StructureV3 的安装、引擎选型与自检脚本见
 [`windows_ocr/README.md`](./windows_ocr/README.md)。Mac 侧只按下面几项配 `.env`：
 
 ```bash
 # 不配 COMPS_OCR_URL 就完全关闭，行为与没有它时完全一致
-COMPS_OCR_URL=http://ocr-win:8766     # Tailscale MagicDNS 名或 100.x 地址
-COMPS_OCR_TOKEN=                      # 与服务端启动时的口令保持一致
+COMPS_OCR_PROVIDER=gateway            # gateway = PaddleOCR-VL；windows = PP-StructureV3
+COMPS_OCR_URL=http://10.128.67.9:30031/v1
+COMPS_OCR_TOKEN=<服务器1 APIKey>      # Authorization: Bearer <Key>
+COMPS_OCR_MODEL=PaddleOCR-VL-15-wZUI
+COMPS_OCR_MAX_TOKENS=8192             # 单页输出上限
 COMPS_OCR_DPI=200                     # 扫描件渲染 DPI，6GB 显存下 200 就够，别往上加
 COMPS_OCR_MAX_PAGES=0                 # 0 = 单文件不限页；正数仍可主动限流
 COMPS_OCR_TIMEOUT=0                   # 0 = 不限总时长；正数需自行覆盖最长文档
 COMPS_OCR_CACHE=                      # 默认 <仓库>/.cache/ocr
 COMPS_OCR_ALLOW_PUBLIC=0              # 1 = 允许发往公网端点（默认只允许内网 / 组网地址）
 ```
+
+PDF 渲染依赖：`uv pip install --python .venv/bin/python 'pymupdf>=1.24'`。没装时图片仍可
+识别，PDF 会返回「gateway OCR 需要 PyMuPDF」而不是静默失败。
 
 几个容易踩的点：
 

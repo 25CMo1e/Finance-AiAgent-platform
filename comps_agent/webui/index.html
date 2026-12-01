@@ -3,78 +3,98 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AI 平台 Demo · 分析工作台</title>
+<title>研究工作台</title>
 <style>
   :root{
-    --bg:#f5f6f8; --panel:#ffffff; --ink:#16181d; --muted:#6b7280; --line:#e3e6ea;
-    --accent:#2f4fd8; --accent-soft:#eef1fe; --ok:#0f8a5f; --warn:#b45309; --err:#b91c1c;
-    --code:#f3f4f6; --radius:12px;
-    --shadow:0 1px 2px rgba(16,24,40,.05), 0 8px 24px -12px rgba(16,24,40,.18);
+    --bg:#fafafa; --panel:#ffffff; --surface:#fafafa; --nav:#f6f6f7;
+    --ink:#1d1e20; --muted:#74767c; --line:#e7e7ea;
+    --accent:#5b63c9; --accent-soft:#eff0fb; --ok:#198754; --warn:#a15c00; --err:#b42318;
+    --code:#f5f5f6; --nav-active:#ececef; --primary:#1f2023; --primary-ink:#ffffff;
+    --radius:10px; --shadow:none;
   }
   @media (prefers-color-scheme: dark){
     :root{
-      --bg:#0f1116; --panel:#171a21; --ink:#e9ecf1; --muted:#9aa3b2; --line:#2a2f3a;
-      --accent:#7f9bff; --accent-soft:#1d2333; --ok:#3ddc97; --warn:#f0b357; --err:#ff7b72;
-      --code:#11141a; --shadow:0 1px 2px rgba(0,0,0,.4);
+      --bg:#0f0f11; --panel:#151517; --surface:#0f0f11; --nav:#141416;
+      --ink:#ececef; --muted:#9b9ca3; --line:#29292e;
+      --accent:#9aa2ff; --accent-soft:#202136; --ok:#54d68f; --warn:#e4aa58; --err:#ff8177;
+      --code:#1c1c1f; --nav-active:#232327; --primary:#ececef; --primary-ink:#161618;
+      --shadow:none;
     }
   }
   *{box-sizing:border-box}
   html,body{margin:0;padding:0;height:100%}
   body{
-    background:var(--bg); color:var(--ink); font-size:14px; line-height:1.55;
+    background:var(--bg); color:var(--ink); font-size:13.5px; line-height:1.55;
     font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
-    -webkit-font-smoothing:antialiased;
+    -webkit-font-smoothing:antialiased; overflow:hidden;
   }
   a{color:var(--accent)}
+  .app-frame{display:flex;height:100dvh;min-height:0}
+  .app-nav{
+    display:flex;flex-direction:column;min-width:0;flex:0 0 208px;width:208px;
+    height:100dvh;overflow:hidden;background:var(--nav);border-right:1px solid var(--line);
+    transition:width .2s ease,flex-basis .2s ease,border-color .2s ease;
+  }
+  @media (min-width:901px){
+    .app-nav.collapsed{width:0;flex-basis:0;border-right-color:transparent}
+  }
+  .app-nav-brand{display:flex;align-items:center;gap:10px;padding:14px 14px 22px;min-width:208px}
+  .app-nav-brand strong{display:block;font-size:13.5px;font-weight:600;letter-spacing:-.1px}
+  .app-nav-scrim{display:none}
+  .app-main{display:flex;flex-direction:column;flex:1 1 auto;min-width:0;min-height:0;background:var(--panel)}
+  .app-views{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;background:var(--surface)}
   header.topbar{
-    display:flex; align-items:center; gap:16px; padding:14px 22px; background:var(--panel);
-    border-bottom:1px solid var(--line); position:sticky; top:0; z-index:20;
+    display:flex; align-items:center; gap:10px; min-height:52px; padding:0 16px;
+    background:var(--panel); border-bottom:1px solid var(--line); flex:0 0 auto; z-index:20;
   }
-  .brand{display:flex; align-items:center; gap:12px; min-width:0}
+  .topbar-title{min-width:0;flex:1 1 auto}
+  .topbar-title h1{font-size:13.5px;margin:0;font-weight:600;letter-spacing:-.05px;line-height:1.35}
+  .nav-toggle{
+    width:30px;height:30px;flex:0 0 auto;justify-content:center;padding:0;border:0;
+    background:transparent;color:var(--muted);border-radius:7px
+  }
+  .nav-toggle:hover:not(:disabled){background:var(--code);color:var(--ink);border-color:transparent}
+  .nav-toggle svg{width:18px;height:18px;display:block}
   .logo{
-    width:34px;height:34px;border-radius:9px;background:linear-gradient(140deg,var(--accent),#7c3aed);
-    color:#fff;display:grid;place-items:center;font-weight:700;font-size:16px;flex:0 0 auto;
+    width:30px;height:30px;border-radius:8px;background:var(--primary);
+    color:var(--primary-ink);display:grid;place-items:center;font-weight:650;font-size:13px;flex:0 0 auto;
   }
-  .brand h1{font-size:15px;margin:0;font-weight:650;letter-spacing:.2px}
-  .brand p{margin:0;font-size:12px;color:var(--muted)}
-  .badges{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
-  .badge{
-    font-size:12px;padding:3px 9px;border-radius:999px;border:1px solid var(--line);
-    color:var(--muted);background:var(--panel); white-space:nowrap;
-  }
-  .badge.on{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 35%,transparent)}
-  .badge.off{color:var(--muted)}
+  .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
+    clip:rect(0,0,0,0);white-space:nowrap;border:0}
 
   main{
-    display:block; padding:18px 22px 40px;
-    max-width:1680px; margin:0 auto;
+    display:block; padding:16px 20px 36px;
+    max-width:1600px; margin:0 auto;
   }
 
   .panel{
     background:var(--panel); border:1px solid var(--line); border-radius:var(--radius);
-    box-shadow:var(--shadow); padding:16px;
+    box-shadow:var(--shadow); padding:14px;
   }
-  .panel h2{font-size:13px;margin:0 0 10px;font-weight:650;letter-spacing:.3px;color:var(--muted);text-transform:none}
+  .panel h2{font-size:13px;margin:0 0 10px;font-weight:600;letter-spacing:-.05px;color:var(--ink);text-transform:none}
+  .panel-head{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+  .panel-head h2{margin:0}
+  .panel-head > button{margin-left:auto;border:0;background:transparent;color:var(--muted);
+    padding:3px 5px;font-size:11.5px;font-weight:500}
+  .panel-head > button:hover:not(:disabled){background:transparent;border-color:transparent;color:var(--ink)}
+  .panel-head .muted{margin-left:auto;font-size:11.5px}
   textarea{
     width:100%; min-height:132px; resize:vertical; padding:11px 12px; font:inherit; line-height:1.6;
     color:var(--ink); background:var(--panel); border:1px solid var(--line); border-radius:10px; outline:none;
   }
   textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
   textarea::placeholder{color:var(--muted);opacity:.8}
-  .mat-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:8px}
-  .mat-head > span:first-child{font-weight:550}
-  .mat-head .muted{font-size:11.5px;text-align:right}
   .dropzone{
     display:flex;flex-direction:column;gap:2px;align-items:center;justify-content:center;
-    border:1.5px dashed var(--line);border-radius:10px;padding:14px 12px;text-align:center;cursor:pointer;
-    background:color-mix(in srgb,var(--code) 40%,transparent)
+    border:1px dashed color-mix(in srgb,var(--line) 80%,var(--muted));border-radius:9px;
+    padding:18px 12px;text-align:center;cursor:pointer;background:transparent
   }
   .dropzone:hover,.dropzone.over{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
   .dropzone input{display:none}
   .dz-title{font-size:12.5px;font-weight:600}
-  .dz-sub{font-size:11px;color:var(--muted)}
-  .kb-folder-row{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:11.5px;color:var(--muted)}
-  .kb-folder-row button{padding:5px 10px;font-size:12px}
+  .kb-folder-row{display:flex;justify-content:center;margin-top:8px}
+  .kb-folder-row button{padding:5px 9px;font-size:11.5px;border-color:transparent;background:transparent;color:var(--muted)}
+  .kb-folder-row button:hover:not(:disabled){background:var(--code);color:var(--ink);border-color:transparent}
   .mat-list{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:5px}
   .mat-list li{display:flex;align-items:center;gap:8px;font-size:12px;border:1px solid var(--line);
     border-radius:8px;padding:5px 9px}
@@ -85,15 +105,18 @@
 
   .actions{display:flex;gap:8px;margin-top:14px}
   button{
-    font:inherit;font-weight:600;border-radius:9px;border:1px solid var(--line);background:var(--panel);
-    color:var(--ink);padding:9px 14px;cursor:pointer;display:inline-flex;align-items:center;gap:7px;
+    font:inherit;font-weight:550;border-radius:8px;border:1px solid var(--line);background:var(--panel);
+    color:var(--ink);padding:8px 13px;cursor:pointer;display:inline-flex;align-items:center;gap:7px;
   }
-  button:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
+  button:hover:not(:disabled){border-color:color-mix(in srgb,var(--line) 70%,var(--muted));background:var(--code)}
+  button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{
+    outline:2px solid color-mix(in srgb,var(--accent) 65%,transparent);outline-offset:2px
+  }
   button:disabled{opacity:.5;cursor:not-allowed}
   button.primary{
-    background:var(--accent);border-color:var(--accent);color:#fff;flex:1;justify-content:center;
+    background:var(--primary);border-color:var(--primary);color:var(--primary-ink);flex:1;justify-content:center;
   }
-  button.primary:hover:not(:disabled){filter:brightness(1.07);color:#fff}
+  button.primary:hover:not(:disabled){background:var(--primary);border-color:var(--primary);color:var(--primary-ink);opacity:.86}
   .spinner{
     width:13px;height:13px;border-radius:50%;border:2px solid rgba(255,255,255,.45);
     border-top-color:#fff;animation:spin .7s linear infinite
@@ -116,26 +139,59 @@
     font-family:ui-monospace,Menlo,monospace;font-size:12.5px
   }
 
-  /* ---- 顶层模块切换 ---- */
-  .tabs{display:flex;gap:4px;background:color-mix(in srgb,var(--code) 55%,transparent);
-        padding:3px;border-radius:10px;border:1px solid var(--line);flex:0 0 auto}
+  /* ---- 左侧模块切换 ---- */
+  .tabs{display:flex;flex-direction:column;gap:2px;padding:0 8px;min-width:208px}
   .tabs button{
-    border:0;background:transparent;color:var(--muted);font-weight:600;font-size:12.5px;
-    padding:6px 14px;border-radius:8px
+    width:100%;justify-content:flex-start;gap:9px;border:1px solid transparent;
+    background:transparent;color:var(--muted);font-weight:500;font-size:12.5px;
+    padding:8px 9px;border-radius:7px;text-align:left
   }
-  .tabs button:hover:not(.active){color:var(--accent);border-color:transparent}
-  .tabs button.active{background:var(--panel);color:var(--ink);box-shadow:var(--shadow)}
+  .tabs button:hover:not(.active){color:var(--ink);background:var(--nav-active);border-color:transparent}
+  .tabs button.active{
+    background:var(--nav-active);color:var(--ink);border-color:transparent;box-shadow:none
+  }
+  .nav-icon{width:17px;height:17px;display:grid;place-items:center;flex:0 0 auto;opacity:.8}
+  .nav-icon svg{width:17px;height:17px;display:block}
+  .tabs button.active .nav-icon{opacity:1}
+
+  .utility{margin-top:11px;padding-top:9px;border-top:1px solid var(--line)}
+  .utility>summary{display:flex;align-items:center;gap:6px;cursor:pointer;color:var(--muted);
+    font-size:11.5px;font-weight:500;list-style:none;min-height:20px}
+  .utility>summary::-webkit-details-marker{display:none}
+  .utility>summary::after{content:"⌄";margin-left:auto;transition:transform .15s ease}
+  .utility[open]>summary{margin-bottom:9px}
+  .utility[open]>summary::after{transform:rotate(180deg)}
+  .status-line{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted)}
+  .status-dot{width:7px;height:7px;border-radius:50%;background:var(--muted);flex:0 0 auto}
+  .status-dot.ok{background:var(--ok)}
+  .status-dot.warn{background:var(--warn)}
+  .status-dot.err{background:var(--err)}
+  .detail-list{display:flex;flex-direction:column;gap:5px;font-size:11.5px;line-height:1.55;
+    color:var(--muted);overflow-wrap:anywhere}
+  .detail-list b{color:var(--ink);font-weight:600}
   /* 有些容器自带 display:flex/grid，会压过浏览器默认的 [hidden]{display:none} */
   [hidden]{display:none !important}
   @media (max-width:900px){
-    header.topbar{flex-wrap:wrap}
-    .tabs{order:3;width:100%;justify-content:center}
+    .app-nav{
+      position:fixed;z-index:40;top:0;bottom:0;left:0;width:min(84vw,264px);
+      box-shadow:20px 0 44px -24px rgba(0,0,0,.48);transform:translateX(-105%);
+      transition:transform .2s ease
+    }
+    .app-nav.open{transform:translateX(0)}
+    .app-nav-scrim{
+      display:block;position:fixed;z-index:35;inset:0;border:0;border-radius:0;
+      background:rgba(8,12,22,.34);opacity:0;pointer-events:none;transition:opacity .2s
+    }
+    .app-nav-scrim.open{opacity:1;pointer-events:auto}
+    header.topbar{padding:0 12px;min-height:50px}
   }
 
   /* ---- 知识库问答 ---- */
-  main#view-kb{display:block}   /* 不要继承 <> 的两列网格，列布局交给 .kb-cols */
-  main#view-ocr{display:block}
-  main#view-desens{display:block}
+  main#view-kb{
+    display:block;height:100%;max-width:none;padding:12px 14px 14px;overflow:hidden
+  }   /* 不要继承 <> 的两列网格，列布局交给 .kb-cols */
+  main#view-ocr{display:block;min-height:100%}
+  main#view-desens{display:block;min-height:100%}
   /* ---- OCR 测试页 ---- */
   .ocr-card{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:10px}
   .ocr-card .lines{font-size:12.5px;line-height:1.8;margin-top:4px}
@@ -148,26 +204,22 @@
   .ocr-rendered tbody tr:nth-child(even){background:color-mix(in srgb,var(--code) 45%,transparent)}
   .seg{display:flex;gap:4px}
   .seg button.active{background:var(--accent-soft);color:var(--accent);border-color:var(--accent)}
-  .kb-cols{display:grid;grid-template-columns:388px minmax(0,1fr);gap:18px;align-items:start}
+  .kb-cols{display:grid;grid-template-columns:clamp(292px,24vw,340px) minmax(0,1fr);
+    gap:12px;align-items:stretch;height:100%;min-height:0}
+  #view-kb .stack{height:100%;min-height:0;overflow-y:auto;padding-right:3px}
   @media (max-width:1080px){ .kb-cols{grid-template-columns:1fr} }
 
   /* ---- 右侧问答栏：一个固定的长问答框，内容在框内滚动 ---- */
   .kb-qa{
     display:flex;flex-direction:column;gap:0;min-width:0;
-    height:calc(100vh - 122px);min-height:520px;
+    height:100%;min-height:0;
     background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
-    box-shadow:var(--shadow);overflow:hidden;
-    position:sticky;top:74px;
+    box-shadow:var(--shadow);overflow:hidden;position:static;
   }
-  .kb-qa-head{
-    flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:11px 20px;
-    border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--code) 45%,transparent);
-  }
-  .kb-qa-head .tt{font-size:13px;font-weight:650;letter-spacing:.3px;color:var(--muted)}
-  .kb-qa-head .hint{margin-left:auto;font-size:11.5px;color:var(--muted)}
   .kb-qa .chat{
     flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;
-    border:0;border-radius:0;box-shadow:none;padding:18px 20px;
+    overflow-anchor:none;
+    border:0;border-radius:0;box-shadow:none;padding:22px 24px;
     scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--muted) 45%,transparent) transparent;
   }
   .kb-qa .chat::-webkit-scrollbar{width:11px}
@@ -180,20 +232,22 @@
   }
   .kb-qa .composer{
     flex:0 0 auto;border:0;border-top:1px solid var(--line);border-radius:0;box-shadow:none;
-    padding:12px 16px;
+    padding:12px 14px 14px;
   }
   /* 输入区高度封顶，免得把上面的对话区挤成一条缝 */
-  .kb-qa .composer textarea{min-height:70px;max-height:30vh}
+  .kb-qa .composer textarea{min-height:64px;max-height:24vh}
   @media (max-width:1080px){
+    main#view-kb{height:auto;overflow:visible}
+    .kb-cols{height:auto}
+    #view-kb .stack{height:auto;overflow:visible;padding-right:0}
     .kb-qa{position:static;height:auto;min-height:0}
     .kb-qa .chat{flex:0 0 auto;max-height:62vh;min-height:300px}
   }
 
   /* ---- 文件脱敏 ---- */
-  .desens-rules{display:flex;flex-direction:column;gap:7px}
-  .desens-rules label{display:flex;align-items:flex-start;gap:8px;font-size:12.5px;cursor:pointer;line-height:1.5}
+  .desens-rules{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 12px}
+  .desens-rules label{display:flex;align-items:center;gap:7px;font-size:12px;cursor:pointer;line-height:1.4;min-width:0}
   .desens-rules input{margin-top:3px;accent-color:var(--accent);flex:0 0 auto}
-  .desens-rules .note{color:var(--muted);font-size:11px}
   .desens-preview{
     max-height:72vh;overflow:auto;border-radius:10px;padding:12px;
     background:color-mix(in srgb,var(--code) 45%,transparent)
@@ -220,6 +274,8 @@
   .stack{display:flex;flex-direction:column;gap:14px;min-width:0}
   .kv{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12.5px}
   .kv b{font-weight:650}
+  .kb-summary{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;font-size:12px;color:var(--muted)}
+  .kb-summary b{font-weight:600;color:var(--ink)}
   .pill{font-size:11.5px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
   .pill.ok{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 35%,transparent)}
   .pill.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%,transparent)}
@@ -250,6 +306,16 @@
   }
   .msg.user .body{background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 28%,transparent)}
   .msg .ans{white-space:pre-wrap;word-break:break-word}
+  .msg .ans.rich{white-space:normal}
+  .msg .ans.rich h2{font-size:15px;line-height:1.4;margin:15px 0 7px;color:var(--ink)}
+  .msg .ans.rich h2:first-child{margin-top:0}
+  .msg .ans.rich p{margin:6px 0;line-height:1.7}
+  .msg .ans.rich ul,.msg .ans.rich ol{margin:6px 0;padding-left:21px;line-height:1.7}
+  .msg .ans.rich li{margin:4px 0}
+  .msg .ans.rich strong{font-weight:700;color:var(--ink)}
+  .msg .ans.rich table{border-collapse:collapse;width:100%;font-size:12px}
+  .msg .ans.rich th,.msg .ans.rich td{border:1px solid var(--line);padding:6px 8px;vertical-align:top}
+  .msg .ans.rich th{background:var(--code);font-weight:650;white-space:nowrap}
   .msg .meta{margin-top:8px;font-size:11.5px;color:var(--muted);display:flex;flex-wrap:wrap;gap:4px 10px}
   .cite{color:var(--accent);font-weight:650;cursor:pointer}
   .cite:hover{text-decoration:underline}
@@ -273,6 +339,36 @@
     line-height:1;transition:transform .15s ease
   }
   .src[open]>summary .caret{transform:rotate(90deg)}
+  .kb-compare{margin-top:14px;border-top:1px dashed var(--line);padding-top:12px}
+  .kb-compare-head{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:650}
+  .kb-compare-head .muted{font-weight:400;font-size:11.5px;margin-left:auto}
+  .kb-compare-group{margin-top:12px}
+  .kb-compare-group h3{font-size:12.5px;line-height:1.4;margin:0 0 6px;color:var(--ink)}
+  .kb-compare-group h3 .muted{font-weight:400;margin-left:6px}
+  .kb-compare .table-wrap{margin:0;border:1px solid var(--line);border-radius:8px}
+  .kb-compare table{border-collapse:collapse;width:100%;min-width:620px;font-size:12px;background:var(--panel)}
+  .kb-compare th,.kb-compare td{border-bottom:1px solid var(--line);padding:7px 9px;text-align:right;white-space:nowrap}
+  .kb-compare th{background:color-mix(in srgb,var(--code) 72%,transparent);font-weight:650;color:var(--muted)}
+  .kb-compare th:first-child,.kb-compare td:first-child{text-align:left}
+  .kb-compare tbody tr:last-child td{border-bottom:0}
+  .kb-compare .delta-up{color:var(--ok)}
+  .kb-compare .delta-down{color:var(--err)}
+  .kb-compare .delta-missing{color:var(--muted)}
+  .kb-compare-note{font-size:11.5px;color:var(--muted);line-height:1.6;margin-top:6px}
+  .kb-compare-all{margin-top:12px;border-top:1px dashed var(--line);padding-top:10px}
+  .kb-compare-all>summary{cursor:pointer;color:var(--muted);font-size:12px;font-weight:650}
+  .kb-compare-all[open]>summary{margin-bottom:10px}
+  .kb-chart{margin-top:12px;border:1px solid var(--line);border-radius:8px;padding:8px;background:#fff;overflow:hidden}
+  .kb-chart svg{display:block;width:100%;height:auto}
+  .kb-answer-tools{
+    display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:12px;padding-top:10px;
+    border-top:1px dashed var(--line)
+  }
+  .kb-answer-tools .label{font-size:11.5px;color:var(--muted);margin-right:1px}
+  .kb-answer-tools button{padding:5px 9px;font-size:11.5px;border-radius:7px;box-shadow:none}
+  .kb-answer-tools .kb-export-status{font-size:11.5px;color:var(--muted);min-width:0}
+  .kb-answer-tools .kb-export-status.ok{color:var(--ok)}
+  .kb-answer-tools .kb-export-status.err{color:var(--err)}
   .src .sbody{padding:0 0 9px 22px}
   .src .snip{
     color:var(--muted);font-size:12px;white-space:pre-wrap;word-break:break-word;
@@ -284,6 +380,8 @@
   .composer textarea{min-height:82px}
   .composer .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
   .composer .row .spacer{flex:1}
+  #kb-ask{width:34px;height:34px;min-width:34px;flex:0 0 34px;padding:0;border-radius:50%}
+  #kb-ask svg{display:block}
   .door{
     border:1px solid var(--warn);background:color-mix(in srgb,var(--warn) 10%,var(--panel));
     color:var(--warn);border-radius:10px;padding:9px 12px;font-size:12px;line-height:1.6
@@ -292,79 +390,128 @@
     border-radius:8px;padding:6px 9px}
   .file-row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .file-row .tags{display:flex;gap:5px;flex:0 0 auto}
+  .file-row .tbl{border:1px solid var(--line);background:transparent;color:var(--accent);
+    padding:2px 7px;border-radius:999px;font-size:11px;line-height:1.45;white-space:nowrap}
+  .file-row .tbl:hover{background:var(--accent-soft);border-color:var(--accent)}
   .file-row .rm{border:none;background:none;color:var(--muted);cursor:pointer;font-size:14px;line-height:1}
   .file-row .rm:hover{color:var(--err)}
   .kb-docs{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:6px;
     max-height:260px;overflow:auto}
 
+  /* ---- 报表结构预览 ---- */
+  .kb-table-launch{width:100%;justify-content:center;margin-top:10px}
+  .kb-table-modal{position:fixed;z-index:70;inset:0;display:grid;place-items:center;padding:18px}
+  .kb-table-backdrop{position:absolute;inset:0;border:0;border-radius:0;background:rgba(10,14,24,.48);
+    backdrop-filter:blur(2px);padding:0}
+  .kb-table-backdrop:hover:not(:disabled){background:rgba(10,14,24,.48);border-color:transparent}
+  .kb-table-dialog{position:relative;z-index:1;display:flex;flex-direction:column;width:min(1240px,96vw);
+    height:min(860px,92vh);min-height:0;background:var(--panel);border:1px solid var(--line);
+    border-radius:14px;box-shadow:0 28px 90px -34px rgba(0,0,0,.48);overflow:hidden}
+  .kb-table-head{display:flex;align-items:flex-start;gap:16px;padding:18px 20px 14px;
+    border-bottom:1px solid var(--line)}
+  .kb-table-head h2{font-size:17px;line-height:1.3;margin:0;font-weight:650}
+  .kb-table-head p{font-size:11.5px;line-height:1.55;color:var(--muted);margin:5px 0 0}
+  .kb-table-head .close{margin-left:auto;flex:0 0 auto;padding:5px 10px;font-size:12px}
+  .kb-table-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 20px;
+    border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--code) 36%,var(--panel))}
+  .kb-table-toolbar label{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted)}
+  .kb-table-toolbar select{max-width:190px;padding:5px 8px;font-size:12px}
+  .kb-table-toolbar .count{margin-left:auto;font-size:11.5px;color:var(--muted)}
+  .kb-table-body{display:grid;grid-template-columns:minmax(220px,292px) minmax(0,1fr);
+    min-height:0;flex:1 1 auto}
+  .kb-table-side{min-height:0;overflow:auto;border-right:1px solid var(--line);padding:10px;
+    background:color-mix(in srgb,var(--code) 22%,var(--panel))}
+  .kb-table-list{display:flex;flex-direction:column;gap:5px;margin:0;padding:0;list-style:none}
+  .kb-table-list button{display:block;width:100%;text-align:left;padding:9px 10px;border:1px solid transparent;
+    background:transparent;border-radius:8px;line-height:1.4;font-weight:400}
+  .kb-table-list button:hover{background:var(--code);border-color:var(--line)}
+  .kb-table-list button.active{background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
+  .kb-table-list b{display:block;font-size:12px;color:var(--ink);font-weight:650}
+  .kb-table-list span{display:block;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;
+    text-overflow:ellipsis;margin-top:2px}
+  .kb-table-list small{display:block;font-size:10.5px;color:var(--muted);margin-top:3px}
+  .kb-table-content{display:flex;flex-direction:column;min-width:0;min-height:0;padding:14px 16px 16px}
+  .kb-table-meta{display:flex;flex-wrap:wrap;gap:5px 10px;align-items:center;font-size:11.5px;
+    color:var(--muted);padding:0 0 10px}
+  .kb-table-meta b{color:var(--ink);font-weight:650}
+  .kb-table-scroll{flex:1 1 auto;min-height:0;overflow:auto;border:1px solid var(--line);border-radius:9px}
+  .kb-table-grid{width:max-content;min-width:100%;border-collapse:separate;border-spacing:0;font-size:12px}
+  .kb-table-grid th,.kb-table-grid td{border-right:1px solid var(--line);border-bottom:1px solid var(--line);
+    padding:7px 9px;text-align:left;vertical-align:top;white-space:nowrap;max-width:360px;overflow:hidden;
+    text-overflow:ellipsis}
+  .kb-table-grid th{position:sticky;top:0;z-index:2;background:var(--code);font-weight:650;color:var(--ink)}
+  .kb-table-grid th:first-child,.kb-table-grid td:first-child{position:sticky;left:0;z-index:1;
+    background:var(--panel);color:var(--muted);min-width:52px}
+  .kb-table-grid th:first-child{z-index:3;background:var(--code)}
+  .kb-table-grid tbody tr:nth-child(even) td{background:color-mix(in srgb,var(--code) 40%,var(--panel))}
+  .kb-table-grid tbody tr:nth-child(even) td:first-child{background:color-mix(in srgb,var(--code) 40%,var(--panel))}
+  .kb-table-empty{display:grid;place-items:center;min-height:180px;height:100%;padding:24px;
+    text-align:center;color:var(--muted);font-size:12.5px;line-height:1.7}
+  .kb-table-more{display:flex;justify-content:center;padding-top:10px}
+  .kb-table-more button{font-size:11.5px;padding:6px 12px}
+  @media (max-width:900px){
+    .kb-table-modal{padding:8px}
+    .kb-table-dialog{width:100%;height:96vh}
+    .kb-table-body{grid-template-columns:1fr;grid-template-rows:minmax(120px,26vh) minmax(0,1fr)}
+    .kb-table-side{border-right:0;border-bottom:1px solid var(--line)}
+    .kb-table-toolbar{padding:10px 12px}
+    .kb-table-toolbar .count{width:100%;margin-left:0}
+    .kb-table-head,.kb-table-content{padding-left:12px;padding-right:12px}
+  }
+
   /* ---- 金融研究 Agent ---- */
   main#view-agent{
-    display:block;max-width:none;height:calc(100dvh - 63px);padding:0;overflow:hidden;
+    display:block;max-width:none;height:100%;padding:0;overflow:hidden;
     background:var(--panel)
   }
   .agent-shell{
-    position:relative;display:grid;grid-template-columns:272px minmax(0,1fr);
+    position:relative;display:grid;grid-template-columns:248px minmax(0,1fr);
     height:100%;min-height:0;overflow:hidden
   }
   .agent-sidebar{
     display:flex;flex-direction:column;min-width:0;min-height:0;
-    background:color-mix(in srgb,var(--code) 48%,var(--panel));
-    border-right:1px solid var(--line);padding:14px 12px 12px
+    background:var(--nav);border-right:1px solid var(--line);padding:12px 8px
   }
-  .agent-sidebar-brand{display:flex;align-items:center;gap:10px;padding:2px 7px 14px}
-  .agent-sidebar-logo{
-    width:30px;height:30px;border-radius:9px;display:grid;place-items:center;flex:0 0 auto;
-    color:#fff;font-size:14px;font-weight:750;background:linear-gradient(145deg,#3155e7,#7c3aed)
-  }
-  .agent-sidebar-brand strong{display:block;font-size:13px;line-height:1.2}
-  .agent-sidebar-brand small{display:block;color:var(--muted);font-size:10.5px;margin-top:2px}
   .agent-new-chat{
-    width:100%;justify-content:flex-start;border:1px solid var(--line);background:var(--panel);
-    border-radius:11px;padding:9px 11px;box-shadow:var(--shadow)
+    width:100%;justify-content:flex-start;border:0;background:transparent;
+    border-radius:7px;padding:8px 9px;color:var(--muted);font-weight:500;box-shadow:none
   }
-  .agent-new-chat span:first-child{font-size:17px;line-height:1;font-weight:500}
+  .agent-new-chat:hover:not(:disabled){background:var(--nav-active);border-color:transparent;color:var(--ink)}
+  .agent-new-chat span:first-child{font-size:16px;line-height:1;font-weight:500}
   .agent-search{
-    display:flex;align-items:center;gap:7px;margin:12px 0 10px;padding:0 10px;
-    border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--muted)
+    display:flex;align-items:center;gap:7px;margin:7px 0 10px;padding:0 9px;
+    border:1px solid transparent;border-radius:7px;background:transparent;color:var(--muted)
   }
+  .agent-search:focus-within{background:var(--panel);border-color:var(--line)}
   .agent-search input{
     width:100%;min-width:0;border:0;outline:0;background:transparent;color:var(--ink);
-    padding:9px 0;font:inherit;font-size:12.5px
-  }
-  .agent-sidebar-label{
-    padding:5px 8px 6px;color:var(--muted);font-size:10.5px;font-weight:650;
-    letter-spacing:.3px
+    padding:8px 0;font:inherit;font-size:12px
   }
   .agent-sessions{
-    list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:3px;
+    list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:1px;
     min-height:0;overflow:auto
   }
   .agent-session-group{
-    padding:10px 8px 3px;color:var(--muted);font-size:10.5px;font-weight:650;cursor:default
+    padding:11px 9px 4px;color:var(--muted);font-size:10.5px;font-weight:500;cursor:default
   }
   .agent-sessions button{
-    width:100%;display:block;text-align:left;border:0;background:transparent;padding:8px 10px;
-    border-radius:9px;color:var(--ink);font-size:12.5px;font-weight:500;
+    width:100%;display:block;text-align:left;border:0;background:transparent;padding:7px 9px;
+    border-radius:7px;color:var(--ink);font-size:12px;font-weight:450;
     overflow:hidden;text-overflow:ellipsis;white-space:nowrap
   }
-  .agent-sessions button:hover{background:color-mix(in srgb,var(--code) 68%,var(--panel));color:var(--ink)}
-  .agent-sessions button.active{background:var(--accent-soft);color:var(--accent);font-weight:650}
-  .agent-sidebar-empty{padding:10px 8px;color:var(--muted);font-size:12px;line-height:1.6}
-  .agent-sidebar-status{
-    flex:0 0 auto;margin-top:auto;padding:10px 8px 0;border-top:1px solid var(--line);
-    color:var(--muted);font-size:10.5px;line-height:1.6
-  }
-  .agent-sidebar-status b{color:var(--ink);font-weight:600}
+  .agent-sessions button:hover{background:var(--nav-active);color:var(--ink)}
+  .agent-sessions button.active{background:var(--nav-active);color:var(--ink);font-weight:550}
+  .agent-sidebar-empty{padding:8px 9px;color:var(--muted);font-size:12px;line-height:1.6}
   .agent-main{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--panel)}
   .agent-main-head{
-    height:58px;flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:0 22px;
-    border-bottom:1px solid color-mix(in srgb,var(--line) 70%,transparent)
+    height:52px;flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:0 20px;
+    border-bottom:1px solid var(--line)
   }
-  .agent-main-head h2{font-size:14px;margin:0;font-weight:650;white-space:nowrap}
-  .agent-main-title{min-width:0;display:flex;align-items:center;gap:9px}
+  .agent-main-head h2{font-size:13.5px;margin:0;font-weight:600;white-space:nowrap}
+  .agent-main-title{min-width:0;display:flex;align-items:center;gap:9px;flex:1}
   .agent-session-label{
     min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-    color:var(--muted);font-size:12px
+    color:var(--ink);font-size:13px
   }
   .agent-head-state{
     margin-left:auto;display:flex;align-items:center;gap:6px;color:var(--muted);font-size:11px
@@ -378,19 +525,13 @@
   }
   .agent-conversation{flex:1 1 auto;min-height:0;overflow-y:auto}
   .agent-chat-log{
-    width:min(860px,100%);margin:0 auto;padding:30px 30px 20px;
-    display:flex;flex-direction:column;gap:24px
+    width:min(760px,100%);margin:0 auto;padding:28px 24px 20px;
+    display:flex;flex-direction:column;gap:22px
   }
-  .agent-msg{display:flex;align-items:flex-start;gap:11px;font-size:14px;line-height:1.72}
+  .agent-msg{display:flex;align-items:flex-start;font-size:13.5px;line-height:1.72}
   .agent-msg.user{justify-content:flex-end}
-  .agent-avatar{
-    width:28px;height:28px;border-radius:9px;display:grid;place-items:center;flex:0 0 auto;
-    color:#fff;background:linear-gradient(145deg,#3155e7,#7c3aed);font-size:13px;font-weight:750;
-    box-shadow:0 2px 8px -4px color-mix(in srgb,var(--accent) 70%,transparent)
-  }
-  .agent-copy{display:flex;flex-direction:column;min-width:0;max-width:min(100%,760px)}
+  .agent-copy{display:flex;flex-direction:column;min-width:0;max-width:100%}
   .agent-msg.user .agent-copy{align-items:flex-end;max-width:min(78%,640px)}
-  .agent-msg .who{font-size:11px;line-height:1.2;color:var(--muted);font-weight:650;margin:1px 0 7px}
   .agent-content{min-width:0;max-width:100%;overflow-wrap:anywhere;white-space:pre-wrap}
   .agent-msg.user .agent-content{
     white-space:pre-wrap;background:var(--accent-soft);color:var(--ink);
@@ -442,32 +583,20 @@
     border:1px solid var(--line);border-radius:10px;padding:6px 10px;font-size:11.5px;
     text-decoration:none;background:var(--code);color:var(--accent);overflow-wrap:anywhere
   }
-  .agent-welcome{
-    min-height:min(440px,52vh);display:flex;flex-direction:column;justify-content:center;
-    align-items:center;text-align:center;padding:24px 8px
-  }
-  .agent-welcome-mark{
-    width:50px;height:50px;border-radius:15px;display:grid;place-items:center;margin-bottom:16px;
-    color:#fff;background:linear-gradient(145deg,#3155e7,#7c3aed);font-size:22px;font-weight:750;
-    box-shadow:0 12px 28px -16px color-mix(in srgb,var(--accent) 75%,transparent)
-  }
-  .agent-welcome h2{font-size:24px;letter-spacing:-.4px;margin:0 0 8px}
-  .agent-welcome>p{max-width:540px;margin:0;color:var(--muted);font-size:13.5px;line-height:1.7}
+  .agent-welcome{display:flex;flex-direction:column;justify-content:flex-start;padding:5vh 0 16px}
   .agent-suggestions{
-    width:min(660px,100%);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
-    gap:9px;margin-top:26px
+    width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px
   }
   .agent-suggestion{
-    display:block;text-align:left;padding:11px 13px;border:1px solid var(--line);
-    border-radius:12px;background:var(--panel);box-shadow:none;font-weight:500;font-size:12.5px;
-    line-height:1.5;color:var(--ink)
+    display:block;text-align:left;padding:11px 12px;border:1px solid transparent;
+    border-radius:8px;background:var(--code);box-shadow:none;font-weight:450;font-size:12.5px;
+    line-height:1.5;color:var(--muted)
   }
-  .agent-suggestion:hover{background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 35%,var(--line))}
+  .agent-suggestion:hover{background:var(--nav-active);border-color:transparent;color:var(--ink)}
   .agent-bottom{
-    flex:0 0 auto;padding:8px 24px 16px;
-    background:linear-gradient(to top,var(--panel) 78%,transparent)
+    flex:0 0 auto;padding:4px 24px 18px;background:var(--panel)
   }
-  .agent-bottom-inner{width:min(860px,100%);margin:0 auto}
+  .agent-bottom-inner{width:min(760px,100%);margin:0 auto}
   .agent-progress{
     margin:0 0 8px;border:1px solid var(--line);border-radius:11px;
     background:color-mix(in srgb,var(--code) 45%,var(--panel));font-size:11.5px
@@ -499,14 +628,12 @@
   }
   .agent-file-chip button:hover{color:var(--err)}
   .agent-composer-shell{
-    display:flex;flex-wrap:wrap;align-items:flex-end;gap:7px;padding:8px;
-    border:1px solid color-mix(in srgb,var(--line) 88%,var(--ink));
-    border-radius:24px;background:var(--panel);
-    box-shadow:0 8px 28px -18px rgba(16,24,40,.45)
+    display:flex;flex-wrap:wrap;align-items:flex-end;gap:7px;padding:7px;
+    border:1px solid var(--line);border-radius:16px;background:var(--panel);box-shadow:none
   }
   .agent-composer-shell:focus-within{
     border-color:color-mix(in srgb,var(--accent) 55%,var(--line));
-    box-shadow:0 0 0 3px var(--accent-soft),0 10px 30px -18px rgba(16,24,40,.4)
+    box-shadow:0 0 0 3px var(--accent-soft)
   }
   .agent-composer-shell.dragging{
     border-color:var(--accent);background:var(--accent-soft)
@@ -516,8 +643,8 @@
   }
   #agent-attach{border:0;background:transparent;color:var(--muted)}
   #agent-attach:hover:not(:disabled){background:var(--code);color:var(--ink)}
-  #agent-send{border:0;background:var(--accent);color:#fff;margin-left:auto}
-  #agent-send:hover:not(:disabled){background:color-mix(in srgb,var(--accent) 85%,#000);color:#fff}
+  #agent-send{border:0;background:var(--primary);color:var(--primary-ink);margin-left:auto}
+  #agent-send:hover:not(:disabled){background:var(--primary);color:var(--primary-ink);opacity:.86}
   #agent-send svg,#agent-attach svg{width:18px;height:18px;display:block}
   #agent-message{
     flex:1 1 220px;min-width:0;min-height:36px;max-height:180px;resize:none;
@@ -525,21 +652,65 @@
     box-shadow:none;font-size:14px;line-height:1.55
   }
   #agent-message:focus{border:0;box-shadow:none}
-  .agent-composer-hint{
-    margin-top:7px;text-align:center;color:var(--muted);font-size:10.5px
-  }
-  .agent-error{width:min(860px,100%);margin:7px auto 0;color:var(--err);font-size:11.5px}
+  .agent-error{width:min(760px,100%);margin:7px auto 0;color:var(--err);font-size:11.5px}
   .agent-sidebar-scrim{display:none}
   .agent-send-spinner{
     width:14px;height:14px;border-radius:50%;border:2px solid rgba(255,255,255,.45);
     border-top-color:#fff;animation:spin .7s linear infinite
   }
+
+  /* 数据治理：左侧台账、右侧差异清单 */
+  .gov-shell{display:grid;grid-template-columns:minmax(310px,360px) minmax(0,1fr);gap:14px;align-items:start}
+  .gov-side{min-width:0}
+  .gov-main{min-width:0}
+  .gov-summary{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:12px;margin-top:10px}
+  .gov-summary b{font-weight:650}
+  .gov-ledger{display:flex;flex-direction:column;gap:7px;margin-top:12px;max-height:420px;overflow:auto}
+  .gov-file{border:1px solid var(--line);border-radius:9px;padding:8px 9px;font-size:11.5px;background:var(--panel)}
+  .gov-file-head{display:flex;align-items:flex-start;gap:6px}
+  .gov-file-head .nm{font-weight:600;line-height:1.4;word-break:break-all;flex:1;min-width:0}
+  .gov-file-meta{display:flex;flex-wrap:wrap;gap:4px 9px;color:var(--muted);margin-top:5px;line-height:1.5}
+  .gov-file-note{margin-top:4px;color:var(--warn);line-height:1.5;word-break:break-word}
+  .gov-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 10px}
+  .gov-toolbar label{font-size:11.5px;color:var(--muted);display:flex;align-items:center;gap:5px}
+  .gov-number{width:64px;padding:5px 7px;border:1px solid var(--line);border-radius:7px;
+    background:var(--panel);color:var(--ink);font:inherit;font-size:12px}
+  .gov-table-wrap{overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+  .gov-table{border-collapse:collapse;width:100%;min-width:1040px;font-size:11.5px}
+  .gov-table th,.gov-table td{border-bottom:1px solid var(--line);padding:7px 8px;vertical-align:top;text-align:left}
+  .gov-table th{background:color-mix(in srgb,var(--code) 72%,transparent);color:var(--muted);
+    font-weight:650;white-space:nowrap;position:sticky;top:0;z-index:1}
+  .gov-table tbody tr:last-child td{border-bottom:0}
+  .gov-table .metric b{display:block;font-size:12px;color:var(--ink)}
+  .gov-table .metric small,.gov-table .srcsmall{display:block;color:var(--muted);margin-top:3px;line-height:1.45}
+  .gov-table .value{font-weight:650;white-space:nowrap}
+  .gov-table .value.a{color:var(--ink)}
+  .gov-table .value.b{color:var(--muted)}
+  .gov-table .reason{max-width:260px;line-height:1.55;color:var(--muted)}
+  .gov-table .acts{min-width:138px;white-space:nowrap}
+  .gov-table .acts button{padding:4px 7px;font-size:10.5px;margin:0 4px 4px 0;border-radius:6px}
+  .gov-table .acts .adopt{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 35%,var(--line))}
+  .gov-table .acts .ignore{color:var(--muted)}
+  .gov-review{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;margin-bottom:4px}
+  .gov-empty{border:1px dashed var(--line);border-radius:10px;padding:28px 18px;text-align:center;
+    color:var(--muted);font-size:12.5px;line-height:1.7}
+  .gov-legend{font-size:11px;color:var(--muted);line-height:1.65;margin-top:8px}
+  .gov-facts{margin-top:12px}
+  .gov-facts>summary{cursor:pointer;font-size:12px;color:var(--muted);font-weight:600}
+  .gov-facts .gov-table-wrap{margin-top:8px}
+  .gov-pill-high{color:var(--err);border-color:color-mix(in srgb,var(--err) 40%,transparent)}
+  .gov-pill-mid{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%,transparent)}
+  @media (max-width:1000px){
+    .gov-shell{grid-template-columns:1fr}
+    .gov-ledger{max-height:240px}
+    .gov-table{min-width:920px}
+  }
   @media (max-width:900px){
-    main#view-agent{height:calc(100dvh - 111px)}
+    main#view-agent{height:100%}
     .agent-shell{grid-template-columns:1fr}
     .agent-sidebar{
       position:absolute;z-index:30;top:0;bottom:0;left:0;width:min(86vw,320px);
-      transform:translateX(-105%);transition:transform .2s ease;box-shadow:18px 0 40px -24px rgba(0,0,0,.45)
+      transform:translateX(-105%);transition:transform .2s ease;box-shadow:18px 0 40px -24px rgba(0,0,0,.35)
     }
     .agent-sidebar.open{transform:translateX(0)}
     .agent-sidebar-scrim{
@@ -548,46 +719,76 @@
     }
     .agent-sidebar-scrim.open{opacity:1;pointer-events:auto}
     .agent-sidebar-toggle{display:inline-flex}
-    .agent-main-head{padding:0 13px}
+    .agent-main-head{padding:0 14px}
     .agent-chat-log{padding:22px 14px 14px;gap:20px}
     .agent-msg.user .agent-copy{max-width:88%}
     .agent-suggestions{grid-template-columns:1fr}
-    .agent-bottom{padding:7px 12px 12px}
-    .agent-welcome{min-height:46vh}
+    .agent-bottom{padding:4px 12px 14px}
+    .agent-welcome{padding-top:4vh}
+  }
+  @media (max-width:600px){
+    .file-row .tags .pill:nth-child(n+2){display:none}
+    .kb-cols{gap:10px}
+    main#view-kb{padding:10px}
   }
 
 </style>
 </head>
 <body>
-<header class="topbar">
-  <div class="brand">
-    <div class="logo">C</div>
-    <div>
-      <h1>AI 平台 Demo</h1>
-      <p id="brand-sub">当前场景：金融研究 Agent · MCP 数据 + 确定性计算</p>
+<div class="app-frame" id="app-frame">
+  <aside class="app-nav" id="app-nav" aria-label="功能导航">
+    <div class="app-nav-brand">
+      <div class="logo" aria-hidden="true">研</div>
+      <strong>研究工作台</strong>
     </div>
-  </div>
-  <nav class="tabs" id="tabs" aria-label="模块切换">
-    <button type="button" class="tab active" data-view="agent">金融研究 Agent</button>
-    <button type="button" class="tab" data-view="kb">知识库问答</button>
-    <button type="button" class="tab" data-view="ocr">OCR 测试</button>
-    <button type="button" class="tab" data-view="desens">文件脱敏</button>
-  </nav>
-  <div class="badges" id="badges"></div>
-</header>
+    <nav class="tabs" id="tabs" aria-label="模块切换">
+      <button type="button" class="tab active" data-view="agent" aria-current="page">
+        <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"
+          stroke="currentColor" stroke-width="1.8"><path d="M4 19V9m5 10V5m5 14v-7m5 7V3"
+          stroke-linecap="round"/></svg></span><span>金融研究</span>
+      </button>
+      <button type="button" class="tab" data-view="kb">
+        <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"
+          stroke="currentColor" stroke-width="1.8"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5v-16Z"
+          stroke-linejoin="round"/><path d="M4 18.5A2.5 2.5 0 0 1 6.5 16H20" stroke-linecap="round"/></svg></span><span>知识库</span>
+      </button>
+      <button type="button" class="tab" data-view="gov">
+        <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"
+          stroke="currentColor" stroke-width="1.8"><path d="M4 4h16v16H4z" stroke-linejoin="round"/>
+          <path d="M8 8h4M8 12h8M8 16h6M16 8h1" stroke-linecap="round"/></svg></span><span>治理</span>
+      </button>
+      <button type="button" class="tab" data-view="ocr">
+        <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"
+          stroke="currentColor" stroke-width="1.8"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3"
+          stroke-linecap="round"/></svg></span><span>OCR</span>
+      </button>
+      <button type="button" class="tab" data-view="desens">
+        <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"
+          stroke="currentColor" stroke-width="1.8"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6l7-3Z"
+          stroke-linejoin="round"/><path d="m9 12 2 2 4-4" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>脱敏</span>
+      </button>
+    </nav>
+  </aside>
+  <button type="button" class="app-nav-scrim" id="app-nav-scrim" aria-label="关闭功能导航"></button>
+  <div class="app-main">
+    <header class="topbar">
+      <button type="button" class="nav-toggle" id="app-nav-toggle" aria-label="显示或隐藏功能导航"
+              aria-controls="app-nav" aria-expanded="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9 4.5v15" stroke-linecap="round"/>
+        </svg>
+      </button>
+      <div class="topbar-title">
+        <h1 id="view-title">金融研究</h1>
+      </div>
+    </header>
+    <div class="app-views" id="app-views">
 
 <main id="view-agent" hidden>
   <div class="agent-shell">
     <button type="button" class="agent-sidebar-scrim" id="agent-sidebar-scrim"
             aria-label="关闭会话栏"></button>
     <aside class="agent-sidebar" id="agent-sidebar">
-      <div class="agent-sidebar-brand">
-        <div class="agent-sidebar-logo">F</div>
-        <div>
-          <strong>金融研究 Agent</strong>
-          <small>iFinD MCP · 确定性计算</small>
-        </div>
-      </div>
       <button type="button" class="agent-new-chat" id="agent-new">
         <span>+</span><span>新会话</span>
       </button>
@@ -596,11 +797,7 @@
         <input id="agent-session-search" type="search" placeholder="搜索会话"
                autocomplete="off" aria-label="搜索会话">
       </label>
-      <div class="agent-sidebar-label">最近会话</div>
       <ul class="agent-sessions" id="agent-sessions"></ul>
-      <div class="agent-sidebar-status" id="agent-status">
-        <span>尚未创建会话</span>
-      </div>
     </aside>
 
     <section class="agent-main">
@@ -609,16 +806,15 @@
                 aria-label="打开会话栏">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none"
                stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-            <path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round"/>
+            <circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
         </button>
         <div class="agent-main-title">
-          <h2>金融研究 Agent</h2>
-          <span class="agent-session-label" id="agent-session-label">新会话</span>
+          <h2 class="agent-session-label" id="agent-session-label">新会话</h2>
         </div>
         <div class="agent-head-state">
-          <span class="agent-state-dot" id="agent-state-dot"></span>
-          <span id="agent-state-label">就绪</span>
+          <span class="agent-state-dot" id="agent-state-dot" aria-hidden="true"></span>
+          <span class="sr-only" id="agent-state-label">就绪</span>
         </div>
       </header>
 
@@ -648,7 +844,7 @@
               </svg>
             </button>
             <textarea id="agent-message" rows="1"
-                      placeholder="给金融研究 Agent 发送消息"></textarea>
+                      placeholder="输入研究问题"></textarea>
             <button type="button" id="agent-send" aria-label="发送">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                    aria-hidden="true">
@@ -656,7 +852,6 @@
               </svg>
             </button>
           </div>
-          <div class="agent-composer-hint">Enter 发送 · Shift + Enter 换行</div>
           <div class="agent-error" id="agent-error"></div>
         </div>
       </div>
@@ -668,99 +863,196 @@
   <div class="kb-cols">
     <div class="stack">
       <section class="panel">
-        <h2 style="display:flex;align-items:center;gap:8px">
-          <span>知识库状态</span>
-          <button id="kb-refresh" style="margin-left:auto;padding:5px 10px;font-size:12px">刷新</button>
-        </h2>
-        <div class="kv" id="kb-stats"><span class="muted">正在读取…</span></div>
-        <div class="kv" style="margin-top:8px" id="kb-cats"></div>
-        <div class="kv" style="margin-top:8px" id="kb-vector"></div>
-        <div id="kb-door" style="margin-top:10px"></div>
-        <div class="actions" style="margin-top:12px">
-          <button id="kb-rebuild" title="只重算向量，不动原始文件与关键词索引">重建向量索引</button>
-          <button id="kb-force" title="丢弃并重算全部向量（换模型后用）">强制全量重建</button>
+        <div class="panel-head">
+          <h2>状态</h2>
+          <button id="kb-refresh" aria-label="刷新知识库状态">刷新</button>
         </div>
-        <div class="muted" style="font-size:11.5px;margin-top:8px" id="kb-model-line"></div>
+        <div class="kb-summary" id="kb-stats"><span>读取中…</span></div>
+        <div class="status-line" id="kb-vector" style="margin-top:9px"><span class="status-dot"></span><span>正在读取索引</span></div>
+        <div id="kb-door"></div>
+        <button type="button" class="kb-table-launch" id="kb-open-tables">查看报表结构</button>
+        <details class="utility">
+          <summary>分类与索引</summary>
+          <div class="kv" id="kb-cats"></div>
+          <div class="actions">
+            <button id="kb-rebuild" title="只重算向量，不动原始文件与关键词索引">补算向量</button>
+            <button id="kb-force" title="丢弃并重算全部向量（换模型后用）">全量重建</button>
+          </div>
+          <div class="detail-list" id="kb-model-line" style="margin-top:9px"></div>
+        </details>
       </section>
 
       <section class="panel">
-        <h2>上传文件进知识库</h2>
-        <div class="mat-head">
-          <span>支持 PDF / Word / Excel / PPT / 文本 / Markdown / CSV / HTML</span>
-        </div>
+        <h2>导入</h2>
         <label class="dropzone" id="kb-dropzone" for="kb-files">
           <input type="file" id="kb-files" multiple>
-          <span class="dz-title">点击或拖拽文件 / 整个文件夹到此处</span>
-          <span class="dz-sub">所有文件都会尝试解析：图片走 OCR，压缩包自动展开，旧版 Office 自动转换；递归读取所有子文件夹并保留目录层次</span>
+          <span class="dz-title">选择文件或拖到这里</span>
         </label>
         <div class="kb-folder-row">
           <button type="button" id="kb-folder-pick">选择文件夹</button>
-          <span>支持多层子目录；文件夹名会自动填入项目分类；无法提取文字的文件会标为解析异常</span>
         </div>
         <input type="file" id="kb-folder" webkitdirectory directory multiple hidden>
         <ul class="mat-list" id="kb-upload-list"></ul>
         <div class="field" style="margin-top:12px">
-          <label for="kb-category">项目分类</label>
+          <label for="kb-category">分类</label>
           <input type="text" id="kb-category" list="kb-category-list"
-                 placeholder="如：投后-意言科技（留空 = 未分类）">
+                 placeholder="未分类">
           <datalist id="kb-category-list"></datalist>
         </div>
-        <div class="muted" style="font-size:11.5px;line-height:1.6;margin:-4px 0 2px">
-          每个分类是一个独立知识库：文件存进该分类自己的目录与索引，提问时只在选中的分类里检索。
-        </div>
         <div class="actions">
-          <button class="primary" id="kb-submit">入库 / 更新知识库</button>
+          <button class="primary" id="kb-submit">入库</button>
           <button id="kb-clear-files">清空</button>
         </div>
-        <div class="log" id="kb-log" style="margin-top:12px"><span class="muted">尚未上传。</span></div>
+        <div class="log" id="kb-log" aria-live="polite" hidden></div>
       </section>
 
       <section class="panel">
-        <h2 style="display:flex;align-items:center;gap:8px">
-          <span>已入库文件</span>
-          <span class="muted" id="kb-doc-count" style="margin-left:auto;font-weight:400;font-size:11.5px"></span>
-        </h2>
-        <ul class="kb-docs" id="kb-docs"><li class="muted" style="border:none">暂无文件</li></ul>
+        <div class="panel-head">
+          <h2>文件</h2>
+          <span class="muted" id="kb-doc-count"></span>
+        </div>
+        <ul class="kb-docs" id="kb-docs"></ul>
       </section>
     </div>
 
     <div class="kb-qa">
-      <div class="kb-qa-head">
-        <span class="tt">问答记录</span>
-        <span class="hint">回答按时间往下累积，用框内滚动条向下查看</span>
-      </div>
-      <div class="chat" id="kb-chat">
-        <div class="msg">
-          <div class="who">AI</div>
-          <div class="body">
-            <div class="ans">把文件按项目分类上传到左侧知识库后，在这里提问。问答框上方的「知识库」可以选「全局搜索」在所有分类里找，也可以只搜某一个分类；回答只依据检索到的资料，并逐条标注来源（分类 + 文件 + 章节），点文件名可展开原文核对。</div>
-            <div class="meta"><span>检索：BM25 关键词 + 本地向量（RRF 融合）</span><span>模型只负责组织语言，数字需以引用原文为准</span></div>
-          </div>
-        </div>
-      </div>
+      <div class="chat" id="kb-chat" aria-label="问答记录" aria-live="polite"></div>
 
       <div class="composer">
-        <textarea id="kb-question" placeholder="例如：去年营收是多少？应收账款回款情况有没有恶化？风控意见里对毛利率是怎么写的？（Enter 发送，Shift + Enter 换行）"></textarea>
+        <textarea id="kb-question" placeholder="提问"></textarea>
         <div class="row">
           <span class="spacer"></span>
-          <label class="muted" style="font-size:12px">知识库</label>
-          <select id="kb-ask-scope" title="全局搜索 = 在所有分类里检索">
-            <option value="">全局搜索（所有知识库）</option>
+          <select id="kb-ask-scope" aria-label="知识库范围" title="选择检索范围">
+            <option value="">全部知识库</option>
           </select>
-          <label class="muted" style="font-size:12px">条数</label>
-          <select id="kb-ask-topk">
-            <option value="3" title="每次召回 3 个片段交给模型">3</option>
-            <option value="5" selected title="每次召回 5 个片段交给模型">5</option>
-            <option value="8" title="每次召回 8 个片段交给模型">8</option>
-          </select>
-          <button class="primary" id="kb-ask" style="flex:0 0 auto">提问</button>
-        </div>
-        <div class="muted" style="font-size:11.5px;margin-top:8px">
-          「条数」= 每次从知识库里召回并交给模型的片段数（不是"答案条数"）。召回是按相似度取最接近的 N 条，
-          资料里没有相关内容时也会返回最接近的 N 条 —— 所以要看引用卡片上「已被回答引用 / 仅召回·未使用」的标记。
+          <input type="hidden" id="kb-ask-topk" value="8">
+          <button class="primary" id="kb-ask" aria-label="提问">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
+                 stroke-width="2" aria-hidden="true"><path d="M12 19V5m0 0-6 6m6-6 6 6"
+                 stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
         </div>
       </div>
     </div>
+  </div>
+
+  <div class="kb-table-modal" id="kb-table-modal" hidden>
+    <button type="button" class="kb-table-backdrop" id="kb-table-backdrop"
+            aria-label="关闭报表结构"></button>
+    <section class="kb-table-dialog" role="dialog" aria-modal="true"
+             aria-labelledby="kb-table-modal-title">
+      <header class="kb-table-head">
+        <div>
+          <h2 id="kb-table-modal-title">报表结构</h2>
+          <p>直接读取本地结构化索引；显示全部表头与报表行，不重新解析文件，也不调用 OCR。</p>
+        </div>
+        <button type="button" class="close" id="kb-table-close">关闭</button>
+      </header>
+      <div class="kb-table-toolbar">
+        <label>分类 <select id="kb-table-scope"><option value="">全部分类</option></select></label>
+        <label>期间 <select id="kb-table-period"><option value="">全部期间</option></select></label>
+        <label>报表 <select id="kb-table-type"><option value="">全部类型</option></select></label>
+        <span class="count" id="kb-table-count">读取中…</span>
+      </div>
+      <div class="kb-table-body">
+        <aside class="kb-table-side">
+          <ul class="kb-table-list" id="kb-table-list"></ul>
+        </aside>
+        <div class="kb-table-content">
+          <div class="kb-table-meta" id="kb-table-meta">从左侧选择一张表</div>
+          <div class="kb-table-scroll">
+            <div id="kb-table-preview">
+              <div class="kb-table-empty">这里会按原表顺序显示表头和全部行。</div>
+            </div>
+          </div>
+          <div class="kb-table-more"><button type="button" id="kb-table-more" hidden>加载更多</button></div>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<main id="view-gov" hidden>
+  <div class="gov-shell">
+    <section class="panel gov-side">
+      <div class="panel-head">
+        <h2>文件台账</h2>
+        <span class="muted" id="gov-count"></span>
+      </div>
+      <label class="dropzone" id="gov-dropzone" for="gov-files">
+        <input type="file" id="gov-files" multiple
+               accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.tsv,.ppt,.pptx,.txt,.md,.json,.html,.rtf,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp,.odt,.ods,.odp,.epub">
+        <span class="dz-title">选择文件或拖到这里</span>
+      </label>
+      <div class="kb-folder-row">
+        <button type="button" id="gov-folder-pick">选择文件夹</button>
+      </div>
+      <input type="file" id="gov-folder" webkitdirectory directory multiple hidden>
+      <ul class="mat-list" id="gov-upload-list"></ul>
+
+      <div class="field" style="margin-top:12px">
+        <label for="gov-tolerance">容差</label>
+        <input class="gov-number" type="number" id="gov-tolerance" value="0.1" min="0" max="100" step="0.1">
+        <span class="muted" style="font-size:11px">%</span>
+        <label for="gov-default-period" style="margin-left:auto">默认期间</label>
+        <input type="text" id="gov-default-period" placeholder="2025" style="max-width:82px">
+      </div>
+      <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);margin-bottom:10px">
+        <input type="checkbox" id="gov-generic"> 扩展比较财务报表全部科目
+      </label>
+      <div class="actions">
+        <button class="primary" id="gov-run">生成台账与差异</button>
+        <button id="gov-clear">清空</button>
+      </div>
+      <div class="log" id="gov-log" aria-live="polite" hidden></div>
+      <div class="gov-summary" id="gov-summary"></div>
+      <div class="gov-ledger" id="gov-ledger"></div>
+    </section>
+
+    <section class="panel gov-main">
+      <div class="panel-head">
+        <h2>跨文件差异</h2>
+        <span class="muted" id="gov-conflict-count"></span>
+        <div style="margin-left:auto;display:flex;gap:6px">
+          <button id="gov-export-ledger" disabled>导出台账 CSV</button>
+          <button id="gov-export-conflicts" disabled>导出差异 CSV</button>
+        </div>
+      </div>
+      <div class="gov-empty" id="gov-empty">
+        上传同一批走访、尽调、报表文件后点“生成台账与差异”。<br>
+        系统只做只读核对：先找同一主体、同一指标、同一期间的不同值，再提示单位、版本和疑似录入错误。
+      </div>
+      <div id="gov-conflicts-wrap" hidden>
+        <div class="gov-table-wrap">
+          <table class="gov-table">
+            <thead><tr>
+              <th>指标 / 主体 / 期间</th>
+              <th>A 文件与值</th>
+              <th>B 文件与值</th>
+              <th>差异</th>
+              <th>判断</th>
+              <th>建议</th>
+              <th>状态</th>
+              <th>操作</th>
+            </tr></thead>
+            <tbody id="gov-conflict-body"></tbody>
+          </table>
+        </div>
+        <div class="gov-legend">
+          A 为按“终稿/正式 &gt; 已审批 &gt; 未标注 &gt; 草稿/旧版”排序后的建议优先来源。确认/忽略只记录人工结论，不修改原始文件。
+        </div>
+      </div>
+      <details class="gov-facts" id="gov-facts-wrap" hidden>
+        <summary id="gov-facts-summary">查看抽取事实</summary>
+        <div class="gov-table-wrap">
+          <table class="gov-table" style="min-width:760px">
+            <thead><tr><th>主体</th><th>指标</th><th>期间</th><th>值</th><th>来源</th><th>定位</th><th>置信度</th></tr></thead>
+            <tbody id="gov-fact-body"></tbody>
+          </table>
+        </div>
+      </details>
+      <div class="gov-legend" id="gov-notes"></div>
+    </section>
   </div>
 </main>
 
@@ -768,69 +1060,65 @@
   <div class="kb-cols">
     <div class="stack">
       <section class="panel">
-        <h2 style="display:flex;align-items:center;gap:8px">
-          <span>OCR 服务状态</span>
-          <button id="ocr-refresh" style="margin-left:auto;padding:5px 10px;font-size:12px">刷新</button>
-        </h2>
-        <div class="kv" id="ocr-stats"><span class="muted">正在读取…</span></div>
+        <div class="panel-head">
+          <h2>状态</h2>
+          <button id="ocr-refresh" aria-label="刷新 OCR 状态">刷新</button>
+        </div>
+        <div id="ocr-stats"><div class="status-line"><span class="status-dot"></span><span>读取中</span></div></div>
       </section>
 
       <section class="panel">
-        <h2>上传一份文件</h2>
-        <div class="mat-head">
-          <span>PDF / 图片（只有这两类会走远程 OCR）</span>
-        </div>
+        <h2>文件</h2>
         <label class="dropzone" id="ocr-dropzone" for="ocr-files">
           <input type="file" id="ocr-files"
                  accept=".pdf,.png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp">
-          <span class="dz-title">点击或拖拽文件到此处</span>
-          <span class="dz-sub">单文件；结果只显示在右侧，不会写入知识库</span>
+          <span class="dz-title">拖入 PDF 或图片</span>
         </label>
         <ul class="mat-list" id="ocr-file-list"></ul>
 
         <div class="ocr-opts">
           <label title="本地能读的文件，真实流程不会送 OCR；勾上则强制发一次">
-            <input type="checkbox" id="ocr-force"> 强制走 OCR
+            <input type="checkbox" id="ocr-force"> 强制 OCR
           </label>
           <label title="同一文件重复测试时直接复用上次结果，不占用 GPU">
-            <input type="checkbox" id="ocr-cache" checked> 使用缓存
+            <input type="checkbox" id="ocr-cache" checked> 缓存
           </label>
         </div>
         <div class="actions" style="margin-top:12px">
-          <button class="primary" id="ocr-run">开始解析</button>
+          <button class="primary" id="ocr-run">解析</button>
           <button id="ocr-clear">清空</button>
         </div>
-        <div class="log" id="ocr-log" style="margin-top:12px"><span class="muted">尚未提交。</span></div>
+        <div class="log" id="ocr-log" aria-live="polite" style="margin-top:12px" hidden></div>
       </section>
     </div>
 
-    <div class="stack">
+    <div class="stack" id="ocr-results" hidden>
       <section class="panel">
-        <h2>对照结果</h2>
-        <div id="ocr-compare" class="muted">提交后这里会显示本地解析与远程 OCR 两边的结果。</div>
+        <h2>对照</h2>
+        <div id="ocr-compare"></div>
       </section>
 
       <section class="panel">
-        <h2 style="display:flex;align-items:center;gap:8px">
-          <span>本地解析正文</span>
-          <span class="muted" id="ocr-local-chars" style="font-weight:400;font-size:11.5px"></span>
-          <button id="ocr-local-copy" style="margin-left:auto;padding:5px 10px;font-size:12px">复制</button>
-        </h2>
-        <pre id="ocr-local-text" style="max-height:38vh;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:12.5px;line-height:1.65;margin:0"><span class="muted">（暂无）</span></pre>
+        <div class="panel-head">
+          <h2>本地解析</h2>
+          <span class="muted" id="ocr-local-chars"></span>
+          <button id="ocr-local-copy" hidden>复制</button>
+        </div>
+        <pre id="ocr-local-text" style="max-height:38vh;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:12.5px;line-height:1.65;margin:0"></pre>
       </section>
 
       <section class="panel">
-        <h2 style="display:flex;align-items:center;gap:8px">
-          <span>OCR 输出正文</span>
-          <span class="muted" id="ocr-chars" style="font-weight:400;font-size:11.5px"></span>
-          <span class="seg" style="margin-left:auto">
-            <button id="ocr-view-preview" class="active" style="padding:5px 10px;font-size:12px">预览</button>
-            <button id="ocr-view-raw" style="padding:5px 10px;font-size:12px">原文</button>
-            <button id="ocr-copy" style="padding:5px 10px;font-size:12px">复制</button>
+        <div class="panel-head">
+          <h2>OCR 输出</h2>
+          <span class="muted" id="ocr-chars"></span>
+          <span class="seg" id="ocr-output-tools" style="margin-left:auto" hidden>
+            <button id="ocr-view-preview" class="active">预览</button>
+            <button id="ocr-view-raw">原文</button>
+            <button id="ocr-copy">复制</button>
           </span>
-        </h2>
-        <div id="ocr-rendered" class="ocr-rendered"><span class="muted">（暂无）</span></div>
-        <pre id="ocr-text" style="display:none;max-height:38vh;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:12.5px;line-height:1.65;margin:0"><span class="muted">（暂无）</span></pre>
+        </div>
+        <div id="ocr-rendered" class="ocr-rendered"></div>
+        <pre id="ocr-text" style="display:none;max-height:38vh;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:12.5px;line-height:1.65;margin:0"></pre>
       </section>
     </div>
   </div>
@@ -840,25 +1128,20 @@
   <div class="kb-cols">
     <div class="stack">
       <section class="panel">
-        <h2 style="display:flex;align-items:center;gap:8px">
-          <span>选择文件</span>
-          <span class="muted" id="desens-engine"
-                style="font-weight:400;font-size:11.5px;margin-left:auto;text-align:right"></span>
-        </h2>
+        <h2>转换</h2>
         <label class="dropzone" id="desens-dropzone" for="desens-files">
           <input type="file" id="desens-files"
                  accept=".pdf,.png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp,.docx,.txt,.md,.csv,.html">
-          <span class="dz-title">点击或拖拽文件到此处</span>
-          <span class="dz-sub">PDF / 图片 / Word / 文本，一次一份</span>
+          <span class="dz-title">拖入 PDF、图片或 Word</span>
         </label>
         <ul class="mat-list" id="desens-file-list"></ul>
 
         <div class="ocr-opts">
           <label title="数字版 PDF 默认按坐标还原（最像原稿）；勾上则强制用 OCR 的结构化结果重建">
-            <input type="checkbox" id="desens-force"> 强制走 OCR
+            <input type="checkbox" id="desens-force"> 强制 OCR
           </label>
           <label title="同一文件重复转换时复用上次 OCR 结果，不重复占用 GPU">
-            <input type="checkbox" id="desens-cache" checked> 使用缓存
+            <input type="checkbox" id="desens-cache" checked> 缓存
           </label>
         </div>
 
@@ -866,64 +1149,75 @@
           <label style="flex:0 0 auto">还原方式</label>
           <select id="desens-mode"></select>
         </div>
-        <div class="muted" id="desens-mode-note" style="font-size:11.5px;line-height:1.6;margin:-4px 0 10px"></div>
 
         <div class="actions">
-          <button class="primary" id="desens-run">开始转换</button>
+          <button class="primary" id="desens-run">转换</button>
           <button id="desens-clear">清空</button>
         </div>
-        <div class="log" id="desens-log" style="margin-top:12px"><span class="muted">尚未提交。</span></div>
+        <div class="log" id="desens-log" aria-live="polite" style="margin-top:12px" hidden></div>
+        <details class="utility">
+          <summary>处理详情</summary>
+          <div class="detail-list" id="desens-engine"></div>
+        </details>
       </section>
 
       <section class="panel">
-        <h2>脱敏（可选）</h2>
-        <div class="muted" style="font-size:11.5px;line-height:1.7;margin-bottom:9px">
-          勾中的规则会在导出前改写命中内容；一条都不勾就是纯转换。原始文件不会被改动。
-        </div>
+        <h2>规则</h2>
         <div id="desens-rules" class="desens-rules"><span class="muted">正在读取规则…</span></div>
         <div class="field" style="margin-top:12px">
           <label>遮蔽方式</label>
           <select id="desens-style"></select>
         </div>
         <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);margin-bottom:10px">
-          <input type="checkbox" id="desens-mark"> 在 Word 里用黄色底纹标出被遮掉的位置
+          <input type="checkbox" id="desens-mark"> 黄底标记
         </label>
         <div class="field" style="margin-bottom:0">
           <label title="按原文精确匹配；逗号、分号、换行都能分隔">自定义词</label>
-          <input type="text" id="desens-keywords" placeholder="如：项目代号、客户名、内部编号">
+          <input type="text" id="desens-keywords" placeholder="项目代号、客户名">
         </div>
       </section>
     </div>
 
-    <div class="stack">
+    <div class="stack" id="desens-results" hidden>
       <section class="panel">
-        <h2 style="display:flex;align-items:center;gap:8px">
-          <span>转换结果</span>
-          <button id="desens-download" style="margin-left:auto;padding:5px 12px;font-size:12px" hidden>
-            下载 .docx
-          </button>
-        </h2>
-        <div id="desens-summary" class="muted">提交后这里会显示提取方式、页数、表格 / 图片数量与脱敏统计。</div>
+        <div class="panel-head">
+          <h2>结果</h2>
+          <button id="desens-download" hidden>下载 Word</button>
+        </div>
+        <div id="desens-summary"></div>
       </section>
 
       <section class="panel">
-        <h2 style="display:flex;align-items:center;gap:8px">
-          <span>版面预览</span>
-          <span class="muted" id="desens-preview-note" style="font-weight:400;font-size:11.5px"></span>
-        </h2>
-        <div id="desens-preview" class="desens-preview"><span class="muted">（暂无）</span></div>
+        <div class="panel-head">
+          <h2>预览</h2>
+          <span class="muted" id="desens-preview-note"></span>
+        </div>
+        <div id="desens-preview" class="desens-preview"></div>
       </section>
     </div>
   </div>
 </main>
 
+    </div>
+  </div>
+</div>
+
 <script>
 const $ = (id) => document.getElementById(id);
-let cfg = null;
+const VIEWS = Object.freeze({
+  agent: { title: "金融研究", view: "view-agent" },
+  kb: { title: "知识库", view: "view-kb" },
+  gov: { title: "数据治理", view: "view-gov" },
+  ocr: { title: "OCR", view: "view-ocr" },
+  desens: { title: "脱敏", view: "view-desens" },
+});
 let kbFiles = [];         // 待入库的知识库文件：{file, relPath}
 let kbIgnoredPaths = new Set();  // 已跳过的不支持文件（按相对路径去重）
 let kbState = null;       // /api/kb/status 的最新结果
 let kbLoaded = false;     // 知识库页面是否已拉过状态
+let kbTableCatalog = null;       // /api/kb/tables 的表结构目录
+let kbTableDetail = null;        // 当前选中表的结构预览
+let kbTableSelected = null;      // {project, id}
 let ocrFile = null;       // OCR 测试页选中的文件
 let ocrState = null;      // /api/ocr/status 的最新结果
 let ocrResult = null;     // 最近一次 /api/ocr/test 的结果
@@ -934,6 +1228,10 @@ let desensOpts = null;    // /api/desens/options 的最新结果
 let desensResult = null;  // 最近一次 /api/desens/convert 的结果
 let desensBusy = false;   // 转换进行中（防重复提交）
 let desensLoaded = false; // 是否已经初始化过这一页
+let govFiles = [];        // 待核对文件：{file, relPath}
+let govResult = null;     // 最近一次 /api/gov/scan 的结果
+let govBusy = false;      // 核对进行中（防重复提交）
+let govLoaded = false;    // 是否已经初始化过这一页
 let agentSessionId = "";  // 当前金融研究 Agent 会话
 let agentBusy = false;
 let agentSessions = [];
@@ -1031,50 +1329,95 @@ function fileToB64(file){
 }
 async function init(){
   try{
-    cfg = await api("/api/config");
+    await api("/api/config");
   }catch(err){
-    $("badges").innerHTML = '<span class="badge off">后端无响应</span>';
-    $("brand-sub").textContent = "无法连接后端：" + err.message;
+    $("view-title").textContent = "连接失败";
+    document.title = "连接失败 · 研究工作台";
+    console.error("后端无响应：", err);
     return;
   }
   stripTokenFromUrl();
-  const badges = [
-    cfg.llm_available ? `<span class="badge on">DeepSeek · ${escapeHtml(cfg.llm_model)}</span>`
-                      : `<span class="badge off">DeepSeek 未配置</span>`,
-    `<span class="badge">Agent 会话 · ${escapeHtml(cfg.runs_label)}</span>`,
-    cfg.build ? `<span class="badge on">GUI ${escapeHtml(cfg.build)}</span>`
-              : `<span class="badge off">GUI 版本未知（服务端是旧代码，请重启）</span>`
-  ];
-  $("badges").innerHTML = badges.join("");
+  appNavInit();
   tabsInit();
   kbInit();
+  govInit();
   ocrInit();
   agentInit();
 }
 
 // ---- 顶层模块切换 ----------------------------------------------------
-function switchView(view){
-  const KNOWN = ["agent", "kb", "ocr", "desens"];
-  const target = KNOWN.includes(view) ? view : "agent";
-  $("view-agent").hidden = target !== "agent";
-  $("view-kb").hidden = target !== "kb";
-  $("view-ocr").hidden = target !== "ocr";
-  $("view-desens").hidden = target !== "desens";
-  document.querySelectorAll("#tabs .tab").forEach(b=>{
-    b.classList.toggle("active", b.dataset.view === target);
-  });
-  const SUBTITLE = {
-    agent: "当前场景：金融研究 Agent · MCP 数据 + 确定性计算",
-    kb: "当前场景：知识库问答 · 本地检索 + 引用追溯",
-    ocr: "当前场景：OCR 解析对照 · 远程 PP-StructureV3",
-    desens: "当前场景：文件脱敏 · 结构化提取 → 可编辑 Word（版式还原）"
+function appNavIsMobile(){
+  return window.matchMedia("(max-width: 900px)").matches;
+}
+
+function appNavSet(open, options){
+  const mobile = appNavIsMobile();
+  const nav = $("app-nav");
+  nav.classList.toggle("open", mobile && !!open);
+  nav.classList.toggle("collapsed", !mobile && !open);
+  $("app-nav-scrim").classList.toggle("open", mobile && !!open);
+  $("app-nav-toggle").setAttribute("aria-expanded", String(!!open));
+  if(!(options && options.silent)){
+    try { localStorage.setItem("comps_nav_open", open ? "1" : "0"); } catch(e){}
+  }
+}
+
+function appNavInit(){
+  let open = true;
+  try {
+    const saved = localStorage.getItem("comps_nav_open");
+    if(saved === "0") open = false;
+  } catch(e){}
+  if(appNavIsMobile()) open = false;
+  appNavSet(open, {silent:true});
+  $("app-nav-toggle").onclick = ()=>{
+    const nav = $("app-nav");
+    const visible = appNavIsMobile()
+      ? nav.classList.contains("open")
+      : !nav.classList.contains("collapsed");
+    appNavSet(!visible);
   };
-  $("brand-sub").textContent = SUBTITLE[target];
+  $("app-nav-scrim").onclick = ()=> appNavSet(false);
+  document.addEventListener("keydown", event=>{
+    if(event.key === "Escape" && appNavIsMobile() && $("app-nav").classList.contains("open")){
+      appNavSet(false);
+    }
+  });
+  window.addEventListener("resize", ()=>{
+    const nav = $("app-nav");
+    if(appNavIsMobile()){
+      nav.classList.remove("collapsed");
+      nav.classList.remove("open");
+      $("app-nav-scrim").classList.remove("open");
+      $("app-nav-toggle").setAttribute("aria-expanded", "false");
+      return;
+    }
+    let open = true;
+    try { open = localStorage.getItem("comps_nav_open") !== "0"; } catch(e){}
+    appNavSet(open, {silent:true});
+  });
+}
+
+function switchView(view){
+  const target = Object.hasOwn(VIEWS, view) ? view : "agent";
+  Object.entries(VIEWS).forEach(([name, meta])=>{
+    $(meta.view).hidden = name !== target;
+  });
+  document.querySelectorAll("#tabs .tab").forEach(b=>{
+    const active = b.dataset.view === target;
+    b.classList.toggle("active", active);
+    if(active) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+  });
+  $("view-title").textContent = VIEWS[target].title;
+  document.title = `${VIEWS[target].title} · 研究工作台`;
+  if(appNavIsMobile()) appNavSet(false, {silent:true});
   try { localStorage.setItem("comps_view", target); } catch(e){}
   try {
     history.replaceState(null, "", "#" + target);
   } catch(e){}
   if(target === "kb" && !kbLoaded) refreshKbStatus();
+  if(target === "gov" && !govLoaded) govInit();
   if(target === "agent" && !agentSessionId) agentRestoreSession();
   if(target === "ocr") refreshOcrStatus();
   if(target === "desens" && !desensLoaded) desensInit();
@@ -1173,7 +1516,6 @@ function agentAddMessage(role, content, contentHtml, attachments, artifacts, ses
   if(empty && !box.querySelector(".agent-msg")) box.innerHTML = "";
   const el = document.createElement("div");
   el.className = "agent-msg " + role;
-  const isUser = role === "user";
   const attachmentHtml = (attachments || []).length
       ? '<div class="agent-msg-attachments">'
         + attachments.map(item=>{
@@ -1192,9 +1534,7 @@ function agentAddMessage(role, content, contentHtml, attachments, artifacts, ses
           }).join("")
         + "</div>"
       : "";
-  el.innerHTML = (isUser ? "" : '<div class="agent-avatar" aria-hidden="true">✦</div>')
-    + '<div class="agent-copy">'
-    + (isUser ? "" : '<div class="who">金融研究 Agent</div>')
+  el.innerHTML = '<div class="agent-copy">'
     + `<div class="agent-content">${contentHtml || escapeHtml(content || "")}</div>`
     + attachmentHtml
     + artifactHtml
@@ -1206,10 +1546,7 @@ function agentShowWelcome(){
   const box = $("agent-chat");
   box.innerHTML = `
     <div class="agent-welcome" id="agent-welcome">
-      <div class="agent-welcome-mark" aria-hidden="true">✦</div>
-      <h2>今天想研究什么？</h2>
-      <p>可以查询公司、财务、行情、新闻和宏观数据，也可以带上材料做多轮分析，并按需生成报告。</p>
-      <div class="agent-suggestions">
+      <div class="agent-suggestions" aria-label="常用问题">
         <button type="button" class="agent-suggestion" data-agent-prompt="分析同花顺最近三年的收入、利润和现金流趋势">分析同花顺最近三年的收入、利润和现金流趋势</button>
         <button type="button" class="agent-suggestion" data-agent-prompt="对比同行业公司的估值、增长和盈利能力">对比同行业公司的估值、增长和盈利能力</button>
         <button type="button" class="agent-suggestion" data-agent-prompt="查一下今天的宏观数据和行业新闻">查一下今天的宏观数据和行业新闻</button>
@@ -1317,9 +1654,7 @@ function agentRenderSession(data, options={}){
   $("agent-state-dot").className = "agent-state-dot"
     + (data.state === "running" || data.state === "queued" ? " running" : "")
     + (data.state === "error" ? " error" : "");
-  $("agent-status").innerHTML =
-    `<div><b>${escapeHtml(state)}</b> · ${messages.length} 条消息</div>` +
-    `<div title="${escapeHtml(data.id)}">会话 ${escapeHtml(data.id)}</div>`;
+  $("agent-state-dot").title = state;
   $("agent-session-label").textContent = data.current_goal || "新会话";
 }
 
@@ -1554,10 +1889,9 @@ function tabsInit(){
   });
   let saved = "";
   try { saved = localStorage.getItem("comps_view") || ""; } catch(e){}
-  if(location.hash === "#kb") saved = "kb";
-  if(location.hash === "#ocr") saved = "ocr";
-  if(location.hash === "#desens") saved = "desens";
-  switchView(["agent", "kb", "ocr", "desens"].includes(saved) ? saved : "agent");
+  const hashView = location.hash.slice(1);
+  if(Object.hasOwn(VIEWS, hashView)) saved = hashView;
+  switchView(Object.hasOwn(VIEWS, saved) ? saved : "agent");
 }
 
 // ---- OCR 测试页：本地解析 vs 远程 OCR ---------------------------------
@@ -1587,6 +1921,11 @@ function ocrSetView(mode){
   $("ocr-view-raw").classList.toggle("active", ocrView === "raw");
 }
 
+function ocrSetResultTools(visible){
+  $("ocr-local-copy").hidden = !visible;
+  $("ocr-output-tools").hidden = !visible;
+}
+
 function ocrSetFile(f){
   ocrFile = f || null;
   ocrResult = null;
@@ -1599,7 +1938,8 @@ function ocrSetFile(f){
 
 function ocrLog(lines){
   const box = $("ocr-log");
-  if(!lines || !lines.length){ box.innerHTML = '<span class="muted">尚未提交。</span>'; return; }
+  if(!lines || !lines.length){ box.hidden = true; box.innerHTML = ""; return; }
+  box.hidden = false;
   box.innerHTML = lines.map(l=>{
     const cls = /失败|出错|不可用/.test(l) ? "l-err" : (/完成|成功/.test(l) ? "l-ok" : "");
     return `<div class="${cls}">${escapeHtml(l)}</div>`;
@@ -1612,7 +1952,7 @@ async function refreshOcrStatus(){
     ocrState = await api("/api/ocr/status");
     renderOcrStatus();
   }catch(err){
-    $("ocr-stats").innerHTML = pill(false, "读取状态失败：" + err.message, "warn");
+    $("ocr-stats").innerHTML = `<div class="status-line"><span class="status-dot err"></span><span>读取失败：${escapeHtml(err.message)}</span></div>`;
   }
 }
 
@@ -1620,20 +1960,21 @@ function renderOcrStatus(){
   const s = ocrState || {}, h = s.health || {}, on = !!h.ok;
   const pageText = Number(s.max_pages) > 0 ? `单文件最多 ${s.max_pages} 页` : "单文件不限页";
   const timeoutText = Number(s.timeout) > 0 ? `客户端超时 ${s.timeout}s` : "客户端不限时";
-  const head = [
-    pill(on, on ? "服务在线" : "服务不可用", on ? "ok" : "warn"),
-    pill(!!s.configured, s.configured ? "已配置地址" : "未配置 COMPS_OCR_URL", s.configured ? "ok" : "warn"),
-    pill(!!s.token_set, s.token_set ? "已设访问口令" : "未设口令（不校验）", s.token_set ? "ok" : "warn")
-  ].join(" ");
+  const label = on ? "在线" : (s.configured ? "离线" : "未配置");
+  const tone = on ? "ok" : "err";
   const rows = [
     ["地址", s.url || "（空）"],
+    ["后端", s.provider === "gateway" ? `PaddleOCR-VL 网关 · ${s.model || ""}` : "Windows PP-StructureV3"],
     ["引擎", `${h.engine || "?"} ${h.engine_version || ""}`.trim()],
     ["已关闭子模块", (h.disabled_modules || []).join("、") || "无（全部启用）"],
+    ["访问口令", s.token_set ? "已设置" : "未设置"],
     ["渲染参数", `${s.dpi} DPI · ${pageText} · ${timeoutText}`],
     ["解析器指纹", s.signature || ""]
-  ].map(([k,v])=>`<div style="flex-basis:100%"><span class="muted">${k}</span> ${escapeHtml(String(v))}</div>`).join("");
-  const note = h.note ? `<div style="flex-basis:100%" class="muted">说明：${escapeHtml(h.note)}</div>` : "";
-  $("ocr-stats").innerHTML = `${head}<div style="flex-basis:100%;font-size:12.5px;line-height:1.9;margin-top:8px">${rows}${note}</div>`;
+  ].map(([k,v])=>`<div><span>${k}</span> <b>${escapeHtml(String(v))}</b></div>`).join("");
+  const note = h.note ? `<div>${escapeHtml(h.note)}</div>` : "";
+  $("ocr-stats").innerHTML =
+    `<div class="status-line"><span class="status-dot ${tone}"></span><span>${label}</span></div>`
+    + `<details class="utility"><summary>连接</summary><div class="detail-list">${rows}${note}</div></details>`;
 }
 
 async function ocrRun(){
@@ -1676,7 +2017,7 @@ async function ocrRun(){
   }finally{
     clearInterval(ticker);
     clearTimeout(guard);
-    ocrBusy = false; btn.disabled = false; btn.textContent = "开始解析";
+    ocrBusy = false; btn.disabled = false; btn.textContent = "解析";
   }
 }
 
@@ -1690,14 +2031,17 @@ function renderOcrResult(res){
   const box = $("ocr-compare"), pre = $("ocr-text"), chars = $("ocr-chars");
   const localPre = $("ocr-local-text"), localChars = $("ocr-local-chars");
   if(!res){
-    box.innerHTML = '<span class="muted">提交后这里会显示本地解析与远程 OCR 两边的结果。</span>';
-    localPre.innerHTML = '<span class="muted">（暂无）</span>';
-    pre.innerHTML = '<span class="muted">（暂无）</span>';
-    $("ocr-rendered").innerHTML = '<span class="muted">（暂无）</span>';
+    $("ocr-results").hidden = true;
+    box.innerHTML = "";
+    localPre.textContent = "";
+    pre.textContent = "";
+    $("ocr-rendered").innerHTML = "";
     localChars.textContent = "";
     chars.textContent = "";
+    ocrSetResultTools(false);
     return;
   }
+  $("ocr-results").hidden = false;
   const local = res.local || {}, ocr = res.ocr || {};
   const localLines = [
     `判定：<b>${local.ok ? "本地解析可用" : "本地解析不可用"}</b>（类型 ${escapeHtml(local.kind || "?")}，`
@@ -1727,16 +2071,15 @@ function renderOcrResult(res){
     + ` ${fmtSize(res.bytes || 0)}</span><div class="lines">${ocrLines.join("<br>")}</div></div>`;
 
   const localText = local.text || "";
-  localPre.innerHTML = localText.trim()
-    ? escapeHtml(localText)
-    : '<span class="muted">（本地解析没有产出任何文本 —— 扫描件、纯图片 PDF 或编码完全对不上的文件都是这样）</span>';
+  localPre.textContent = localText.trim() ? localText : "—";
   localChars.textContent = localText ? `${localText.length} 字符` : "";
 
   $("ocr-rendered").innerHTML = (ocr.ok && ocr.html)
     ? ocr.html
-    : '<span class="muted">（没有 OCR 正文）</span>';
-  pre.textContent = (ocr.ok && ocr.text) ? ocr.text : "（没有 OCR 正文）";
+    : "";
+  pre.textContent = (ocr.ok && ocr.text) ? ocr.text : "";
   chars.textContent = (ocr.ok && ocr.chars) ? `${ocr.chars} 字符` : "";
+  ocrSetResultTools(true);
   ocrSetView(ocrView);
 }
 
@@ -1776,10 +2119,9 @@ async function loadDesensOptions(){
   try{
     desensOpts = await api("/api/desens/options");
     $("desens-rules").innerHTML = (desensOpts.rules || []).map(r=>`
-      <label><input type="checkbox" value="${escapeHtml(r.id)}">
-        <span>${escapeHtml(r.title)}
-          <span class="note"> · ${escapeHtml(r.note || "")} · 例 ${escapeHtml(r.sample || "")}</span>
-        </span>
+      <label title="${escapeHtml(r.note || "")}${r.sample ? " · 例 " + escapeHtml(r.sample) : ""}">
+        <input type="checkbox" value="${escapeHtml(r.id)}">
+        <span>${escapeHtml(r.title)}</span>
       </label>`).join("") || '<span class="muted">（没有内置规则）</span>';
     $("desens-style").innerHTML = (desensOpts.styles || []).map(s=>
       `<option value="${escapeHtml(s.id)}" title="${escapeHtml(s.note || "")}">${escapeHtml(s.title)}</option>`).join("");
@@ -1799,25 +2141,27 @@ async function loadDesensOptions(){
 function renderDesensModeNote(){
   const mode = $("desens-mode").value;
   const hit = ((desensOpts && desensOpts.modes) || []).find(m=>m.id === mode);
-  $("desens-mode-note").textContent = hit ? hit.note : "";
+  $("desens-mode").title = hit ? hit.note : "";
 }
 
 function desensSetFile(f){
   desensFile = f || null;
   desensResult = null;
+  $("desens-results").hidden = true;
   $("desens-download").hidden = true;
   $("desens-file-list").innerHTML = desensFile
     ? `<li><span class="nm" title="${escapeHtml(desensFile.name)}">${escapeHtml(desensFile.name)}</span>
          <span class="sz">${fmtSize(desensFile.size)}</span></li>`
     : "";
-  $("desens-summary").innerHTML = '<span class="muted">提交后这里会显示提取方式、页数、表格 / 图片数量与脱敏统计。</span>';
-  $("desens-preview").innerHTML = '<span class="muted">（暂无）</span>';
+  $("desens-summary").innerHTML = "";
+  $("desens-preview").innerHTML = "";
   $("desens-preview-note").textContent = "";
 }
 
 function desensLog(lines){
   const box = $("desens-log");
-  if(!lines || !lines.length){ box.innerHTML = '<span class="muted">尚未提交。</span>'; return; }
+  if(!lines || !lines.length){ box.hidden = true; box.innerHTML = ""; return; }
+  box.hidden = false;
   box.innerHTML = lines.map(l=>{
     const cls = /失败|出错|不可用|需要 OCR/.test(l) ? "l-err" : (/完成|成功|导出/.test(l) ? "l-ok" : "");
     return `<div class="${cls}">${escapeHtml(l)}</div>`;
@@ -1873,11 +2217,12 @@ async function desensRun(){
   }catch(err){
     const msg = err.name === "AbortError" ? "等待超过 20 分钟，已放弃" : err.message;
     desensLog([`失败：${msg}`]);
+    $("desens-results").hidden = false;
     $("desens-summary").innerHTML = `<div class="error-card">${escapeHtml(msg)}</div>`;
   }finally{
     clearInterval(ticker);
     clearTimeout(guard);
-    desensBusy = false; btn.disabled = false; btn.textContent = "开始转换";
+    desensBusy = false; btn.disabled = false; btn.textContent = "转换";
   }
 }
 
@@ -1913,14 +2258,354 @@ function renderDesensResult(res){
   $("desens-preview-note").textContent =
     `${res.preview_pages || 0} / ${s.pages || 0} 页 · 被遮掉的位置用黄色标出`;
   $("desens-preview").innerHTML = res.preview_html || '<span class="muted">（没有可预览的内容）</span>';
+  $("desens-results").hidden = false;
   const dl = $("desens-download");
   dl.textContent = `下载 ${res.docx.name}`;
   dl.hidden = false;
 }
 
+// ---- 数据治理：文件台账 / 跨文件差异 --------------------------------
+function govInit(){
+  if(govLoaded) return;
+  govLoaded = true;
+  const dz = $("gov-dropzone");
+  $("gov-files").onchange = (e)=>{ govAddFiles(e.target.files); e.target.value = ""; };
+  $("gov-folder-pick").onclick = ()=> $("gov-folder").click();
+  $("gov-folder").onchange = (e)=>{ govAddFiles(e.target.files); e.target.value = ""; };
+  ["dragenter","dragover"].forEach(ev=>dz.addEventListener(ev, (e)=>{ e.preventDefault(); dz.classList.add("over"); }));
+  ["dragleave","drop"].forEach(ev=>dz.addEventListener(ev, (e)=>{ e.preventDefault(); dz.classList.remove("over"); }));
+  dz.addEventListener("drop", async (e)=>{
+    if(!e.dataTransfer) return;
+    govSetLog(["正在读取拖入的文件与子文件夹…"]);
+    try{ govAddEntries(await kbDropEntries(e.dataTransfer)); }
+    catch(err){ govSetLog(["读取拖入的文件夹失败：" + err.message]); }
+  });
+  $("gov-run").onclick = govScan;
+  $("gov-clear").onclick = govClear;
+  $("gov-export-conflicts").onclick = govExportConflicts;
+  $("gov-export-ledger").onclick = govExportLedger;
+  $("gov-conflict-body").onclick = (e)=>{
+    const button = e.target.closest("button[data-gov-id]");
+    if(!button) return;
+    govReview(button.dataset.govId, button.dataset.govAction, button.dataset.govChosen || "");
+  };
+  govRenderFiles();
+}
+
+function govAddFiles(list){
+  const entries = [];
+  for(const file of Array.from(list || [])){
+    if(file && file.name) entries.push(kbEntry(file, file.webkitRelativePath || file.name));
+  }
+  govAddEntries(entries);
+}
+
+function govAddEntries(entries){
+  for(const entry of entries || []){
+    if(!entry || !entry.file) continue;
+    if(kbJunk(entry.relPath)) continue;
+    const prior = govFiles.findIndex(item=>item.relPath === entry.relPath);
+    if(prior >= 0) govFiles[prior] = entry;
+    else govFiles.push(entry);
+  }
+  govRenderFiles();
+}
+
+function govRenderFiles(){
+  const box = $("gov-upload-list");
+  const total = govFiles.reduce((sum,item)=>sum + (item.file.size || 0), 0);
+  $("gov-count").textContent = govFiles.length ? `${govFiles.length} 个文件 · ${fmtSize(total)}` : "";
+  if(!govFiles.length){ box.innerHTML = ""; return; }
+  const shown = govFiles.slice(0, 300);
+  box.innerHTML = shown.map((item,index)=>`
+    <li><span class="nm" title="${escapeHtml(item.relPath)}">${escapeHtml(item.relPath)}</span>
+        <span class="sz">${fmtSize(item.file.size)}</span>
+        <button class="rm" data-i="${index}" title="移除">×</button></li>`).join("")
+    + (govFiles.length > shown.length
+        ? `<li style="border:none;padding:2px 2px 0;font-size:11px" class="muted">列表只预览前 ${shown.length} 个，剩余 ${govFiles.length - shown.length} 个仍会一起核对</li>` : "");
+  box.querySelectorAll(".rm").forEach(button=>{
+    button.onclick = ()=>{ govFiles.splice(Number(button.dataset.i), 1); govRenderFiles(); };
+  });
+}
+
+function govSetLog(lines){
+  const box = $("gov-log");
+  if(!lines || !lines.length){ box.hidden = true; box.innerHTML = ""; return; }
+  box.hidden = false;
+  box.innerHTML = lines.map(line=>{
+    const cls = /失败|出错|错误|中断/.test(line) ? "l-err" : (/完成|成功|已确认|已忽略/.test(line) ? "l-ok" : "");
+    return `<div class="${cls}">${escapeHtml(line)}</div>`;
+  }).join("");
+  box.scrollTop = box.scrollHeight;
+}
+
+function govSetBusy(busy){
+  govBusy = !!busy;
+  const button = $("gov-run");
+  button.disabled = govBusy;
+  button.textContent = govBusy ? "解析与核对中…" : "生成台账与差异";
+}
+
+async function govScan(){
+  if(govBusy) return;
+  if(!govFiles.length){ govSetLog(["请先选择至少一个文件。"]); return; }
+  govSetBusy(true);
+  govResult = null;
+  $("gov-summary").innerHTML = "";
+  $("gov-ledger").innerHTML = "";
+  $("gov-notes").innerHTML = "";
+  $("gov-empty").hidden = false;
+  $("gov-empty").innerHTML = "正在解析文件并生成台账，首次处理 PDF/扫描件会慢一些。";
+  $("gov-conflicts-wrap").hidden = true;
+  $("gov-facts-wrap").hidden = true;
+  $("gov-export-ledger").disabled = true;
+  $("gov-export-conflicts").disabled = true;
+  try{
+    const files = [];
+    for(let index=0; index<govFiles.length; index++){
+      const item = govFiles[index];
+      govSetLog([`正在读取 ${index + 1}/${govFiles.length}：${item.relPath}`]);
+      files.push({name: item.relPath, data: await fileToB64(item.file)});
+    }
+    const tolerance = Number($("gov-tolerance").value);
+    const payload = {
+      files,
+      options: {
+        tolerance_pct: Number.isFinite(tolerance) ? tolerance : 0.1,
+        default_period: ($("gov-default-period").value || "").trim(),
+        include_generic: !!$("gov-generic").checked,
+      },
+    };
+    govSetLog(["上传完成，正在解析与核对…"]);
+    const result = await uploadJson("/api/gov/scan", JSON.stringify(payload), {
+      onUploaded: ()=> govSetLog(["文件已上传，服务端正在解析与核对…"]),
+    });
+    if(result && result.error) throw new Error(result.error);
+    govResult = result;
+    govRenderResult(result);
+    govSetLog([
+      `核对完成：${result.summary.files} 个文件，${result.summary.facts} 条事实，${result.summary.conflicts} 条差异。`,
+      result.summary.parse_failed ? `${result.summary.parse_failed} 个文件解析失败，详见左侧台账。` : "所有文件均完成解析。",
+    ]);
+  }catch(err){
+    govSetLog(["核对失败：" + err.message]);
+    $("gov-empty").innerHTML = "核对没有完成。请查看下方日志；可以删掉解析失败的文件后重试，或换成文字版/可复制文本的文件。";
+  }finally{
+    govSetBusy(false);
+  }
+}
+
+function govRecount(){
+  if(!govResult || !govResult.summary) return;
+  const conflicts = govResult.conflicts || [];
+  govResult.summary.conflicts = conflicts.length;
+  govResult.summary.pending = conflicts.filter(item=>item.review_status === "待确认").length;
+  govResult.summary.confirmed = conflicts.filter(item=>item.review_status === "已确认").length;
+  govResult.summary.ignored = conflicts.filter(item=>item.review_status === "已忽略").length;
+}
+
+function govRenderResult(result){
+  const summary = result.summary || {};
+  $("gov-summary").innerHTML = [
+    `<span><b>${Number(summary.files || 0)}</b> 文件</span>`,
+    `<span><b>${Number(summary.parsed || 0)}</b> 解析成功</span>`,
+    `<span><b>${Number(summary.facts || 0)}</b> 条事实</span>`,
+    `<span><b>${Number(summary.conflicts || 0)}</b> 条差异</span>`,
+    `<span><b>${Number(summary.pending || 0)}</b> 待确认</span>`,
+    summary.duplicates ? `<span class="pill warn">${Number(summary.duplicates)} 个重复文件</span>` : "",
+    summary.parse_failed ? `<span class="pill err">${Number(summary.parse_failed)} 个解析失败</span>` : "",
+  ].join("");
+
+  const ledger = result.ledger || [];
+  $("gov-ledger").innerHTML = ledger.map(file=>{
+    const statusTone = file.status === "final" ? "ok" : (file.status === "draft" || file.status === "old" ? "warn" : "");
+    const parsePill = file.parse_ok ? '<span class="pill ok">已解析</span>' : '<span class="pill err">解析失败</span>';
+    const duplicate = file.duplicate_of
+      ? `<span class="pill warn">重复：${escapeHtml(file.duplicate_of)}</span>` : "";
+    const note = file.parse_note
+      ? `<div class="gov-file-note">${escapeHtml(file.parse_note)}</div>` : "";
+    return `<div class="gov-file">
+      <div class="gov-file-head"><span class="nm" title="${escapeHtml(file.name)}">${escapeHtml(file.name)}</span>
+        <span class="pill ${statusTone}">${escapeHtml(file.status_label)}</span></div>
+      <div class="gov-file-meta">
+        <span>${escapeHtml((file.ext || "未知").toUpperCase())}</span>
+        <span>${escapeHtml(file.size_label || "")}</span>
+        <span>${escapeHtml(file.entity || "未识别主体")}</span>
+        <span>${escapeHtml(file.period || "未标期间")}</span>
+        <span>${Number(file.fact_count || 0)} 条事实</span>
+        ${parsePill}${duplicate}
+      </div>${note}</div>`;
+  }).join("");
+
+  govRenderConflicts();
+  govRenderFacts();
+  $("gov-notes").innerHTML = (result.notes || []).map(note=>`<div>· ${escapeHtml(note)}</div>`).join("");
+  $("gov-export-ledger").disabled = !ledger.length;
+}
+
+function govConflictRow(conflict){
+  const tone = conflict.severity === "高" ? "err" : (conflict.severity === "中" ? "warn" : "ok");
+  const review = conflict.review_status === "待确认"
+    ? '<span class="pill warn">待确认</span>'
+    : `<span class="pill ${conflict.review_status === "已确认" ? "ok" : ""}">${escapeHtml(conflict.review_status)}</span>`;
+  const chosen = conflict.review_chosen
+    ? `<div class="srcsmall">采用 ${escapeHtml(conflict.review_chosen.toUpperCase())}</div>` : "";
+  const actions = conflict.review_status === "待确认"
+    ? `<button class="adopt" data-gov-id="${conflict.id}" data-gov-action="confirmed" data-gov-chosen="a">采用A</button>
+       <button class="adopt" data-gov-id="${conflict.id}" data-gov-action="confirmed" data-gov-chosen="b">采用B</button>
+       <button class="ignore" data-gov-id="${conflict.id}" data-gov-action="ignored">忽略</button>`
+    : `<button data-gov-id="${conflict.id}" data-gov-action="reset">撤销</button>`;
+  return `<tr>
+    <td class="metric"><b>${escapeHtml(conflict.metric)}</b>
+      <small>${escapeHtml(conflict.entity)} · ${escapeHtml(conflict.period)}</small></td>
+    <td><div class="value a">${escapeHtml(conflict.a.display)}</div>
+      <div class="srcsmall">${escapeHtml(conflict.a.file)}<br>${escapeHtml(conflict.a.status_label)} · ${escapeHtml(conflict.a.locator)}</div></td>
+    <td><div class="value b">${escapeHtml(conflict.b.display)}</div>
+      <div class="srcsmall">${escapeHtml(conflict.b.file)}<br>${escapeHtml(conflict.b.status_label)} · ${escapeHtml(conflict.b.locator)}</div></td>
+    <td><span class="pill ${tone}">${escapeHtml(conflict.difference)}</span></td>
+    <td><span class="pill ${tone}">${escapeHtml(conflict.type_label)}</span>
+      <div class="reason">${escapeHtml(conflict.reason)}</div></td>
+    <td class="reason">${escapeHtml(conflict.suggestion)}</td>
+    <td>${review}${chosen}${conflict.reviewed_at ? `<div class="srcsmall">${escapeHtml(conflict.reviewed_at)}</div>` : ""}</td>
+    <td class="acts">${actions}</td>
+  </tr>`;
+}
+
+function govRenderConflicts(){
+  const conflicts = (govResult && govResult.conflicts) || [];
+  $("gov-conflict-body").innerHTML = conflicts.map(govConflictRow).join("");
+  $("gov-conflict-count").textContent = conflicts.length
+    ? `${conflicts.length} 条 · ${conflicts.filter(item=>item.review_status === "待确认").length} 条待确认`
+    : "";
+  $("gov-conflicts-wrap").hidden = !conflicts.length;
+  $("gov-export-conflicts").disabled = !conflicts.length;
+  if(!conflicts.length){
+    $("gov-empty").hidden = false;
+    const summary = (govResult && govResult.summary) || {};
+    $("gov-empty").innerHTML = Number(summary.facts || 0)
+      ? "扫描完成，没有发现同一主体/指标/期间下的跨文件数值差异。<br>可以展开下方“抽取事实”检查识别结果，或调整容差后重扫。"
+      : "扫描完成，但没有抽取到可比较的关键指标。<br>请确认文件是文字版；扫描件需要先做 OCR，或在左侧填写默认期间后重试。";
+  }else{
+    $("gov-empty").hidden = true;
+  }
+}
+
+function govRenderFacts(){
+  const facts = (govResult && govResult.facts) || [];
+  const wrap = $("gov-facts-wrap");
+  wrap.hidden = !facts.length;
+  $("gov-facts-summary").textContent = `查看抽取事实（${facts.length}${facts.length > 500 ? "，显示前 500" : ""}）`;
+  $("gov-fact-body").innerHTML = facts.slice(0, 500).map(fact=>`<tr>
+    <td>${escapeHtml(fact.entity)}</td>
+    <td>${escapeHtml(fact.metric)}</td>
+    <td>${escapeHtml(fact.period)}</td>
+    <td class="value">${escapeHtml(fact.display)}</td>
+    <td>${escapeHtml(fact.file)}</td>
+    <td>${escapeHtml(fact.locator)}</td>
+    <td>${Number(fact.confidence || 0).toFixed(2)}</td>
+  </tr>`).join("");
+}
+
+async function govReview(conflictId, action, chosen){
+  if(!conflictId || !govResult) return;
+  try{
+    const result = await api("/api/gov/feedback", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({conflict_id: conflictId, action, chosen}),
+    });
+    if(result.error) throw new Error(result.error);
+    const conflict = (govResult.conflicts || []).find(item=>item.id === conflictId);
+    if(conflict){
+      if(action === "reset"){
+        conflict.review_status = "待确认";
+        conflict.review_action = "";
+        conflict.review_chosen = "";
+        conflict.reviewed_at = "";
+      }else if(action === "ignored"){
+        conflict.review_status = "已忽略";
+        conflict.review_action = "ignored";
+        conflict.review_chosen = "";
+        conflict.reviewed_at = (result.review || {}).ts || "";
+      }else{
+        conflict.review_status = "已确认";
+        conflict.review_action = "confirmed";
+        conflict.review_chosen = chosen;
+        conflict.reviewed_at = (result.review || {}).ts || "";
+      }
+    }
+    govRecount();
+    govRenderResult(govResult);
+    govSetLog([action === "reset" ? "已撤销人工结论。" : (action === "ignored" ? "已忽略这条差异。" : `已确认采用 ${chosen.toUpperCase()}。`)]);
+  }catch(err){
+    govSetLog(["保存人工结论失败：" + err.message]);
+  }
+}
+
+function govCsvCell(value){
+  const text = String(value ?? "");
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function govDownloadCsv(filename, rows){
+  const text = "\ufeff" + rows.map(row=>row.map(govCsvCell).join(",")).join("\r\n");
+  const blob = new Blob([text], {type: "text/csv;charset=utf-8"});
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url), 1500);
+}
+
+function govExportConflicts(){
+  const conflicts = (govResult && govResult.conflicts) || [];
+  if(!conflicts.length) return;
+  const rows = [["主体","指标","期间","差异类型","严重度","A文件","A值","A定位","B文件","B值","B定位","差异","原因","建议","人工状态","采用项","确认时间"]];
+  conflicts.forEach(c=>rows.push([
+    c.entity, c.metric, c.period, c.type_label, c.severity,
+    c.a.file, c.a.display, c.a.locator, c.b.file, c.b.display, c.b.locator,
+    c.difference, c.reason, c.suggestion, c.review_status, c.review_chosen, c.reviewed_at,
+  ]));
+  govDownloadCsv("跨文件差异清单.csv", rows);
+}
+
+function govExportLedger(){
+  const ledger = (govResult && govResult.ledger) || [];
+  if(!ledger.length) return;
+  const rows = [["文件","格式","大小","版本标记","主体","期间","解析状态","事实数","重复文件","SHA256","解析说明"]];
+  ledger.forEach(file=>rows.push([
+    file.name, file.ext, file.size_label, file.status_label, file.entity, file.period,
+    file.parse_ok ? "成功" : "失败", file.fact_count, file.duplicate_of,
+    file.sha256, file.parse_note,
+  ]));
+  govDownloadCsv("文件台账.csv", rows);
+}
+
+function govClear(){
+  govFiles = [];
+  govResult = null;
+  $("gov-summary").innerHTML = "";
+  $("gov-ledger").innerHTML = "";
+  $("gov-conflict-body").innerHTML = "";
+  $("gov-conflict-count").textContent = "";
+  $("gov-facts-wrap").hidden = true;
+  $("gov-conflicts-wrap").hidden = true;
+  $("gov-notes").innerHTML = "";
+  $("gov-empty").hidden = false;
+  $("gov-empty").innerHTML = "上传同一批走访、尽调、报表文件后点“生成台账与差异”。<br>系统只做只读核对：先找同一主体、同一指标、同一期间的不同值，再提示单位、版本和疑似录入错误。";
+  $("gov-export-ledger").disabled = true;
+  $("gov-export-conflicts").disabled = true;
+  govSetLog([]);
+  govRenderFiles();
+}
+
 // ---- 知识库问答 ------------------------------------------------------
 const KB_JUNK_NAMES = new Set(["Thumbs.db", "desktop.ini", "index.db", "name.txt"]);
 const KB_JUNK_DIRS = new Set(["__MACOSX", "__pycache__", "node_modules", ".git", ".svn"]);
+const KB_SEND_ICON = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 19V5m0 0-6 6m6-6 6 6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 function kbInit(){
   const dz = $("kb-dropzone");
@@ -1938,13 +2623,35 @@ function kbInit(){
   $("kb-submit").onclick = kbUpload;
   $("kb-clear-files").onclick = ()=>{ kbFiles = []; kbIgnoredPaths = new Set(); renderKbFiles(); };
   $("kb-refresh").onclick = ()=> refreshKbStatus(true);
+  $("kb-open-tables").onclick = ()=> kbTablesOpen();
+  $("kb-table-close").onclick = kbTablesClose;
+  $("kb-table-backdrop").onclick = kbTablesClose;
+  ["kb-table-scope","kb-table-period","kb-table-type"].forEach(id=>{
+    $(id).onchange = ()=> kbTableApplyFilters();
+  });
+  $("kb-table-list").addEventListener("click", (e)=>{
+    const button = e.target.closest("button[data-table-id]");
+    if(button) kbTableLoad(button.dataset.tableProject || "", Number(button.dataset.tableId));
+  });
+  $("kb-table-more").onclick = kbTableLoadMore;
   $("kb-ask").onclick = kbAsk;
   $("kb-rebuild").onclick = ()=> kbRebuild(false);
   $("kb-force").onclick = ()=> kbRebuild(true);
   $("kb-question").addEventListener("keydown", kbQuestionKeydown);
   $("kb-docs").addEventListener("click", (e)=>{
+    const tableBtn = e.target.closest("button[data-table-doc]");
+    if(tableBtn){
+      kbTablesOpen({
+        project: tableBtn.dataset.tableProject || "",
+        document: tableBtn.dataset.tableDoc || "",
+      });
+      return;
+    }
     const btn = e.target.closest("button[data-del]");
     if(btn) kbDelete(btn.dataset.del, btn.dataset.cat || "");
+  });
+  document.addEventListener("keydown", (e)=>{
+    if(e.key === "Escape" && !$("kb-table-modal").hidden) kbTablesClose();
   });
   renderKbFiles();
 }
@@ -2066,7 +2773,8 @@ function renderKbFiles(){
 
 function kbSetLog(lines){
   const box = $("kb-log");
-  if(!lines.length){ box.innerHTML = '<span class="muted">尚未上传。</span>'; return; }
+  if(!lines.length){ box.hidden = true; box.innerHTML = ""; return; }
+  box.hidden = false;
   box.innerHTML = lines.map(l=>{
     const cls = /失败|出错|拦截/.test(l) ? "l-err" : (/完成|✓/.test(l) ? "l-ok" : "");
     return `<div class="${cls}">${escapeHtml(l)}</div>`;
@@ -2081,7 +2789,7 @@ function pill(ok, text, tone){
 async function refreshKbStatus(verbose){
   try{ kbState = await api("/api/kb/status"); }
   catch(err){
-    $("kb-stats").innerHTML = `<span class="pill err">读取失败</span><span class="muted">${escapeHtml(err.message)}</span>`;
+    $("kb-stats").innerHTML = `<span class="status-line"><span class="status-dot err"></span><span>读取失败：${escapeHtml(err.message)}</span></span>`;
     if(verbose) kbSetLog(["读取知识库状态失败：" + err.message]);
     return;
   }
@@ -2095,27 +2803,33 @@ function renderKbStatus(){
   if(!s) return;
   const v = s.vector || {};
   const projects = s.projects || [];
+  const tableCount = Number(s.tables || 0);
+  const tableRows = Number(s.table_rows || 0);
   $("kb-stats").innerHTML =
-    `<span>分类 <b>${projects.length}</b></span>` +
-    `<span>文档 <b>${s.documents}</b></span>` +
-    `<span>文本块 <b>${s.chunks}</b></span>` +
-    `<span class="muted">目录 ${escapeHtml(s.projects_dir || "")}</span>`;
+    `<span><b>${projects.length}</b> 分类</span>` +
+    `<span><b>${s.documents}</b> 文档</span>` +
+    `<span><b>${Number(s.chunks || 0).toLocaleString("zh-CN")}</b> 块</span>` +
+    `<span><b>${tableCount}</b> 表 · ${tableRows.toLocaleString("zh-CN")} 行</span>`;
+  $("kb-open-tables").textContent = tableCount
+    ? `查看报表结构 · ${tableCount} 张表 / ${tableRows.toLocaleString("zh-CN")} 行`
+    : "查看报表结构";
+  $("kb-open-tables").disabled = !tableCount;
   $("kb-cats").innerHTML = projects.length
-    ? projects.map(p=>`<span class="pill" title="${escapeHtml(p.dir || "")}">`
-        + `${escapeHtml(p.name)} · ${p.documents} 个文件</span>`).join("")
-    : '<span class="muted" style="font-size:11.5px">暂无分类：上传文件时填一个项目分类即可创建</span>';
+    ? projects.map(p=>`<span title="${escapeHtml(p.dir || "")}">`
+        + `<b>${escapeHtml(p.name)}</b> · ${p.documents}</span>`).join("")
+    : '<span>未分类</span>';
   const coverage = v.coverage == null ? "—" : (v.coverage * 100).toFixed(0) + "%";
-  $("kb-vector").innerHTML =
-    (v.enabled ? pill(!!v.ready, v.ready ? "向量就绪" : "向量未就绪")
-               : pill(false, "向量已关闭", "warn")) +
-    `<span>覆盖率 <b>${coverage}</b>（${v.vectors ?? 0}/${v.chunks ?? 0} 块）</span>` +
-    (v.dim ? `<span class="muted">${v.dim} 维</span>` : "") +
-    (v.pending ? `<span class="pill warn">待补算 ${v.pending}</span>` : "") +
-    (v.reason ? `<span class="muted">${escapeHtml(v.reason)}</span>` : "") +
-    (v.last_error ? `<span class="pill err">上次错误：${escapeHtml(v.last_error.slice(0,120))}</span>` : "");
+  const vectorTone = (!v.enabled || !v.ready || v.last_error) ? (v.last_error ? "err" : "warn") : "ok";
+  const vectorLabel = !v.enabled ? "向量已关闭"
+    : (v.ready ? `向量就绪 · ${coverage}` : `向量未就绪 · ${coverage}`);
+  $("kb-vector").innerHTML = `<span class="status-dot ${vectorTone}"></span>`
+    + `<span>${escapeHtml(vectorLabel)}</span>`
+    + (v.pending ? `<span>· 待补算 ${v.pending}</span>` : "");
   const em = s.embedding || {};
-  let modelLine = `模型：${em.model || ""}（本地目录 ${em.local_path || ""}）`;
-  if(!v.ready && !em.using_venv){
+  let modelLine = em.provider === "gateway"
+    ? `模型：${em.model || ""}（内网网关 ${em.base_url || ""}）`
+    : `模型：${em.model || ""}（本地目录 ${em.local_path || ""}）`;
+  if(em.provider !== "gateway" && !v.ready && !em.using_venv){
     modelLine += em.venv_exists
       ? `　⚠ 当前服务用系统 Python ${em.python || ""} 启动，向量不可用（依赖装在项目 .venv 里）。`
         + `请改用 .venv 启动：.venv/bin/python gui.py，或双击「启动GUI.command / 启动网页版.command」后刷新本页。`
@@ -2127,19 +2841,17 @@ function renderKbStatus(){
   if(!llm.available){
     $("kb-door").innerHTML = '<div class="door">未配置模型 API Key：问答只会返回检索到的原文片段（不做结论生成）。</div>';
   } else if(!llm.internal_egress_allowed){
-    $("kb-door").innerHTML = '<div class="door">数据边界开关已启用（KB_BLOCK_INTERNAL_EGRESS=1）：知识库正文不会发往公网模型端点，问答将退化为"只给原文片段"，直到改用内网模型端点为或显式批准外发。</div>';
+    $("kb-door").innerHTML = '<div class="door">仅检索模式：知识库正文不会发往模型端点。</div>';
   } else if(!/^https?:\/\/(localhost|127\.|10\.|192\.168\.|172\.)/i.test(llm.base_url || "")){
-    $("kb-door").innerHTML = `<div class="door">注意：当前模型端点是 <b>${escapeHtml(llm.base_url || "")}</b>（公网）。`
-      + `问答会把检索到的知识库正文随问题一起发往该端点；`
-      + `如资料不能外发，请改为内网模型端点，或设置 <code>KB_BLOCK_INTERNAL_EGRESS=1</code> 让问答只返回原文片段。</div>`;
+    $("kb-door").innerHTML = `<div class="door">知识库正文会发送到公网模型 <b>${escapeHtml(llm.base_url || "")}</b>。</div>`;
   } else {
-    $("kb-door").innerHTML = `<div class="muted" style="font-size:11.5px">模型端点为 ${escapeHtml(llm.base_url || "")}；当前策略：${escapeHtml(llm.internal_egress_reason || "")}</div>`;
+    $("kb-door").innerHTML = "";
   }
   const files = s.files || [];
   $("kb-doc-count").textContent = files.length ? `${files.length} 个文件` : "";
   const docs = $("kb-docs");
   if(!files.length){
-    docs.innerHTML = '<li class="muted" style="border:none">暂无文件</li>';
+    docs.innerHTML = "";
   } else {
     const badNote = (note)=> /质量|无文字层|解析失败|不支持的格式|需 OCR/.test(note || "");
     docs.innerHTML = files.map(f=>`
@@ -2150,18 +2862,273 @@ function renderKbStatus(){
           <span class="pill">${escapeHtml(f.project || "未分类")}</span>
           ${f.note && badNote(f.note) ? `<span class="pill warn" title="${escapeHtml(f.note)}">解析异常</span>` : ""}
         </span>
+        ${f.tables ? `<button type="button" class="tbl"
+          data-table-project="${escapeHtml(f.project_key || f.project || "")}"
+          data-table-doc="${escapeHtml(f.title || f.name || "")}"
+          title="查看这份文件的结构化表头和全部行">结构 ${Number(f.tables)}</button>` : ""}
         ${f.deletable ? `<button class="rm" data-del="${escapeHtml(f.rel_path || f.name || f.title || "")}" data-cat="${escapeHtml(f.project || "")}" title="删除并同步清理索引">×</button>` : ""}
       </li>`).join("");
   }
   // 全局搜索永远排第一：忘了文件放哪个分类时选中它就能在所有库里搜
   const scopeSelect = $("kb-ask-scope");
   const previousScope = scopeSelect.value;
-  scopeSelect.innerHTML = ['<option value="">全局搜索（所有知识库）</option>']
-    .concat(projects.map(p=>`<option value="${escapeHtml(p.name)}">${escapeHtml(p.name)} · ${p.documents} 个文件</option>`))
+  scopeSelect.innerHTML = ['<option value="">全部知识库</option>']
+    .concat(projects.map(p=>`<option value="${escapeHtml(p.name)}">${escapeHtml(p.name)} · ${p.documents}</option>`))
     .join("");
   if(Array.from(scopeSelect.options).some(o=>o.value === previousScope)) scopeSelect.value = previousScope;
   $("kb-category-list").innerHTML = projects
     .map(p=>`<option value="${escapeHtml(p.name)}"></option>`).join("");
+}
+
+const KB_TABLE_PREVIEW_LIMIT = 200;
+
+function kbTableProjectValue(table){
+  return String((table && (table.project_key || table.project)) || "");
+}
+
+function kbTableFilteredTables(catalog, scope, period, reportType){
+  return ((catalog && catalog.tables) || []).filter(table=>
+    (!scope || kbTableProjectValue(table) === scope)
+    && (!period || table.period === period)
+    && (!reportType || table.report_type === reportType)
+  );
+}
+
+function kbTableOptionHtml(value, label){
+  return `<option value="${escapeHtml(String(value || ""))}">${escapeHtml(String(label || ""))}</option>`;
+}
+
+function kbTableRenderFilters(catalog){
+  const tables = (catalog && catalog.tables) || [];
+  const projects = new Map();
+  tables.forEach(table=>{
+    const value = kbTableProjectValue(table);
+    if(value && !projects.has(value)) projects.set(value, table.project || value);
+  });
+  $("kb-table-scope").innerHTML = kbTableOptionHtml("", "全部分类")
+    + Array.from(projects, ([value, label])=>kbTableOptionHtml(value, label)).join("");
+  $("kb-table-period").innerHTML = kbTableOptionHtml("", "全部期间")
+    + (catalog.periods || []).map(period=>kbTableOptionHtml(period, period)).join("");
+  $("kb-table-type").innerHTML = kbTableOptionHtml("", "全部类型")
+    + (catalog.report_types || []).map(type=>kbTableOptionHtml(type, type)).join("");
+}
+
+function kbTableListHtml(tables, selected){
+  if(!tables.length) return '<li class="kb-table-empty">没有符合条件的结构化表。</li>';
+  return tables.map(table=>{
+    const project = kbTableProjectValue(table);
+    const active = selected && Number(selected.id) === Number(table.id)
+      && String(selected.project) === project;
+    const period = table.period || "未标期间";
+    const type = table.report_type || "数据表";
+    const documentName = table.document_title || table.file_name || "";
+    return `<li><button type="button" class="${active ? "active" : ""}"
+      data-table-project="${escapeHtml(project)}" data-table-id="${Number(table.id)}">
+      <b>${escapeHtml(period)} · ${escapeHtml(type)}</b>
+      <span title="${escapeHtml(documentName)}">${escapeHtml(documentName)}</span>
+      <small>${Number(table.row_count || 0)} 行 × ${Number(table.column_count || 0)} 列 · ${escapeHtml(table.sheet_name || "表格")}</small>
+    </button></li>`;
+  }).join("");
+}
+
+function kbTableMetaHtml(detail){
+  const table = (detail && detail.table) || {};
+  const total = Number(detail && detail.row_count != null ? detail.row_count : table.row_count) || 0;
+  const shown = ((detail && detail.rows) || []).length;
+  const columns = ((detail && detail.columns) || []).length;
+  return `<span><b>${escapeHtml(table.period || "未标期间")} · ${escapeHtml(table.report_type || "数据表")}</b></span>`
+    + `<span>${escapeHtml(table.document_title || table.file_name || "")}</span>`
+    + `<span class="pill">${total} 行 × ${columns} 列</span>`
+    + `<span class="pill">${escapeHtml(table.sheet_name || "表格")}</span>`
+    + (table.header_row != null ? `<span>原表头第 ${Number(table.header_row)} 行</span>` : "")
+    + `<span class="pill ${shown >= total ? "ok" : "warn"}">${shown >= total ? "全部行已显示" : `显示前 ${shown}/${total} 行`}</span>`;
+}
+
+function kbTablePreviewHtml(detail){
+  const columns = (detail && detail.columns) || [];
+  const rows = (detail && detail.rows) || [];
+  if(!columns.length){
+    return '<div class="kb-table-empty">这张表没有可显示的列。</div>';
+  }
+  if(!rows.length){
+    return '<div class="kb-table-empty">这张表已经识别出表头，但没有数据行。</div>';
+  }
+  const head = '<tr><th>原表行</th>' + columns.map(column=>{
+    const display = column.display_name || column.name || "";
+    const hint = [column.name, column.data_type].filter(Boolean).join(" · ");
+    return `<th title="${escapeHtml(hint)}">${escapeHtml(display)}</th>`;
+  }).join("") + '</tr>';
+  const body = rows.map(row=>{
+    const values = row.values || {};
+    const cells = columns.map(column=>{
+      const value = values[column.name] == null ? "" : String(values[column.name]);
+      return `<td title="${escapeHtml(value)}">${escapeHtml(value)}</td>`;
+    }).join("");
+    return `<tr><td>${Number(row.row_number)}</td>${cells}</tr>`;
+  }).join("");
+  return `<table class="kb-table-grid"><thead>${head}</thead><tbody>${body}</tbody></table>`;
+}
+
+function kbTableRenderList(tables){
+  $("kb-table-list").innerHTML = kbTableListHtml(tables, kbTableSelected);
+}
+
+function kbTableUpdateMore(detail){
+  const button = $("kb-table-more");
+  const total = Number(detail && detail.row_count) || 0;
+  const shown = ((detail && detail.rows) || []).length;
+  button.hidden = !(detail && detail.has_more);
+  button.disabled = false;
+  button.textContent = `加载更多（已显示 ${shown}/${total} 行）`;
+}
+
+async function kbTableLoad(project, tableId){
+  const requestedProject = String(project || "");
+  const requestedId = Number(tableId);
+  kbTableSelected = {project: requestedProject, id: requestedId};
+  document.querySelectorAll("#kb-table-list button").forEach(button=>{
+    button.classList.toggle("active",
+      button.dataset.tableProject === kbTableSelected.project
+      && Number(button.dataset.tableId) === kbTableSelected.id);
+  });
+  $("kb-table-meta").textContent = "读取这张表…";
+  $("kb-table-preview").innerHTML = '<div class="kb-table-empty">读取本地索引…</div>';
+  $("kb-table-more").hidden = true;
+  const query = new URLSearchParams({
+    project: kbTableSelected.project,
+    id: String(kbTableSelected.id),
+    limit: String(KB_TABLE_PREVIEW_LIMIT),
+  });
+  try{
+    const detail = await api("/api/kb/table?" + query.toString());
+    if(!kbTableSelected || kbTableSelected.id !== requestedId
+        || kbTableSelected.project !== requestedProject) return;
+    kbTableDetail = detail;
+    $("kb-table-meta").innerHTML = kbTableMetaHtml(detail);
+    $("kb-table-preview").innerHTML = kbTablePreviewHtml(detail);
+    kbTableUpdateMore(detail);
+  }catch(err){
+    if(!kbTableSelected || kbTableSelected.id !== requestedId
+        || kbTableSelected.project !== requestedProject) return;
+    kbTableDetail = null;
+    $("kb-table-more").hidden = true;
+    $("kb-table-meta").textContent = "读取失败";
+    $("kb-table-preview").innerHTML =
+      `<div class="kb-table-empty">读取失败：${escapeHtml(err.message)}</div>`;
+  }
+}
+
+async function kbTableLoadMore(){
+  const current = kbTableDetail;
+  if(!current || !current.has_more || !kbTableSelected) return;
+  const project = kbTableSelected.project;
+  const tableId = kbTableSelected.id;
+  const button = $("kb-table-more");
+  button.disabled = true;
+  button.textContent = "加载中…";
+  const query = new URLSearchParams({
+    project,
+    id: String(tableId),
+    limit: String(KB_TABLE_PREVIEW_LIMIT),
+    offset: String((current.rows || []).length),
+  });
+  try{
+    const page = await api("/api/kb/table?" + query.toString());
+    if(kbTableDetail !== current || !kbTableSelected
+        || kbTableSelected.project !== project
+        || kbTableSelected.id !== tableId) return;
+    kbTableDetail = {
+      ...page,
+      rows: [...(current.rows || []), ...(page.rows || [])],
+      offset: 0,
+    };
+    $("kb-table-meta").innerHTML = kbTableMetaHtml(kbTableDetail);
+    $("kb-table-preview").innerHTML = kbTablePreviewHtml(kbTableDetail);
+    kbTableUpdateMore(kbTableDetail);
+  }catch(err){
+    button.disabled = false;
+    button.textContent = "加载失败，重试";
+  }
+}
+
+function kbTableApplyFilters(){
+  const tables = kbTableFilteredTables(
+    kbTableCatalog,
+    $("kb-table-scope").value,
+    $("kb-table-period").value,
+    $("kb-table-type").value,
+  );
+  const rows = tables.reduce((sum, table)=>sum + Number(table.row_count || 0), 0);
+  $("kb-table-count").textContent = `${tables.length} 张表 · ${rows.toLocaleString("zh-CN")} 行`;
+  kbTableRenderList(tables);
+  if(!tables.length){
+    kbTableSelected = null;
+    kbTableDetail = null;
+    $("kb-table-more").hidden = true;
+    $("kb-table-meta").textContent = "没有符合条件的表";
+    $("kb-table-preview").innerHTML = '<div class="kb-table-empty">调整上方筛选条件后再试。</div>';
+    return;
+  }
+  const current = kbTableSelected && tables.find(table=>
+    Number(table.id) === Number(kbTableSelected.id)
+    && kbTableProjectValue(table) === String(kbTableSelected.project));
+  const target = current || tables[0];
+  if(!kbTableDetail
+      || Number(kbTableDetail.table.id) !== Number(target.id)
+      || kbTableProjectValue(kbTableDetail.table) !== kbTableProjectValue(target)){
+    kbTableLoad(kbTableProjectValue(target), target.id);
+  }
+}
+
+async function kbTablesOpen(initial){
+  $("kb-table-modal").hidden = false;
+  if(!kbTableCatalog){
+    $("kb-table-count").textContent = "读取中…";
+    $("kb-table-list").innerHTML = '<li class="kb-table-empty">正在读取本地表结构…</li>';
+    $("kb-table-meta").textContent = "读取本地索引";
+    $("kb-table-preview").innerHTML = '<div class="kb-table-empty">正在读取表头和行…</div>';
+    try{
+      kbTableCatalog = await api("/api/kb/tables");
+    }catch(err){
+      $("kb-table-count").textContent = "读取失败";
+      $("kb-table-list").innerHTML = '<li class="kb-table-empty">读取失败</li>';
+      $("kb-table-meta").textContent = "读取失败";
+      $("kb-table-preview").innerHTML =
+        `<div class="kb-table-empty">读取失败：${escapeHtml(err.message)}</div>`;
+      return;
+    }
+    kbTableRenderFilters(kbTableCatalog);
+  }
+
+  if(initial && (initial.project || initial.document)){
+    const tables = kbTableCatalog.tables || [];
+    const requestedProject = String(initial.project || "");
+    const projectTable = tables.find(table=>
+      kbTableProjectValue(table) === requestedProject || table.project === requestedProject);
+    const project = projectTable ? kbTableProjectValue(projectTable) : requestedProject;
+    const scope = $("kb-table-scope");
+    scope.value = Array.from(scope.options).some(option=>option.value === project) ? project : "";
+    $("kb-table-period").value = "";
+    $("kb-table-type").value = "";
+    const selected = tables.find(table=>
+      (!scope.value || kbTableProjectValue(table) === scope.value)
+      && [table.document_title, table.file_name].includes(initial.document));
+    kbTableSelected = selected
+      ? {project: kbTableProjectValue(selected), id: selected.id}
+      : null;
+  }
+  kbTableApplyFilters();
+  $("kb-table-close").focus();
+}
+
+function kbTablesClose(){
+  $("kb-table-modal").hidden = true;
+}
+
+function kbTablesInvalidate(){
+  kbTableCatalog = null;
+  kbTableDetail = null;
+  kbTableSelected = null;
 }
 
 const KB_BATCH_BYTES = 24 * 1024 * 1024;
@@ -2280,16 +3247,17 @@ async function kbUpload(){
     for(const f of failed) lines.push(`失败 ${f.name}：${f.error}`);
     kbSetLog(lines);
     kbIgnoredPaths = new Set(); renderKbFiles();
+    kbTablesInvalidate();
     if(lastStatus) { kbState = lastStatus; renderKbStatus(); }
   }catch(err){
     const lines = [];
-    if(doneBatches) lines.push(`前 ${doneBatches} 批已入库，第 ${doneBatches + 1} 批失败；成功批次已从待入库列表移除，直接点「入库 / 更新知识库」只会补传剩余文件。`);
+    if(doneBatches) lines.push(`前 ${doneBatches} 批已入库，第 ${doneBatches + 1} 批失败；成功批次已从待入库列表移除，直接点「入库」只会补传剩余文件。`);
     lines.push("入库失败：" + err.message);
     kbSetLog(lines);
     if(lastStatus) { kbState = lastStatus; renderKbStatus(); }
   }finally{
     stopProcessingTimer();
-    btn.disabled = false; btn.textContent = "入库 / 更新知识库";
+    btn.disabled = false; btn.textContent = "入库";
   }
 }
 
@@ -2310,6 +3278,7 @@ async function kbDelete(name, category){
       body: JSON.stringify({name, category: category || ""})
     });
     kbSetLog([`已删除 ${res.removed || name} 及其索引，原内容不会再被检索到。`]);
+    kbTablesInvalidate();
     if(res.status){ kbState = res.status; renderKbStatus(); }
   }catch(err){
     kbSetLog(["删除失败：" + err.message]);
@@ -2383,14 +3352,193 @@ function kbCitationsHtml(citations){
       + `<div class="tags">${tags}</div></div>`
       + `</details>`;
   }).join("");
-  const usedCount = citations.filter(c=>c.used).length;
-  const hint = usedCount < citations.length
-    ? `<div class="muted" style="font-size:11.5px;margin-top:6px">`
-      + `标「仅召回·未使用」的条目只是本次检索里最接近的候选，不代表答案依据；`
-      + `如果一条都没被引用，说明资料里没有能回答这个问题的内容。</div>`
+  return `<details class="srcs"><summary>引文来源 · 点开查看原文</summary>`
+    + rows + `</details>`;
+}
+
+function kbCitationLinks(indices, citations){
+  const known = new Map((citations || []).map(c=>[c.index, c]));
+  return (indices || []).map(n=>{
+    const cite = known.get(n);
+    const title = cite
+      ? `${cite.project ? cite.project + " / " : ""}${cite.source || ""}`
+        + (cite.section ? " · " + cite.section : "")
+      : "";
+    return `<span class="cite" data-cite-n="${n}" title="${escapeHtml(title)}">[${n}]</span>`;
+  }).join(" ");
+}
+
+function kbComparisonRowsHtml(rows, periods, citations){
+  return (rows || []).map(row=>{
+    const values = (Array.isArray(row.values) && row.values.length)
+      ? row.values
+      : periods.map((period, index)=>({
+          period,
+          display: index === 0 ? row.prior_display
+            : (index === 1 ? row.current_display : "—"),
+        }));
+    const changes = (Array.isArray(row.changes) && row.changes.length)
+      ? row.changes
+      : periods.slice(0, -1).map((period, index)=>({
+          from: period,
+          to: periods[index + 1],
+          delta_display: index === 0 ? row.delta_display : "—",
+          pct_display: index === 0 ? row.pct_display : "—",
+        }));
+    const badge = row.requested ? ' <span class="pill ok">问题指定</span>' : "";
+    const valueCells = values.map(value=>
+      `<td>${escapeHtml(value && value.display != null ? value.display : "—")}</td>`
+    ).join("");
+    const changeCells = changes.map(change=>{
+      const deltaClass = change && change.missing
+        ? "delta-missing"
+        : (String((change && change.delta_display) || "").startsWith("-")
+          ? "delta-down" : "delta-up");
+      return `<td class="${deltaClass}">${escapeHtml((change && change.delta_display) || "—")}</td>`
+        + `<td class="${deltaClass}">${escapeHtml((change && change.pct_display) || "—")}</td>`;
+    }).join("");
+    return `<tr><td>${escapeHtml(row.metric || "")}${badge}`
+      + (row.sources && row.sources.length ? " " + kbCitationLinks(row.sources, citations || []) : "")
+      + `</td>${valueCells}${changeCells}</tr>`;
+  }).join("");
+}
+
+function kbComparisonGroupHtml(group, periods, citations){
+  const rows = kbComparisonRowsHtml(group.rows, periods, citations);
+  const periodHeads = periods.map(period=>`<th>${escapeHtml(period)}</th>`).join("");
+  const changeHeads = periods.slice(0, -1).map((period, index)=>
+    `<th>${escapeHtml(period)} → ${escapeHtml(periods[index + 1])} 变化额</th>`
+    + `<th>${escapeHtml(period)} → ${escapeHtml(periods[index + 1])} 变化率</th>`
+  ).join("");
+  const note = group.note
+    ? `<div class="kb-compare-note">${escapeHtml(group.note)}</div>` : "";
+  return `<section class="kb-compare-group"><h3>${escapeHtml(group.report_type || "对比")}`
+    + `<span class="muted">口径：${escapeHtml(group.basis || "—")}</span></h3>`
+    + `<div class="table-wrap"><table><thead><tr><th>指标</th>`
+    + periodHeads + changeHeads
+    + `</tr></thead><tbody>${rows}</tbody></table></div>`
+    + note + `</section>`;
+}
+
+function kbComparisonHtml(comparison){
+  if(!comparison || !comparison.available
+      || (!(comparison.groups || []).length && !(comparison.all_groups || []).length)) return "";
+  const periods = comparison.periods || [];
+  if(periods.length < 2) return "";
+  const citations = comparison.citations || [];
+  const groups = (comparison.groups || []).map(group=>
+    kbComparisonGroupHtml(group, periods, citations)
+  ).join("");
+  const allGroups = comparison.all_groups || [];
+  const counts = comparison.counts || {};
+  const allCount = counts.all || allGroups.reduce((sum, group)=>sum + (group.rows || []).length, 0);
+  const keyCount = counts.key || (comparison.groups || []).reduce((sum, group)=>sum + (group.rows || []).length, 0);
+  const allHtml = allGroups.length && allCount > keyCount
+    ? `<details class="kb-compare-all"><summary>展开全部可比科目（${allCount} 项，含关键指标）</summary>`
+      + allGroups.map(group=>kbComparisonGroupHtml(group, periods, citations)).join("")
+      + `</details>` : "";
+  const charts = (comparison.charts || []).map(chart=>
+    `<div class="kb-chart" role="img" aria-label="${escapeHtml(chart.title || "对比图")}">${chart.svg || ""}</div>`
+  ).join("");
+  const notes = (comparison.notes || []).length
+    ? `<div class="kb-compare-note">${comparison.notes.map(escapeHtml).join("<br>")}</div>` : "";
+  return `<section class="kb-compare"><div class="kb-compare-head">数据对比`
+    + `<span class="muted">程序计算 · ${periods.map(escapeHtml).join(" → ")}</span></div>`
+    + groups + allHtml + charts + notes + `</section>`;
+}
+
+function kbAnswerToolsHtml(res){
+  const comparison = res && res.comparison;
+  const csv = comparison && comparison.available
+    ? `<button type="button" data-kb-export="csv" title="导出全部对比数据，可用 Excel 打开">对比 CSV</button>`
     : "";
-  return `<details class="srcs" open><summary>引文来源（${citations.length}）· 其中 ${usedCount} 条被回答引用 · 点文件名展开原文</summary>`
-    + rows + hint + `</details>`;
+  const scope = res && res.scope ? `到「${escapeHtml(res.scope)}」` : "到当前知识库";
+  return `<div class="kb-answer-tools"><span class="label">导出</span>`
+    + `<button type="button" data-kb-export="docx" title="导出正文、全部对比表、图表和引文">Word 报告</button>`
+    + `<button type="button" data-kb-export="md" title="导出可编辑的 Markdown 文本">Markdown</button>`
+    + csv
+    + `<span style="flex:1"></span>`
+    + `<button type="button" data-kb-archive="1" title="生成 Word 并直接写入知识库${scope}">存入知识库</button>`
+    + `<span class="kb-export-status" role="status"></span></div>`;
+}
+
+function kbExportFilename(response, format){
+  const disposition = (response.headers && response.headers.get("Content-Disposition")) || "";
+  const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+  if(encoded){
+    try{ return decodeURIComponent(encoded[1]); }catch(err){}
+  }
+  const ascii = disposition.match(/filename="?([^";]+)"?/i);
+  if(ascii) return ascii[1];
+  return `知识库问答.${format}`;
+}
+
+async function kbExportAnswer(res, format, button){
+  const tools = button.closest(".kb-answer-tools");
+  const status = tools && tools.querySelector(".kb-export-status");
+  const original = button.textContent;
+  button.disabled = true;
+  button.textContent = "导出中…";
+  if(status){ status.className = "kb-export-status"; status.textContent = ""; }
+  try{
+    const response = await fetch("/api/kb/export", {
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({format, result:res}),
+    });
+    if(!response.ok){
+      let detail = response.status + " " + response.statusText;
+      try{ const body = await response.json(); detail = body.error || detail; }catch(err){}
+      throw new Error(detail);
+    }
+    const blob = await response.blob();
+    const filename = kbExportFilename(response, format);
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url), 1500);
+    if(status){ status.className = "kb-export-status ok"; status.textContent = "已导出：" + filename; }
+  }catch(err){
+    if(status){ status.className = "kb-export-status err"; status.textContent = "导出失败：" + err.message; }
+  }finally{
+    button.disabled = false;
+    button.textContent = original;
+  }
+}
+
+async function kbArchiveAnswer(res, button){
+  const tools = button.closest(".kb-answer-tools");
+  const status = tools && tools.querySelector(".kb-export-status");
+  const original = button.textContent;
+  const category = (res.scope && res.scope !== "全部")
+    ? res.scope
+    : ($("kb-ask-scope").value || "未分类");
+  button.disabled = true;
+  button.textContent = "入库中…";
+  if(status){ status.className = "kb-export-status"; status.textContent = "正在生成 Word 并更新索引…"; }
+  try{
+    const response = await fetch("/api/kb/archive", {
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({category, result:res}),
+    });
+    const body = await response.json();
+    if(!response.ok || body.error) throw new Error(body.error || response.statusText);
+    if(body.status){ kbState = body.status; renderKbStatus(); }
+    if(status){
+      status.className = "kb-export-status ok";
+      status.textContent = `已入库：${body.category || category} / ${body.filename || ""}`;
+    }
+  }catch(err){
+    if(status){ status.className = "kb-export-status err"; status.textContent = "入库失败：" + err.message; }
+  }finally{
+    button.disabled = false;
+    button.textContent = original;
+  }
 }
 
 // 正文里的 [1][2] 可以直接展开对应的引文条目
@@ -2402,10 +3550,121 @@ function bindCitationJumps(root){
       const n = Number((el.textContent || "").replace(/\D/g, ""));
       const row = root.querySelector(`.src[data-idx="${n}"]`);
       if(!row) return;
+      const sources = row.closest(".srcs");
+      if(sources) sources.open = true;
       row.open = true;
       row.scrollIntoView({block:"nearest", behavior:"smooth"});
     };
   });
+}
+
+function kbAnswerMeta(res){
+  const sourceLabel = res.query_mode === "structured"
+    ? "结构化查询"
+    : res.answer_source === "llm" ? "模型结论"
+    : (res.answer_source === "exact" ? "程序筛选"
+    : (res.answer_source === "excerpts" ? "原文片段"
+    : (res.answer_source === "unreadable" ? "片段无法识别" : "无命中")));
+  return [
+    `<span>${res.projects > 1 ? "全部知识库 · " + res.projects : (res.scope && res.scope !== "全部" ? "知识库：" + escapeHtml(res.scope) : "全部知识库")}</span>`,
+    `<span>${escapeHtml(sourceLabel)}</span>`,
+    (res.quality && res.quality.bad_ratio > 0.06
+      ? `<span>命中文本坏字符 ${(res.quality.bad_ratio*100).toFixed(0)}%</span>` : ""),
+    (res.llm && res.llm.model && res.llm.used !== false ? `<span>${escapeHtml(res.llm.model)}</span>` : "")
+  ].join("");
+}
+
+function kbAnswerHtml(res){
+  const answerHtml = res.answer_html || kbLinkCitations(res.answer || "", res.citations);
+  const comparisonHtml = kbComparisonHtml(
+    res.comparison ? {...res.comparison, citations: res.citations} : null
+  );
+  const warn = (res.warnings && res.warnings.length)
+    ? `<div class="door" style="margin-top:8px">${res.warnings.map(escapeHtml).join("<br>")}</div>` : "";
+  return answerHtml + comparisonHtml + warn + kbAnswerToolsHtml(res) + kbCitationsHtml(res.citations);
+}
+
+function kbRenderAnswer(node, res){
+  const answerBox = node.querySelector(".ans");
+  answerBox.classList.toggle("rich", Boolean(res.answer_html));
+  answerBox.innerHTML = kbAnswerHtml(res);
+  node.querySelector(".meta").innerHTML = kbAnswerMeta(res);
+  node._kbResult = res;
+  answerBox.querySelectorAll("[data-kb-export]").forEach(button=>{
+    button.onclick = ()=> kbExportAnswer(res, button.dataset.kbExport, button);
+  });
+  const archiveButton = answerBox.querySelector("[data-kb-archive]");
+  if(archiveButton) archiveButton.onclick = ()=> kbArchiveAnswer(res, archiveButton);
+  bindCitationJumps(node);
+}
+
+function kbParseSseBlock(raw){
+  let event = "message";
+  const data = [];
+  String(raw || "").split(/\r?\n/).forEach(line=>{
+    if(line.startsWith("event:")) event = line.slice(6).trim();
+    else if(line.startsWith("data:")) data.push(line.slice(5).replace(/^\s/, ""));
+  });
+  if(!data.length) return null;
+  try{
+    return {event, data: JSON.parse(data.join("\n"))};
+  }catch(err){
+    return null;
+  }
+}
+
+async function kbReadSse(response, onEvent){
+  if(!response.body || !response.body.getReader){
+    (await response.text()).split(/\r?\n\r?\n/).forEach(raw=>{
+      const parsed = kbParseSseBlock(raw);
+      if(parsed) onEvent(parsed);
+    });
+    return;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const consume = ()=>{
+    while(true){
+      const match = buffer.match(/\r?\n\r?\n/);
+      if(!match) return;
+      const raw = buffer.slice(0, match.index);
+      buffer = buffer.slice(match.index + match[0].length);
+      const parsed = kbParseSseBlock(raw);
+      if(parsed) onEvent(parsed);
+    }
+  };
+  while(true){
+    const step = await reader.read();
+    if(step.done) break;
+    buffer += decoder.decode(step.value, {stream:true});
+    consume();
+  }
+  buffer += decoder.decode();
+  consume();
+  if(buffer.trim()){
+    const parsed = kbParseSseBlock(buffer);
+    if(parsed) onEvent(parsed);
+  }
+}
+
+function kbIsNearBottom(el, slack = 96){
+  if(!el) return true;
+  const bottom = Math.max(0, (el.scrollHeight || 0) - (el.clientHeight || 0));
+  return (el.scrollTop || 0) >= bottom - slack;
+}
+
+function kbWheelBreaksFollow(event){
+  return Boolean(event && Number(event.deltaY) < 0);
+}
+
+function kbKeyBreaksFollow(key){
+  return ["PageUp", "ArrowUp", "Home"].includes(String(key || ""));
+}
+
+function kbFollowScrollTop(chat, following, previousTop = 0){
+  if(following) return Math.max(0, (chat.scrollHeight || 0) - (chat.clientHeight || 0));
+  return Math.max(0, Number(previousTop) || 0);
 }
 
 async function kbAsk(){
@@ -2418,8 +3677,63 @@ async function kbAsk(){
   chat.scrollTop = chat.scrollHeight;
   const btn = $("kb-ask");
   btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>检索中…';
+  const answerBox = thinking.querySelector(".ans");
+  const metaBox = thinking.querySelector(".meta");
+  let answerSoFar = "";
+  let pendingText = "";
+  let flushTimer = 0;
+  let finalResult = null;
+  let followStream = true;
+  let expectedScrollTop = null;
+  let touchY = 0;
+  const maxScrollTop = ()=>Math.max(0, (chat.scrollHeight || 0) - (chat.clientHeight || 0));
+  const writeScroll = (top)=>{
+    const target = Math.max(0, Math.min(Number(top) || 0, maxScrollTop()));
+    expectedScrollTop = target;
+    chat.scrollTop = target;
+  };
+  const pauseFollow = ()=>{ followStream = false; };
+  const onChatScroll = ()=>{
+    // 只忽略落到预期目标上的程序滚动；用户拖动滚动条产生的滚动仍需立即生效。
+    if(expectedScrollTop !== null){
+      const atExpected = Math.abs((chat.scrollTop || 0) - expectedScrollTop) <= 1;
+      expectedScrollTop = null;
+      if(atExpected) return;
+    }
+    followStream = kbIsNearBottom(chat, 24);
+  };
+  const onWheel = (event)=>{ if(kbWheelBreaksFollow(event)) pauseFollow(); };
+  const onKeyDown = (event)=>{ if(kbKeyBreaksFollow(event.key)) pauseFollow(); };
+  const onTouchStart = (event)=>{
+    const touch = event.touches && event.touches[0];
+    if(touch) touchY = touch.clientY;
+  };
+  const onTouchMove = (event)=>{
+    const touch = event.touches && event.touches[0];
+    if(touch && touch.clientY > touchY + 2) pauseFollow();
+    if(touch) touchY = touch.clientY;
+  };
+  const scrollToLatest = ()=>{ if(followStream) writeScroll(maxScrollTop()); };
+  chat.addEventListener("scroll", onChatScroll, {passive:true});
+  chat.addEventListener("wheel", onWheel, {passive:true});
+  chat.addEventListener("keydown", onKeyDown);
+  chat.addEventListener("touchstart", onTouchStart, {passive:true});
+  chat.addEventListener("touchmove", onTouchMove, {passive:true});
+  answerBox.textContent = "";
+  const streamText = document.createElement("span");
+  answerBox.appendChild(streamText);
+  const flushPending = ()=>{
+    if(flushTimer){ clearTimeout(flushTimer); flushTimer = 0; }
+    if(!pendingText) return;
+    const chunk = pendingText;
+    pendingText = "";
+    answerSoFar += chunk;
+    answerBox.classList.remove("rich");
+    streamText.appendChild(document.createTextNode(chunk));
+    scrollToLatest();
+  };
   try{
-    const res = await api("/api/kb/ask", {
+    const res = await fetch("/api/kb/ask/stream", {
       method:"POST", headers:{"Content-Type":"application/json"},
       body: JSON.stringify(kbAskPayload(
         question,
@@ -2427,40 +3741,51 @@ async function kbAsk(){
         $("kb-ask-topk").value
       ))
     });
-    const modeLabel = res.retrieval === "hybrid" ? "混合（BM25 + 向量）"
-      : (res.retrieval === "bm25" ? "仅关键词 BM25"
-      : (res.retrieval === "vector" ? "仅向量" : res.retrieval || "—"));
-    const sourceLabel = res.query_mode === "structured"
-      ? "结构化表格查询：数据库筛选与计数"
-      : res.answer_source === "llm" ? "模型结论（依据引用）"
-      : (res.answer_source === "exact" ? "精确筛选：程序生成清单与计数"
-      : (res.answer_source === "excerpts" ? "未用模型：仅原文片段"
-      : (res.answer_source === "unreadable" ? "未用模型：命中片段无法识别" : "无命中")));
-    const v = res.vector || {};
-    const meta = [
-      `<span>${res.projects > 1 ? "全局搜索 · " + res.projects + " 个知识库" : (res.scope && res.scope !== "全部" ? "知识库：" + escapeHtml(res.scope) : "全局搜索")}</span>`,
-      `<span>检索：${escapeHtml(modeLabel)}</span>`,
-      `<span>命中 ${res.hits ?? 0} 块</span>`,
-      (res.bm25_mode === "or" ? `<span>关键词：放宽匹配（无精确命中）</span>` : ""),
-      (v.coverage != null ? `<span>向量覆盖 ${(v.coverage*100).toFixed(0)}%</span>` : ""),
-      `<span>${escapeHtml(sourceLabel)}</span>`,
-      (res.quality && res.quality.bad_ratio > 0.06
-        ? `<span>命中文本坏字符 ${(res.quality.bad_ratio*100).toFixed(0)}%</span>` : ""),
-      (res.llm && res.llm.model && res.llm.used !== false ? `<span>${escapeHtml(res.llm.model)}</span>` : "")
-    ].join("");
-    const warn = (res.warnings && res.warnings.length)
-      ? `<div class="door" style="margin-top:8px">${res.warnings.map(escapeHtml).join("<br>")}</div>` : "";
-    const html = kbLinkCitations(res.answer || "", res.citations)
-      + warn + kbCitationsHtml(res.citations);
-    thinking.querySelector(".ans").innerHTML = html;
-    thinking.querySelector(".meta").innerHTML = meta;
-    bindCitationJumps(thinking);
+    if(!res.ok){
+      let detail = res.status + " " + res.statusText;
+      try { const j = await res.json(); if(j.error) detail = j.error; } catch(e){}
+      throw new Error(detail);
+    }
+    await kbReadSse(res, event=>{
+      if(event.event === "status"){
+        const status = event.data || {};
+        metaBox.textContent = status.message || "处理中…";
+        if(status.stage === "generating" && !answerSoFar) btn.innerHTML = '<span class="spinner"></span>';
+      } else if(event.event === "delta"){
+        pendingText += (event.data && event.data.text) || "";
+        btn.innerHTML = '<span class="spinner"></span>';
+        if(!flushTimer) flushTimer = setTimeout(flushPending, 30);
+      } else if(event.event === "error"){
+        throw new Error((event.data && event.data.error) || "流式生成失败。");
+      } else if(event.event === "done"){
+        finalResult = event.data;
+      }
+    });
+    flushPending();
+    if(!finalResult) throw new Error("流式响应没有返回最终结果。");
+    const previousTop = chat.scrollTop;
+    const wasFollowing = followStream && kbIsNearBottom(chat, 24);
+    kbRenderAnswer(thinking, finalResult);
+    writeScroll(kbFollowScrollTop(chat, wasFollowing, previousTop));
     $("kb-question").value = "";
   }catch(err){
-    thinking.querySelector(".ans").innerHTML = `<span style="color:var(--err)">提问失败：${escapeHtml(err.message)}</span>`;
+    flushPending();
+    const previousTop = chat.scrollTop;
+    const wasFollowing = followStream && kbIsNearBottom(chat, 24);
+    const partial = answerSoFar
+      ? `<div class="muted" style="margin-bottom:6px">已生成的部分内容：</div>${escapeHtml(answerSoFar)}<hr>`
+      : "";
+    answerBox.classList.remove("rich");
+    answerBox.innerHTML = partial
+      + `<span style="color:var(--err)">提问失败：${escapeHtml(err.message)}</span>`;
+    writeScroll(kbFollowScrollTop(chat, wasFollowing, previousTop));
   }finally{
-    btn.disabled = false; btn.textContent = "提问";
-    chat.scrollTop = chat.scrollHeight;
+    chat.removeEventListener("scroll", onChatScroll);
+    chat.removeEventListener("wheel", onWheel);
+    chat.removeEventListener("keydown", onKeyDown);
+    chat.removeEventListener("touchstart", onTouchStart);
+    chat.removeEventListener("touchmove", onTouchMove);
+    btn.disabled = false; btn.innerHTML = KB_SEND_ICON;
   }
 }
 
