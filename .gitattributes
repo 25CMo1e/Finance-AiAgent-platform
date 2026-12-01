@@ -1,0 +1,4 @@
+# Keep Windows launchers directly double-clickable after GitHub checkout/download.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.command text eol=lf

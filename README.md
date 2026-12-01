@@ -80,6 +80,11 @@ python3.12 -m venv .venv
 
 已有 `.venv` 时只需确认其中包含 `langchain`、`langchain-openai` 和 `langgraph`。
 
+Windows 不需要手工执行上面的命令：双击 **`start-web-windows.bat`** 即可。首次运行会
+自动创建 `.venv`、安装运行依赖、生成 `.env`、检查服务器1 模型网关，然后启动局域网网页版。
+前提是这台 Windows 已经安装 **Python 3.10+（推荐 3.12）**，并且当前网络能访问
+`10.128.67.9:30031`。
+
 ### 3.1 图形界面（推荐）
 
 ```bash
@@ -134,9 +139,31 @@ macOS 直接双击 **`启动网页版.command`**，Windows 双击 **`start-web-w
 两条路径都会自动生成临时口令（或在 `.env` 里设置 `COMPS_GUI_TOKEN` 固定口令）并打印分享链接。
 `--lan` 且未给口令时会自动生成 `comps-xxxxxx` 并打印；要完全开放加 `--no-auth`。
 
-**换一台电脑部署（比如换成自己的笔记本）**需要带上：
+**Windows 一键启动说明**
 
-1. **整个项目文件夹**，包括 `.env`（里面是服务器1 内网模型 Key，别外传；多人共享使用建议单独申请一个内网 Key）；
+1. 安装 Python 3.12，安装时勾选 *Add python.exe to PATH*；如需同花顺取数，再安装 Node.js。
+2. 确认 Windows 能访问内网模型网关 `http://10.128.67.9:30031/v1`；不在公司网络时先连 VPN。
+3. 双击 `start-web-windows.bat`。首次运行会自动完成：
+   - 创建项目专用 `.venv`，后续启动不再依赖系统 Python 包；
+   - 安装 `requirements.txt` 以及 `numpy`、`pypdf`、`pdfminer.six`、`PyMuPDF`；
+   - 若没有 `.env`，从 `.env.example` 生成并打开记事本；
+   - 检查 `.env` 中 LLM、Embedding、OCR 三个 Key 是否已填写；
+   - 检查服务器1 的 `/v1/models`、Node.js 和 iFinD Skill，并打印诊断结果；
+   - 启动网页版并打印带访问口令的「同事访问」链接。
+4. 首次弹出记事本时，把三处 `<服务器1 APIKey>` 替换成同一个真实 Key，保存并关闭记事本，
+   安装和启动会自动继续。
+
+> **不是完全零依赖**：启动器不会替你安装 Python、Node.js、iFinD Skill、LibreOffice 或 VPN。
+> 没有 Python 时批处理会给出下载地址；没有 Node.js / iFinD Skill 时只影响同花顺取数，其他页面
+> 仍可启动。旧版 `.doc/.xls/.ppt` 转换还需要另行安装 LibreOffice。
+>
+> 不建议把 macOS 的 `.venv` 拷到 Windows，Windows 必须在自己的机器上重新创建虚拟环境。
+> 首次安装依赖需要能访问 pip 源；公司网络限制外网时，可先设置内部 `PIP_INDEX_URL` 镜像。
+
+**换一台电脑部署（比如换成自己的笔记本）**需要准备：
+
+1. **整个项目代码文件夹**；`.env` 可以带上（里面是服务器1 内网模型 Key，别外传），也可以在
+   首次启动时按提示填写。多人共享使用建议单独申请一个内网 Key；
 2. 该机器上有 **Python 3.10+**（Agent 运行时依赖 LangChain；Windows 安装时记得勾选 *Add python.exe to PATH*）；
 3. 同花顺 `ifind-finance-data` Skill 和 Node.js；MCP 密钥保存在该 Skill 自己的配置文件中；
 4. 不需要拷 `.cache/` 和 `output/`，程序会自动生成。
@@ -153,8 +180,8 @@ caffeinate -i &     # macOS：防止跑任务时机器休眠（可选）
 - **访问口令**：不设 `--token` 时局域网内任何人都能打开并发起任务（会消耗你的 API key），
   所以终端会打印一条 ⚠️ 提醒。口令只防误入，不是加密，别把它当安全边界。
 - **会话归属**：每个人只看到自己的 Agent 会话和上传文件；回答内的文件链接只对当前会话有效。
-- **防火墙**：首次启动 macOS 会弹「是否允许 Python 接受传入网络连接」，选**允许**；
-  没弹出但同事连不上时，去 系统设置 → 网络 → 防火墙 里放行。
+- **防火墙**：首次启动 macOS / Windows 可能询问是否允许 Python 接受传入网络连接，选**允许**；
+  没弹出但同事连不上时，去系统防火墙设置里放行 Python 或 8765 端口。
 - **超出局域网**（跨网段/外网）：不要直接端口映射到公网。要么放在公司内网 VPN 里，
   要么加一层带 HTTPS 和账号体系的反向代理（如 Nginx + Basic Auth），否则等于把 API key 敞开。
 
