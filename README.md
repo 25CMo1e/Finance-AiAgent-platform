@@ -80,10 +80,9 @@ python3.12 -m venv .venv
 
 已有 `.venv` 时只需确认其中包含 `langchain`、`langchain-openai` 和 `langgraph`。
 
-Windows 不需要手工执行上面的命令：双击 **`start-web-windows.bat`** 即可。首次运行会
-自动创建 `.venv`、安装运行依赖、生成 `.env`、检查服务器1 模型网关，然后启动局域网网页版。
-前提是这台 Windows 已经安装 **Python 3.10+（推荐 3.12）**，并且当前网络能访问
-`10.128.67.9:30031`。
+Windows 不需要手工执行上面的命令：双击 **`start-web-windows.bat`** 即可。即使电脑上
+**没有安装 Python 或 Node.js**，首次启动也会自动准备项目专用运行环境，然后创建 `.venv`、
+安装运行依赖、生成 `.env`、检查服务器1 模型网关，并启动局域网网页版。
 
 ### 3.1 图形界面（推荐）
 
@@ -141,32 +140,40 @@ macOS 直接双击 **`启动网页版.command`**，Windows 双击 **`start-web-w
 
 **Windows 一键启动说明**
 
-1. 安装 Python 3.12，安装时勾选 *Add python.exe to PATH*；如需同花顺取数，再安装 Node.js。
-2. 确认 Windows 能访问内网模型网关 `http://10.128.67.9:30031/v1`；不在公司网络时先连 VPN。
-3. 双击 `start-web-windows.bat`。首次运行会自动完成：
+1. 确认 Windows 能访问内网模型网关 `http://10.128.67.9:30031/v1`；不在公司网络时先连 VPN。
+2. 双击 `start-web-windows.bat`。首次运行会自动完成：
+   - 没有 Python 时，从 python.org 下载 Python 3.12，并校验官方 Authenticode 签名后安装到
+     项目内的 `.bootstrap`；不会修改系统 PATH，也不需要管理员权限；
+   - 没有 Node.js 时，从 nodejs.org 下载官方 LTS 便携版，用官方 SHA256 清单校验后解压到
+     `.bootstrap`；只对本次启动进程生效；
    - 创建项目专用 `.venv`，后续启动不再依赖系统 Python 包；
-   - 安装 `requirements.txt` 以及 `numpy`、`pypdf`、`pdfminer.six`、`PyMuPDF`；
+   - 安装 `requirements.txt` 以及 `numpy`、`pypdf`、`pdfminer.six`、`PyMuPDF`；若包被删除
+     或损坏，启动时会自动检测并重新安装；
    - 若没有 `.env`，从 `.env.example` 生成并打开记事本；
    - 检查 `.env` 中 LLM、Embedding、OCR 三个 Key 是否已填写；
    - 自动安装项目内置的 iFinD Skill（已有配置和 Key 不会被覆盖）；
    - 检查服务器1 的 `/v1/models`、Node.js 和 iFinD Skill，并打印诊断结果；
    - 启动网页版并打印带访问口令的「同事访问」链接。
-4. 首次弹出记事本时，把三处 `<服务器1 APIKey>` 替换成同一个真实 Key，保存并关闭记事本，
+3. 首次弹出记事本时，把三处 `<服务器1 APIKey>` 替换成同一个真实 Key，保存并关闭记事本，
    安装和启动会自动继续。
 
-> **不是完全零依赖**：启动器不会替你安装 Python、Node.js、LibreOffice 或 VPN。
-> 官方 iFinD Skill 已内置在 `vendor/ifind-finance-data`，首次启动会自动安装到本机；没有 Node.js
-> 时只影响同花顺取数，其他页面仍可启动。旧版 `.doc/.xls/.ppt` 转换还需要另行安装 LibreOffice。
+> **自动下载仍需要网络**：首次部署必须能访问 `python.org`、`nodejs.org`、pip 源和
+> `10.128.67.9:30031`。公司网络限制外网时，可先配置 `HTTPS_PROXY` 与内部
+> `PIP_INDEX_URL` 镜像，或预先安装 Python/Node.js 后重试。
+>
+> 官方 iFinD Skill 已内置在 `vendor/ifind-finance-data`，首次启动会自动安装到本机。旧版
+> `.doc/.xls/.ppt` 转换仍需要另行安装 LibreOffice，内网 VPN 也必须由电脑使用者配置。
 >
 > 不建议把 macOS 的 `.venv` 拷到 Windows，Windows 必须在自己的机器上重新创建虚拟环境。
-> 首次安装依赖需要能访问 pip 源；公司网络限制外网时，可先设置内部 `PIP_INDEX_URL` 镜像。
 
 **换一台电脑部署（比如换成自己的笔记本）**需要准备：
 
 1. **整个项目代码文件夹**；`.env` 可以带上（里面是服务器1 内网模型 Key，别外传），也可以在
    首次启动时按提示填写。多人共享使用建议单独申请一个内网 Key；
-2. 该机器上有 **Python 3.10+**（Agent 运行时依赖 LangChain；Windows 安装时记得勾选 *Add python.exe to PATH*）；
-3. Node.js；项目内置的 `ifind-finance-data` Skill 会在首次启动时自动安装，MCP 密钥保存在本机 Skill 配置中；
+2. Windows 电脑可直接双击 `start-web-windows.bat`，无需预先安装 Python 或 Node.js；首次启动会
+   自动下载并校验运行环境。macOS 电脑仍需自行准备 Python 3.10+；
+3. 首次启动时要能访问 python.org、nodejs.org、pip 源和内网模型网关；项目内置的
+   `ifind-finance-data` Skill 会自动安装，MCP 密钥保存在本机 Skill 配置中；
 4. 不需要拷 `.cache/` 和 `output/`，程序会自动生成。
 
 长期挂在办公室机器上：

@@ -142,16 +142,61 @@ class WindowsLauncherTests(unittest.TestCase):
             ],
         )
 
-    def test_windows_batch_calls_bootstrap_and_prefers_existing_venv(self):
-        script = (Path(__file__).resolve().parents[1] / "start-web-windows.bat").read_text(
-            encoding="utf-8"
+    def test_dependencies_are_usable_checks_all_runtime_imports(self):
+        runner = mock.Mock(return_value=mock.Mock(returncode=0))
+
+        usable = windows_launcher.dependencies_are_usable(
+            Path("C:/project/.venv/Scripts/python.exe"),
+            runner=runner,
         )
 
-        self.assertIn("-m comps_agent.windows_launcher", script)
-        self.assertLess(
-            script.index(".venv\\Scripts\\python.exe"),
-            script.index("where py"),
+        self.assertTrue(usable)
+        command = runner.call_args.args[0]
+        self.assertEqual(
+            command[:2],
+            [str(Path("C:/project/.venv/Scripts/python.exe")), "-c"],
         )
+        for module in windows_launcher.DEPENDENCY_IMPORTS:
+            self.assertIn(module, command[2])
+        self.assertEqual(runner.call_args.kwargs["timeout"], 60)
+        self.assertFalse(runner.call_args.kwargs["check"])
+
+    def test_dependencies_are_usable_rejects_broken_environment(self):
+        runner = mock.Mock(return_value=mock.Mock(returncode=1))
+
+        usable = windows_launcher.dependencies_are_usable(
+            Path("C:/project/.venv/Scripts/python.exe"),
+            runner=runner,
+        )
+
+        self.assertFalse(usable)
+
+    def test_windows_batch_calls_powershell_bootstrap(self):
+        root = Path(__file__).resolve().parents[1]
+        script = (root / "start-web-windows.bat").read_text(encoding="utf-8-sig")
+
+        self.assertIn("bootstrap-windows.ps1", script)
+        self.assertIn("-ExecutionPolicy Bypass", script)
+        self.assertNotIn("where py", script.lower())
+
+    def test_windows_bootstrap_downloads_and_verifies_runtimes(self):
+        root = Path(__file__).resolve().parents[1]
+        script = (root / "bootstrap-windows.ps1").read_text(encoding="utf-8-sig")
+
+        self.assertIn("https://www.python.org/ftp/python", script)
+        self.assertIn("Get-AuthenticodeSignature", script)
+        self.assertIn("Python Software Foundation", script)
+        self.assertIn("https://nodejs.org/dist/index.json", script)
+        self.assertIn("SHASUMS256.txt", script)
+        self.assertIn("Get-FileHash", script)
+        self.assertIn("SHA256", script)
+        self.assertIn("-m comps_agent.windows_launcher", script)
+
+    def test_bootstrap_directory_is_ignored_by_git(self):
+        root = Path(__file__).resolve().parents[1]
+        ignored = (root / ".gitignore").read_text(encoding="utf-8-sig")
+
+        self.assertIn(".bootstrap/", ignored)
 
 
 if __name__ == "__main__":

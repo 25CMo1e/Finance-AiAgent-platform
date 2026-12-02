@@ -1,7 +1,7 @@
 """Windows 一键启动：建虚拟环境、装依赖、检查配置并启动网页版。
 
-批处理只负责找到 Python；真正的首次安装和诊断放在这里，便于在非 Windows
-环境用单元测试覆盖。模块本身只依赖标准库。
+bootstrap-windows.ps1 负责在缺少 Python / Node.js 时自动下载；这里负责
+创建虚拟环境、修复依赖、检查配置并启动网页。模块本身只依赖标准库。
 """
 
 from __future__ import annotations
@@ -33,6 +33,15 @@ EXTRA_REQUIREMENTS = (
     "pymupdf>=1.24",
 )
 DEPENDENCY_STAMP = ".ai_platform_deps.sha256"
+DEPENDENCY_IMPORTS = (
+    "langchain",
+    "langchain_openai",
+    "langgraph",
+    "numpy",
+    "pypdf",
+    "pdfminer",
+    "fitz",
+)
 DEFAULT_PORT = "8765"
 GATEWAY_TIMEOUT = 8.0
 
@@ -156,6 +165,27 @@ def dependencies_are_current(python: Path, fingerprint: str) -> bool:
         return stamp.read_text(encoding="ascii").strip() == fingerprint
     except OSError:
         return False
+
+
+def dependencies_are_usable(
+    python: Path,
+    *,
+    runner: Callable[..., object] = subprocess.run,
+) -> bool:
+    """确认依赖不仅留有指纹，而且当前解释器确实能导入。"""
+
+    code = "import " + ", ".join(DEPENDENCY_IMPORTS)
+    try:
+        result = runner(
+            [str(python), "-c", code],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return getattr(result, "returncode", 1) == 0
 
 
 def install_dependencies(
@@ -327,10 +357,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         root / "requirements.txt",
         (sys.version_info.major, sys.version_info.minor),
     )
-    if dependencies_are_current(venv_python, fingerprint):
-        print("  · Python 依赖：已安装且与 requirements.txt 一致。")
+    dependencies_current = dependencies_are_current(venv_python, fingerprint)
+    dependencies_usable = (
+        dependencies_current and dependencies_are_usable(venv_python)
+    )
+    if dependencies_current and not dependencies_usable:
+        print("  · Python 依赖文件存在但导入失败：正在自动修复...")
+    if dependencies_usable:
+        print("  · Python 依赖：已安装且可正常导入。")
     else:
-        print("  · 首次运行或依赖有更新：正在安装 Python 依赖（可能需要几分钟）...")
+        print("  · 首次运行、依赖有更新或包缺失：正在安装 Python 依赖（可能需要几分钟）...")
         try:
             install_dependencies(venv_python, root, fingerprint)
         except (OSError, subprocess.CalledProcessError) as exc:
