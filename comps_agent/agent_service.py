@@ -214,12 +214,12 @@ class ReportService:
             {
                 "label": "Markdown 同行报告",
                 "kind": "markdown",
-                "path": str(latest_report.relative_to(self.session.directory)),
+                "path": latest_report.relative_to(self.session.directory).as_posix(),
             },
             {
                 "label": "同行数据表",
                 "kind": "json",
-                "path": str(tables_path.relative_to(self.session.directory)),
+                "path": tables_path.relative_to(self.session.directory).as_posix(),
             },
         ]
         chart_labels = {
@@ -233,7 +233,7 @@ class ReportService:
                     {
                         "label": chart_labels[kind],
                         "kind": "svg",
-                        "path": str(path.relative_to(self.session.directory)),
+                        "path": path.relative_to(self.session.directory).as_posix(),
                     }
                 )
         if export:
@@ -244,7 +244,7 @@ class ReportService:
                         {
                             "label": "Word 报告" if fmt == "docx" else "PDF 报告",
                             "kind": fmt,
-                            "path": str(path.relative_to(self.session.directory)),
+                            "path": path.relative_to(self.session.directory).as_posix(),
                         }
                     )
         result["artifacts"] = artifacts
@@ -337,7 +337,7 @@ class ReportService:
             path = builder(chart_dir / f"{dataset_id}-{kind}.svg")
             if not path.is_file() or not path.read_text(encoding="utf-8").strip():
                 continue
-            relative = str(path.relative_to(self.session.directory))
+            relative = path.relative_to(self.session.directory).as_posix()
             item = {
                 "kind": kind,
                 "label": label,

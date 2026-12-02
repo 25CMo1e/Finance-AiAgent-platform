@@ -16,7 +16,7 @@ Markdown 报告和 SVG 图表；目标公司与可比组由需求解析得出，
 |---|---|---|
 | **工具注册表（skill 化）** | 每个能力声明 名称/说明/参数 schema/数据等级/读写，统一审计 | `tools.py`（`python -m comps_agent.tools` 可查） |
 | 目标公司材料解读 | 收集目标公司发来的文件（公司介绍 / 业务说明 / 财务摘要等），先由模型读出目标公司与材料中提到的同行业公司 | `documents.py` + `llm.interpret_documents` |
-| 扫描件 / 图片 OCR 兜底 | 本地抽不出可用文字时，把 PDF/图片交给内网 PaddleOCR-VL 网关（或 Windows PP-StructureV3）重试；知识库入库与同行比较的材料读取共用同一套 | `ocr.py` + `documents.py`（见 3.5） |
+| 扫描件 / 图片 OCR 兜底 | 本地抽不出可用文字时，把 PDF/图片交给内网 PaddleOCR-VL 网关重试；知识库入库与同行比较的材料读取共用同一套 | `ocr.py` + `documents.py`（见 3.5） |
 | 需求解析 | 从一句话里抽出目标公司 / 可比组 / 赛道 / 关注指标（LLM + 规则兜底） | `plan.py` |
 | 金融研究 Agent | LangChain `create_agent` 自主选择工具、读取结果、继续追问，需要时生成报告 | `langchain_runtime.py` + `agent_runtime.py` + `agent_api.py` |
 | 金融数据采集 | A股、港美股、基金、债券、指数、宏观、公告新闻 | 同花顺 MCP + `mcp_finance.py` |
@@ -148,14 +148,15 @@ macOS 直接双击 **`启动网页版.command`**，Windows 双击 **`start-web-w
    - 安装 `requirements.txt` 以及 `numpy`、`pypdf`、`pdfminer.six`、`PyMuPDF`；
    - 若没有 `.env`，从 `.env.example` 生成并打开记事本；
    - 检查 `.env` 中 LLM、Embedding、OCR 三个 Key 是否已填写；
+   - 自动安装项目内置的 iFinD Skill（已有配置和 Key 不会被覆盖）；
    - 检查服务器1 的 `/v1/models`、Node.js 和 iFinD Skill，并打印诊断结果；
    - 启动网页版并打印带访问口令的「同事访问」链接。
 4. 首次弹出记事本时，把三处 `<服务器1 APIKey>` 替换成同一个真实 Key，保存并关闭记事本，
    安装和启动会自动继续。
 
-> **不是完全零依赖**：启动器不会替你安装 Python、Node.js、iFinD Skill、LibreOffice 或 VPN。
-> 没有 Python 时批处理会给出下载地址；没有 Node.js / iFinD Skill 时只影响同花顺取数，其他页面
-> 仍可启动。旧版 `.doc/.xls/.ppt` 转换还需要另行安装 LibreOffice。
+> **不是完全零依赖**：启动器不会替你安装 Python、Node.js、LibreOffice 或 VPN。
+> 官方 iFinD Skill 已内置在 `vendor/ifind-finance-data`，首次启动会自动安装到本机；没有 Node.js
+> 时只影响同花顺取数，其他页面仍可启动。旧版 `.doc/.xls/.ppt` 转换还需要另行安装 LibreOffice。
 >
 > 不建议把 macOS 的 `.venv` 拷到 Windows，Windows 必须在自己的机器上重新创建虚拟环境。
 > 首次安装依赖需要能访问 pip 源；公司网络限制外网时，可先设置内部 `PIP_INDEX_URL` 镜像。
@@ -165,7 +166,7 @@ macOS 直接双击 **`启动网页版.command`**，Windows 双击 **`start-web-w
 1. **整个项目代码文件夹**；`.env` 可以带上（里面是服务器1 内网模型 Key，别外传），也可以在
    首次启动时按提示填写。多人共享使用建议单独申请一个内网 Key；
 2. 该机器上有 **Python 3.10+**（Agent 运行时依赖 LangChain；Windows 安装时记得勾选 *Add python.exe to PATH*）；
-3. 同花顺 `ifind-finance-data` Skill 和 Node.js；MCP 密钥保存在该 Skill 自己的配置文件中；
+3. Node.js；项目内置的 `ifind-finance-data` Skill 会在首次启动时自动安装，MCP 密钥保存在本机 Skill 配置中；
 4. 不需要拷 `.cache/` 和 `output/`，程序会自动生成。
 
 长期挂在办公室机器上：
@@ -212,7 +213,7 @@ python agent.py "帮我做 XX 公司的同行分析" --files 公司介绍.pdf �
 ```bash
 export DEEPSEEK_API_KEY=<服务器1 APIKey>
 export DEEPSEEK_BASE_URL=http://10.128.67.9:30031/v1
-export DEEPSEEK_MODEL=Qwen3.8-Flash-Next-bQzB
+export DEEPSEEK_MODEL=Qwen36-35B-A3B-QxJr
 python agent.py "..." --llm
 ```
 
@@ -222,14 +223,14 @@ python agent.py "..." --llm
 |---|---|---|
 | `DEEPSEEK_API_KEY` | 服务器1 内网模型 API Key | — |
 | `DEEPSEEK_BASE_URL` | OpenAI 兼容接口地址 | `http://10.128.67.9:30031/v1` |
-| `DEEPSEEK_MODEL` | 对话模型名 | `Qwen3.8-Flash-Next-bQzB` |
-| `KB_LLM_MODEL` | 知识库问答专用模型；需输出正文，推理型模型可能耗尽额度导致正文为空 | `Qwen3.8-Flash-Next-bQzB` |
+| `DEEPSEEK_MODEL` | 对话模型名 | `Qwen36-35B-A3B-QxJr` |
+| `KB_LLM_MODEL` | 知识库问答专用模型；需输出正文，推理型模型可能耗尽额度导致正文为空 | `Qwen36-35B-A3B-QxJr` |
 
 服务器1 当前使用的三类模型：
 
 | 能力 | 模型 | 配置变量 |
 |---|---|---|
-| LLM / 知识库问答 | `Qwen3.8-Flash-Next-bQzB` | `DEEPSEEK_MODEL` / `KB_LLM_MODEL` |
+| LLM / 知识库问答 | `Qwen36-35B-A3B-QxJr` | `DEEPSEEK_MODEL` / `KB_LLM_MODEL` |
 | 向量化 | `Qwen3-Embedding-8B-o9w2` | `KB_EMBEDDING_MODEL` |
 | OCR | `PaddleOCR-VL-15-wZUI` | `COMPS_OCR_MODEL` |
 
@@ -240,20 +241,18 @@ python agent.py "..." --llm
 ### 3.4 本地知识库（BM25 + 向量混合检索）
 
 知识库工具把内部资料按项目分类索引到本地 SQLite（`kb/projects/<分类>/index.db`），检索走
-「关键词（FTS5 + BM25）+ 向量」两路召回，再用 RRF（倒数排名融合）合并。向量默认调用服务器1
-的内网网关 `Qwen3-Embedding-8B-o9w2`；把 `KB_EMBEDDING_BASE_URL` 留空则回退到本地
-`sentence-transformers` 模型。两种模式都只连配置好的地址，不会顺带访问公网。
+「关键词（FTS5 + BM25）+ 向量」两路召回，再用 RRF（倒数排名融合）合并。向量固定调用服务器1
+的内网网关 `Qwen3-Embedding-8B-o9w2`；本项目不加载本地向量模型，也不下载 torch 权重。
+`KB_EMBEDDING_BASE_URL` 留空只会关闭向量召回，不会切换到本地模型。
 
 ```bash
-# 1) 项目自己的虚拟环境（Python 3.12；不要装进系统 Python / bundled runtime）
-uv venv --python /Users/cole/.local/bin/python3.12 .venv
-uv pip install --python .venv/bin/python -r requirements.txt numpy pypdf pdfminer.six
+# 1) 项目虚拟环境（Windows 使用 .venv\Scripts\python.exe）
+uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python -r requirements.txt
 
-# 2) 内网网关模式：只需在 .env 配好
+# 2) 在 .env 配置内网 Embedding 网关
 #    KB_EMBEDDING_BASE_URL / KB_EMBEDDING_API_KEY / KB_EMBEDDING_MODEL
-#    本地模式才需要下面两步（torch + 下载公开权重，约 92MB）
-# uv pip install --python .venv/bin/python torch sentence-transformers huggingface_hub
-# .venv/bin/python -m comps_agent.embedding download
+#    KB_EMBEDDING_MODEL=Qwen3-Embedding-8B-o9w2
 
 # 3) 入库 + 检索（也可直接调用 agent 工具 kb_index / kb_search）
 .venv/bin/python -m comps_agent.kb --index ./我的资料 --category 投后 --status
@@ -263,10 +262,9 @@ uv pip install --python .venv/bin/python -r requirements.txt numpy pypdf pdfmine
 .venv/bin/python -c "from comps_agent import kb; print(kb.search_scope('回款变慢', top_k=3))"
 ```
 
-本地模式模型文件默认在 `models/bge-small-zh-v1.5/`（512 维，约 92MB），加载时强制
-`local_files_only` + `HF_HUB_OFFLINE=1`。网关模式在 `status()` 里显示 `provider=gateway`、
-`base_url` 和实际向量维度（Qwen3-Embedding-8B 为 4096）；网关不可达时 `kb_search` 会明确
-降级到 BM25/报错，而不是伪造结果。
+`kb_vector status` 会显示 `provider=gateway`、网关地址和实际向量维度
+（Qwen3-Embedding-8B 为 4096）。网关不可达、鉴权失败或模型名不匹配时，向量路径会明确
+报错，并按 `KB_VECTOR_FALLBACK_TO_BM25` 决定是否降级到 BM25；不会伪造向量结果。
 
 **换向量模型后必须重建一次**：`model_key` 变了，旧向量不会被混用。
 `.venv/bin/python -m comps_agent.kb --rebuild-vectors --force`（或在页面/工具里执行
@@ -326,7 +324,7 @@ OOXML 的 `w:tbl → w:tr → w:tc`，不经过 OCR。行业、年份、项目�
 JSON 计划；模型不直接生成或执行 SQL。非结构化问题继续走 BM25 + 向量混合检索。
 
 配置集中在 `.env` / 环境变量（完整清单见 `.env.example`）：`KB_VECTOR_ENABLED`、
-`KB_EMBEDDING_MODEL`、`KB_EMBEDDING_LOCAL_PATH`、`KB_EMBEDDING_BATCH_SIZE`、
+`KB_EMBEDDING_BASE_URL`、`KB_EMBEDDING_API_KEY`、`KB_EMBEDDING_MODEL`、`KB_EMBEDDING_BATCH_SIZE`、
 `KB_VECTOR_TOP_K`、`KB_BM25_TOP_K`、`KB_RRF_K`、`KB_VECTOR_FALLBACK_TO_BM25` 等。
 其中 `KB_RRF_BM25_OR_WEIGHT`（默认 0.5）控制"关键词没有精确命中、放宽匹配(OR)时"那一路的权重：
 放宽匹配的名次本身不可信，降权可避免无关段落被排到引用第一条（实测见 KB_DESIGN 9.7）。
@@ -338,13 +336,14 @@ JSON 计划；模型不直接生成或执行 SQL。非结构化问题继续走 B
 
 | 现象 | 处理 |
 |---|---|
-| `kb_search` 结果里 `retrieval: bm25` + 警告「未安装本地向量依赖」 | 按上面第 1 步在 `.venv` 里装依赖，并用 `.venv/bin/python` 运行 |
-| 警告「本地模型目录不存在」 | 执行 `.venv/bin/python -m comps_agent.embedding download` |
+| `kb_search` 结果里 `retrieval: bm25` + 网关告警 | 检查 `KB_EMBEDDING_BASE_URL`、VPN/内网连通性和 `KB_EMBEDDING_API_KEY`；若 `KB_VECTOR_ENABLED=0`，BM25 是预期行为 |
+| 网关返回 HTTP 401 / 403 | 更新 `.env` 中的 `KB_EMBEDDING_API_KEY`，然后重启网页服务或重新发起任务 |
+| 网关返回模型不存在 | 核对 `KB_EMBEDDING_MODEL=Qwen3-Embedding-8B-o9w2`，并确认服务器1 已加载该模型 |
 | 警告「向量索引不完整 / 覆盖 xx%」 | `.venv/bin/python -m comps_agent.kb --rebuild-vectors`（失败可安全重试） |
 | `kb_vector status` 显示 `reason: 向量索引与当前模型/配置不一致` | 换过模型：`--rebuild-vectors --force`（旧向量会被清除，不会与新向量混用） |
-| 第一次检索明显变慢 | 首次调用要加载模型（本机实测冷启动约 2s，含 import torch）；进程内只加载一次 |
-| 依赖装不上（网络受限） | 先在能联网的环境下载 wheel / 模型目录，再拷进内网；运行期不需要网络 |
-| **引用出来的原文是乱码** | 见下面「解析质量」一节：装 pypdf 后重新入库即可 |
+| 第一次检索慢或超时 | 首次调用可能包含网关冷启动；检查内网带宽，必要时降低 `KB_EMBEDDING_BATCH_SIZE` 或提高 `KB_EMBEDDING_TIMEOUT` |
+| 依赖装不上（网络受限） | 只需安装 `requirements.txt` 中的解析/索引依赖；不再需要下载 torch、sentence-transformers 或本地模型 |
+| **引用出来的原文是乱码** | 见下面「解析质量」一节：装 pypdf 后重新入库，扫描件则启用内网 OCR 后重新入库 |
 
 **解析质量（重要）**：PDF 如果使用**子集字体 / CID 编码**（很多中文合同、扫描件、排版软件导出的 PDF 都是），
 或者根本是扫描件，抽取出来的可能是"看着有内容、其实是字形码"的乱码。知识库做了两道闸：
@@ -408,52 +407,47 @@ RSS ≈550MB、`index.db` 220KB。语料小，召回差异体现在 MRR 上（�
 ### 3.5 扫描件 / 图片：内网 OCR 兜底
 
 本地解析拿不下的时候（扫描件没有文字层、PDF 子集字体抽出乱码、只有水印的电子签章件），
-可以把**原始字节**交给内网 OCR 服务再做一次。默认后端是服务器1 的 PaddleOCR-VL 网关
-（OpenAI 兼容 `/v1/chat/completions`，图片 base64 输入）；也保留 Windows PP-StructureV3
-任务服务作为备选。
-两条链路共用这一套，不需要分别配置：
+可以把**原始字节**交给服务器1 的 PaddleOCR-VL 网关再做一次。当前只保留这一条内网 OCR
+链路，不再启动或调用任何本地 OCR 服务。知识库入库与同行比较的材料读取
+共用同一套网关：
 
 - **知识库入库**（`kb_index`）：扫描件 PDF 在入库前会走 OCR，结果同样过一遍可读性体检；
 - **同行比较的目标公司材料**（`read_document`）：PDF 和**图片**（png/jpg/tif/bmp/webp）
   都能读，OCR 来源与耗时写进报告「目标公司提供材料解读」表的**备注列**
   （`OCR 兜底（paddleocr-vl:PaddleOCR-VL-15-wZUI，N 页，…）`）。
 
-**触发条件是"本地失手"，不是"所有文件都发"**：本地能正常抽出可用文字的文件绝不会调用
-远程服务，不会白白占用那台机器的 GPU。OCR 回来的文本还要过同一道质量闸，不合格就退回
-"解析失败"，不会把半成品塞进索引或喂给模型。
+**触发条件是“本地失手”，不是“所有文件都发”**：本地能正常抽出可用文字的文件绝不会调用
+内网服务。OCR 回来的文本还要过同一道质量闸，不合格就退回“解析失败”，不会把半成品塞进
+索引或喂给模型。
 
 网关模式先用 PyMuPDF 把 PDF 逐页渲染成 PNG，再逐页调用 PaddleOCR-VL；图片则直接
-base64 发送。Windows 侧 PP-StructureV3 的安装、引擎选型与自检脚本见
-[`windows_ocr/README.md`](./windows_ocr/README.md)。Mac 侧只按下面几项配 `.env`：
+base64 发送。配置项如下：
 
 ```bash
 # 不配 COMPS_OCR_URL 就完全关闭，行为与没有它时完全一致
-COMPS_OCR_PROVIDER=gateway            # gateway = PaddleOCR-VL；windows = PP-StructureV3
 COMPS_OCR_URL=http://10.128.67.9:30031/v1
 COMPS_OCR_TOKEN=<服务器1 APIKey>      # Authorization: Bearer <Key>
 COMPS_OCR_MODEL=PaddleOCR-VL-15-wZUI
 COMPS_OCR_MAX_TOKENS=8192             # 单页输出上限
-COMPS_OCR_DPI=200                     # 扫描件渲染 DPI，6GB 显存下 200 就够，别往上加
-COMPS_OCR_MAX_PAGES=0                 # 0 = 单文件不限页；正数仍可主动限流
-COMPS_OCR_TIMEOUT=0                   # 0 = 不限总时长；正数需自行覆盖最长文档
+COMPS_OCR_DPI=200                     # 扫描件渲染 DPI
+COMPS_OCR_MAX_PAGES=0                 # 0 = 单文件不限页；正数可用于主动限流
+COMPS_OCR_TIMEOUT=0                   # 0 = 不限总时长
 COMPS_OCR_CACHE=                      # 默认 <仓库>/.cache/ocr
 COMPS_OCR_ALLOW_PUBLIC=0              # 1 = 允许发往公网端点（默认只允许内网 / 组网地址）
 ```
 
-PDF 渲染依赖：`uv pip install --python .venv/bin/python 'pymupdf>=1.24'`。没装时图片仍可
-识别，PDF 会返回「gateway OCR 需要 PyMuPDF」而不是静默失败。
+PDF 渲染依赖已列入 `requirements.txt`；没装 PyMuPDF 时图片仍可识别，PDF 会返回
+「gateway OCR 需要 PyMuPDF」而不是静默失败。
 
 几个容易踩的点：
 
 - **知识库默认不限制单个文件的页数。** `COMPS_OCR_MAX_PAGES=0` 会处理整份扫描件；
-  Windows OCR 服务端也要使用同一语义（默认已是 0），改完后需重启服务。旧环境若显式配了
-  正数，该值仍会生效，需要改成 0 才会取消。
+  旧环境若显式配了正数，该值仍会生效，需要改成 0 才会取消。
 - **服务在不在线不影响主流程。** 不可达时行为与没有 OCR 时一致（本地该怎么失败就怎么失败，
-  并给出可操作的原因）。设计上还特意避免了一件事：`ocr.signature()` 把"服务不可达"当成
-  暂时状态、沿用上次记录的引擎标识——否则 Windows 一关机，知识库就会把靠 OCR 才入库的文件
-  全部重解析一遍，而那些文件又会因为服务不可达而写回 0 块，内容就丢了。
+  并给出可操作的原因）。`ocr.signature()` 只由模型、提示词和 token 预算决定，不探测网络；
+  避免服务暂时不可达时把靠 OCR 入库的文件误判成需要清空重解析。
 - **同一份文件不会重复打 OCR。** 结果按「文件哈希 + DPI + 页数策略」缓存，命中还要求引擎
-  指纹一致，所以引擎升级后旧结果自动失效。
+  指纹一致，所以模型或提示词升级后旧结果自动失效。
 - **数据边界。** 默认只允许发往内网 / Tailscale 组网地址（`100.64.0.0/10` 也算内网），
   要发往公网端点必须显式设 `COMPS_OCR_ALLOW_PUBLIC=1`。
 
@@ -523,8 +517,8 @@ HTTP 接口（GUI 用的就是它们）：
 - **脱敏是"改写文本"，不是"涂黑原稿"**：它按规则替换版面模型里的文字（正则 + 左优先不重叠），
   原始文件不会被改动，也不做图片内文字的识别与遮盖（图里的字要遮请在原稿上处理）。
   金额规则只在带币种符号或「元 / 万元 / 亿元」时才命中，避免把普通数字全遮掉。
-- **扫描件拿不到坐标**：OCR 服务目前只回结构化 Markdown，没有逐行 bbox，所以扫描件只能是
-  「结构还原」；要让扫描件也逐行贴合，需要在 windows_ocr 侧把版面坐标一起返回。
+- **扫描件拿不到坐标**：内网 PaddleOCR-VL 网关只回结构化 Markdown，没有逐行 bbox，所以
+  扫描件只能做「结构还原」；数字版 PDF 仍按本地坐标还原版式。
 - **坐标还原不是像素级复制**：字体替换（原稿是嵌入子集字体）、行距取整、表格列宽取整
   都会带来几个点的偏差；复杂的多栏 / 表单类版面建议用 `绝对定位` 模式，或在 Word 里微调。
 - **没有 Unicode 映射的字形**：原稿用子集字体时，个别字符会被 pdfminer 读成 `(cid:NNN)`。
@@ -540,8 +534,9 @@ SEC EDGAR、Nasdaq 行情和 DuckDuckGo 搜索适配器均已删除。
 前置条件：
 
 - Node.js 14+；
-- 安装官方 `ifind-finance-data` Skill；
-- 在 Skill 的 `mcp_config.json` 中配置 MCP 密钥。
+- 项目已内置官方 `ifind-finance-data` 1.6.0，首次启动会自动安装；也可双击
+  `install-ifind-skill.bat` 手动安装/修复；
+- 启动网页后，在右上角「iFinD 设置」填写每个使用者自己的 MCP API Key。
 
 默认 Skill 目录：
 
@@ -554,6 +549,10 @@ SEC EDGAR、Nasdaq 行情和 DuckDuckGo 搜索适配器均已删除。
 ```bash
 IFIND_MCP_SKILL_DIR=/absolute/path/to/ifind-finance-data
 ```
+
+网页右上角有显式的「iFinD 设置」按钮，可查看配置状态并直接更换 API Key。设置接口只允许本机访问，新 Key 不回显、不写入浏览器存储或项目目录；保存到本机 Skill 的 `config/mcp_config.json` 后，下一次工具调用立即生效，无需重启网页服务。
+
+> 不要把个人 iFinD API Key 写入 `vendor/`、README 或 Git。其他人下载项目后应各自在「iFinD 设置」中填写自己的 Key。
 
 ### 4.1 Agent 与 MCP 工具
 
@@ -599,7 +598,7 @@ MCP 当前提供 38 个只读工具，覆盖：
 
 Agent 聊天框支持在提问时同时添加多个文件。附件保存到
 `output/agent_sessions/<session-id>/uploads/`，然后复用 `documents.read_documents()`：
-先用本地代码解析；解析失败、乱码、扫描件或水印文字才会进入现有远程 OCR 兜底。
+先用本地代码解析；解析失败、乱码、扫描件或水印文字才会进入内网 PaddleOCR-VL 兜底。
 解析结果作为本轮问题上下文交给 Agent，附件名称、类型、字符数和解析说明会随消息显示。
 
 ### 4.2 口径：TTM 与时点值

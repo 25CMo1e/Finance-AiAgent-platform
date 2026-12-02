@@ -206,7 +206,7 @@ class AgentApiService:
             session.append_event(
                 "document_saved",
                 f"保存附件 {path.name}",
-                path=str(path.relative_to(session.directory)),
+                path=path.relative_to(session.directory).as_posix(),
             )
         docs = self._document_reader(
             paths,
@@ -220,7 +220,7 @@ class AgentApiService:
                 None,
             )
             if match is not None:
-                meta["path"] = str(match.relative_to(session.directory))
+                meta["path"] = match.relative_to(session.directory).as_posix()
             attachments.append(meta)
             session.append_event(
                 "document_parsed",
@@ -384,7 +384,7 @@ class AgentApiService:
                     continue
                 out.append(
                     {
-                        "path": str(path.relative_to(directory)),
+                        "path": path.relative_to(directory).as_posix(),
                         "bytes": path.stat().st_size,
                     }
                 )
@@ -394,7 +394,7 @@ class AgentApiService:
     def _user_artifacts(artifacts: list[dict]) -> list[dict]:
         out = []
         for item in artifacts:
-            path = str(item.get("path") or "")
+            path = str(item.get("path") or "").replace("\\", "/")
             if (
                 not path.startswith("uploads/")
                 and (

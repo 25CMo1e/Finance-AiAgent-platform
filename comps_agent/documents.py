@@ -552,7 +552,7 @@ def _extract_iwork(data: bytes) -> tuple[str, str]:
             if ocr.enabled() and ocr.supports("preview.pdf", blob):
                 result = ocr.ocr_bytes("preview.pdf", blob)
                 if result.ok:
-                    return result.text, f"iWork 预览版 OCR（{result.engine or '远程 OCR'}）"
+                    return result.text, f"iWork 预览版 OCR（{result.engine or '内网 OCR'}）"
             return text, note or "iWork 预览版里没有可提取的文字"
     if preview_img:
         try:
@@ -564,7 +564,7 @@ def _extract_iwork(data: bytes) -> tuple[str, str]:
         if blob and ocr.enabled() and ocr.supports(preview_img, blob):
             result = ocr.ocr_bytes("preview.jpg", blob)
             if result.ok:
-                return result.text, f"iWork 预览图 OCR（{result.engine or '远程 OCR'}）"
+                return result.text, f"iWork 预览图 OCR（{result.engine or '内网 OCR'}）"
         return "", "iWork 文件只有预览图，OCR 未得到可用文字"
     return "", "iWork 文件没有可直接读取的预览版；请导出 PDF 后重新入库"
 
@@ -1482,7 +1482,7 @@ def read_document(path: str | Path, data: bytes | None = None) -> DocText:
     也不会被塞给模型当上下文。文本本身仍挂在 ``text`` 上，便于排查。
 
     本地拿不到可用文字时，如果配了内网 OCR 服务（``COMPS_OCR_URL``），就把它
-    当兜底再试一次（PaddleOCR-VL 网关或 Windows PP-StructureV3）；OCR 结果同样要过一遍
+    当兜底再试一次（PaddleOCR-VL 网关或 内网 PaddleOCR-VL）；OCR 结果同样要过一遍
     ``text_quality``。服务没配或连不上时，
     行为与改造前完全一致。
     """
@@ -1492,7 +1492,7 @@ def read_document(path: str | Path, data: bytes | None = None) -> DocText:
     if usable:
         return doc
 
-    # 本地没拿下：解析失败、乱码，或文字层里只有水印（扫描全能王那类）。交给远程 OCR。
+    # 本地没拿下：解析失败、乱码，或文字层里只有水印（扫描全能王那类）。交给内网 OCR。
     fallback, suffix = _try_ocr(path, data)
     if fallback is not None:
         return fallback
@@ -1540,7 +1540,7 @@ def _try_ocr(path: str | Path, data: bytes | None) -> tuple[DocText | None, str]
         return None, f"；OCR 结果仍不合格（{quality['reason']}）"
 
     cost = "缓存命中" if result.cached else f"{result.elapsed:.1f}s"
-    note = f"OCR 兜底（{result.engine or '远程 OCR'}，{result.pages} 页，{cost}）"
+    note = f"OCR 兜底（{result.engine or '内网 OCR'}，{result.pages} 页，{cost}）"
     return DocText(name=name, kind="ocr", text=result.text, ok=True, note=note), ""
 
 

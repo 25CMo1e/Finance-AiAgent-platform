@@ -250,10 +250,19 @@ def _check_optional_capabilities(root: Path, env_values: Mapping[str, str]) -> N
         if configured
         else Path.home() / ".codex" / "skills" / "ifind-finance-data"
     )
-    if skill_dir.is_dir():
-        print(f"  · iFinD Skill：{skill_dir}")
-    else:
-        print(f"  · 提示：未找到 iFinD Skill（{skill_dir}）；同花顺取数不可用。")
+    try:
+        from .ifind_installer import ensure_installed
+
+        install = ensure_installed(target=skill_dir)
+        if install.created:
+            print(f"  · iFinD Skill：已自动安装到 {install.skill_dir}")
+        elif install.changed:
+            print(f"  · iFinD Skill：已修复/补全 {install.skill_dir}")
+        else:
+            print(f"  · iFinD Skill：已就绪 {install.skill_dir}")
+        print("     首次使用请启动网页，在右上角「iFinD 设置」填写自己的 API Key。")
+    except Exception as exc:  # noqa: BLE001 - 仅影响同花顺取数，不阻止其他功能
+        print(f"  · ⚠ iFinD Skill 自动安装失败：{type(exc).__name__}: {exc}")
 
     print(f"  · 项目目录：{root}")
 
@@ -278,7 +287,7 @@ def _print_gateway_status(env_values: Mapping[str, str]) -> None:
 
     print(f"  · 网关可达，发现 {len(result.models)} 个模型。")
     expected = (
-        str(env_values.get("DEEPSEEK_MODEL") or "Qwen3.8-Flash-Next-bQzB"),
+        str(env_values.get("DEEPSEEK_MODEL") or "Qwen36-35B-A3B-QxJr"),
         str(env_values.get("KB_EMBEDDING_MODEL") or "Qwen3-Embedding-8B-o9w2"),
         str(env_values.get("COMPS_OCR_MODEL") or "PaddleOCR-VL-15-wZUI"),
     )

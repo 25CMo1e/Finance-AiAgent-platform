@@ -1,11 +1,11 @@
 """知识库混合检索测试：回归 / 增量一致性 / 语义与混合对照 / 权限与审计。
 
-运行（推荐用项目虚拟环境，向量相关用例才会真正执行）：
+运行（推荐用项目虚拟环境）：
 
     .venv/bin/python -m unittest discover -s tests -v
 
-用没有装 torch 的解释器跑也不会报错：向量相关用例会以明确的 skip 说明跳过，
-BM25 回归用例照常执行 —— 这正是"向量关闭时 BM25 完整可用"的验证方式之一。
+向量统一由服务器1内网网关生成；未配置网关时，向量相关用例会以明确的
+skip 说明跳过，BM25 回归用例照常执行。
 """
 
 from __future__ import annotations
@@ -25,9 +25,8 @@ from comps_agent import embedding, kb, tools
 from . import kb_corpus, kb_compare
 
 TOP_K = 5
-ROOT = Path(kb.__file__).resolve().parent.parent
 VECTOR_READY, VECTOR_REASON = embedding.available()
-needs_vector = unittest.skipUnless(VECTOR_READY, f"本地向量不可用：{VECTOR_REASON}")
+needs_vector = unittest.skipUnless(VECTOR_READY, f"内网向量不可用：{VECTOR_REASON}")
 
 
 def _names(result: dict) -> list[str]:
@@ -197,11 +196,13 @@ class TestIncrementalAndConsistency(KbCase):
     @needs_vector
     def test_orphan_vectors_are_repaired(self) -> None:
         con = kb._connect(self.kb_dir)  # noqa: SLF001 - 故意注入脏数据
+        dim = int(con.execute(
+            "SELECT dim FROM chunk_vectors LIMIT 1").fetchone()[0])
         con.execute(
             "INSERT OR REPLACE INTO chunk_vectors"
             "(chunk_id,doc_id,model_key,dim,vec,created_at,updated_at)"
-            " VALUES('deadbeef',0,?,512,?, '', '')",
-            (embedding.config().model_key, b"\x00" * (512 * 4)))
+            " VALUES('deadbeef',0,?,?,?, '', '')",
+            (embedding.config().model_key, dim, b"\x00" * (dim * 4)))
         con.commit()
         con.close()
         outcome = kb.reindex_vectors(self.kb_dir)
@@ -216,7 +217,7 @@ class TestIncrementalAndConsistency(KbCase):
             self.assertTrue(any("关闭" in w or "降级" in w for w in result["warnings"])
                             or result["vector"]["used"] is False)
             with mock.patch.object(embedding, "embed_query",
-                                   side_effect=AssertionError("关闭向量后不得调用本地模型")):
+                                   side_effect=AssertionError("关闭向量后不得调用内网向量模型")):
                 again = self.search("应收账款", top_k=3)
                 self.assertTrue(again["hits"])
 
@@ -232,10 +233,10 @@ class TestVectorIndexState(KbCase):
         self.assertEqual(status["pending"], 0)
         self.assertEqual(status["stale_vectors"], 0)
         self.assertEqual(status["coverage"], 1.0)
-        self.assertEqual(status["dim"], 512)
+        self.assertGreater(status["dim"], 0)
 
     def test_embedding_failure_is_visible_and_retryable(self) -> None:
-        with mock.patch.object(embedding.LocalEncoder, "encode",
+        with mock.patch.object(embedding.GatewayEncoder, "encode",
                                side_effect=RuntimeError("模拟向量化失败")):
             outcome = kb.reindex_vectors(self.kb_dir, force=True)
         stats = outcome["stats"]
@@ -264,7 +265,7 @@ class TestVectorIndexState(KbCase):
 
     def test_model_switch_never_mixes_vectors(self) -> None:
         original = kb.vector_status(self.kb_dir)
-        other = "BAAI/bge-small-zh-v1.5-alt-test"
+        other = "Qwen3-Embedding-8B-alt-test"
         with mock.patch.dict(os.environ, {"KB_EMBEDDING_MODEL": other}):
             status = kb.vector_status(self.kb_dir)
             self.assertNotEqual(status["stored_model_key"], status["model_key"])
@@ -415,25 +416,25 @@ class TestAudit(unittest.TestCase):
         self.assertTrue(outcome["ok"])
 
 
-@needs_vector
-class TestLocalOfflineLoading(unittest.TestCase):
-    """D. 本地离线：模型从本地目录加载，且强制离线开关保持打开。"""
+class TestGatewayConfiguration(unittest.TestCase):
+    """向量能力只能来自服务器1内网网关。"""
 
-    def test_model_loads_offline_and_flags_stay_on(self) -> None:
-        cfg = embedding.config()
-        ok, reason = embedding.available(cfg, probe=True)
-        self.assertTrue(ok, reason)
-        self.assertTrue(Path(cfg.local_path).exists())
-        self.assertEqual(os.environ.get("HF_HUB_OFFLINE"), "1")
-        self.assertEqual(os.environ.get("TRANSFORMERS_OFFLINE"), "1")
-        vector = embedding.embed_query("测试查询")
-        self.assertEqual(vector.shape[1], embedding.encoder(cfg).dimension)
+    def test_status_exposes_gateway_fields_only(self) -> None:
+        status = embedding.status()
+        self.assertEqual(status["provider"], "gateway")
+        self.assertIn("base_url", status)
+        self.assertIn("executable", status)
+        for removed in ("local_path", "device", "using_venv"):
+            self.assertNotIn(removed, status)
 
-    def test_missing_model_gives_actionable_error(self) -> None:
-        with mock.patch.dict(os.environ, {"KB_EMBEDDING_LOCAL_PATH": "/nonexistent/model-dir"}):
+    def test_missing_gateway_settings_are_actionable(self) -> None:
+        with mock.patch.dict(os.environ, {
+            "KB_EMBEDDING_BASE_URL": "",
+            "KB_EMBEDDING_API_KEY": "",
+        }):
             ok, reason = embedding.available()
-            self.assertFalse(ok)
-            self.assertIn("download", reason)
+        self.assertFalse(ok)
+        self.assertIn("KB_EMBEDDING_BASE_URL", reason)
 
 
 @needs_vector
@@ -454,26 +455,24 @@ class TestEmptyKnowledgeBase(unittest.TestCase):
 
 
 class TestDependencyDiagnostics(unittest.TestCase):
-    """依赖缺失时的提示必须指向"换解释器"，而不是让人把依赖重复装一遍。
+    """缺少 NumPy 或网关配置时给出可操作提示。"""
 
-    这个用例在任何解释器下都会跑：它模拟"依赖没装"，而不是真的依赖缺失。
-    """
-
-    def test_missing_dependency_message_names_interpreter_and_venv(self) -> None:
-        with mock.patch("importlib.util.find_spec", return_value=None):
+    def test_missing_numpy_names_the_dependency(self) -> None:
+        env = {
+            "KB_EMBEDDING_BASE_URL": "http://127.0.0.1:30031/v1",
+            "KB_EMBEDDING_API_KEY": "test-key",
+            "KB_EMBEDDING_MODEL": "Qwen3-Embedding-8B-o9w2",
+        }
+        with mock.patch.dict(os.environ, env), \
+                mock.patch("importlib.util.find_spec", return_value=None):
             ok, reason = embedding.available()
         self.assertFalse(ok)
-        for name in ("numpy", "torch", "sentence_transformers"):
-            self.assertIn(name, reason)
-        self.assertIn(sys.executable, reason, "必须写清当前是哪个解释器在跑服务")
-        if (ROOT / ".venv" / "bin" / "python").exists():
-            self.assertIn(".venv", reason, "项目 .venv 已存在时应提示换启动方式，而不是重装")
-            self.assertIn("gui.py", reason)
+        self.assertIn("numpy", reason)
 
     def test_status_reports_runtime_interpreter(self) -> None:
         status = embedding.status()
         self.assertIn("executable", status)
-        self.assertIn("using_venv", status)
+        self.assertIn("python", status)
         self.assertEqual(status["python"], sys.version.split()[0])
 
 

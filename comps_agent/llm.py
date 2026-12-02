@@ -9,8 +9,8 @@ Configuration is read from the environment. The historical ``DEEPSEEK_*`` names
 are kept for compatibility, but both default endpoint and model are internal:
     DEEPSEEK_API_KEY      (required; Server 1 API key)
     DEEPSEEK_BASE_URL     (default http://10.128.67.9:30031/v1)
-    DEEPSEEK_MODEL        (default Qwen3.8-Flash-Next-bQzB)
-    KB_LLM_MODEL          (default Qwen3.8-Flash-Next-bQzB; KB Q&A only)
+    DEEPSEEK_MODEL        (default Qwen36-35B-A3B-QxJr)
+    KB_LLM_MODEL          (default Qwen36-35B-A3B-QxJr; KB Q&A only)
 
 Only the standard library is used, so there is no hard dependency on any SDK.
 """
@@ -111,7 +111,7 @@ def internal_egress_allowed(base_url: str) -> tuple[bool, str]:
 def _config() -> dict:
     _load_dotenv()
     default_base_url = "http://10.128.67.9:30031/v1"
-    default_model = "Qwen3.8-Flash-Next-bQzB"
+    default_model = "Qwen36-35B-A3B-QxJr"
     return {
         "api_key": os.environ.get("DEEPSEEK_API_KEY"),
         "base_url": os.environ.get("DEEPSEEK_BASE_URL", default_base_url).rstrip("/"),
@@ -214,7 +214,7 @@ def _chat(messages: list[dict], temperature: float = 0.2, max_tokens: int = 8000
     if not content.strip() and str(message.get("reasoning_content") or "").strip():
         raise RuntimeError(
             "模型只返回了推理内容，正文为空；知识库问答请将 KB_LLM_MODEL "
-            "配置为会输出正文的模型（服务器1 当前为 Qwen3.8-Flash-Next-bQzB）。"
+            "配置为会输出正文的模型（服务器1 当前为 Qwen36-35B-A3B-QxJr）。"
         )
     return content
 
@@ -625,7 +625,7 @@ def _chat_stream(
                 raise ModelEmptyResponse(
                     "模型没有返回正文" + detail
                     + "；知识库问答请将 KB_LLM_MODEL 配置为会输出正文的模型"
-                    "（服务器1 当前为 Qwen3.8-Flash-Next-bQzB）。"
+                    "（服务器1 当前为 Qwen36-35B-A3B-QxJr）。"
                 )
             return
         except urllib.error.HTTPError as exc:

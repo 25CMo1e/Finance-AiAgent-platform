@@ -544,7 +544,7 @@ class DesensError(Exception):
 
 ENGINE_LABELS = {
     "pdf-layout": "本地版式解析（pdfminer 逐行坐标）",
-    "ocr-markdown": "OCR 结构化提取（PP-StructureV3 输出）",
+    "ocr-markdown": "OCR 结构化提取（PaddleOCR-VL 输出）",
     "text": "文本结构还原",
     "office-text": "Word / Excel / PPT 结构还原",
 }

@@ -43,7 +43,7 @@ def sample_result() -> dict:
         "answer_source": "llm",
         "scope": "aa",
         "retrieval": "hybrid",
-        "llm": {"model": "Qwen3.8-Flash-Next-bQzB", "used": True},
+        "llm": {"model": "Qwen36-35B-A3B-QxJr", "used": True},
         "periods": periods,
         "comparison": {
             "available": True,

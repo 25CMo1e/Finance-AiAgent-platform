@@ -16,7 +16,17 @@ try {
     throw new Error("IFIND_MCP_SKILL_DIR is not configured");
   }
 
-  const bridge = require(path.join(skillDir, "call-node.js"));
+  const candidates = [
+    path.join(skillDir, "scripts", "call-node.js"),
+    path.join(skillDir, "call-node.js"),
+  ];
+  const bridgePath = candidates.find((candidate) => fs.existsSync(candidate));
+  if (!bridgePath) {
+    throw new Error(
+      `iFinD Skill bridge not found; expected ${candidates.join(" or ")}`
+    );
+  }
+  const bridge = require(bridgePath);
   const run = async () => {
     if (request.mode === "list_tools") {
       return await bridge.listTools(request.server_type);

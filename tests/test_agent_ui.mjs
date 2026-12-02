@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
-const html = fs.readFileSync("comps_agent/webui/index.html", "utf8");
+const html = fs.readFileSync("comps_agent/webui/index.html", "utf8").replace(/\r\n/g, "\n");
 assert.match(html, /data-view="agent"/);
 assert.match(html, /id="view-agent"/);
 assert.match(html, /aria-current="page"/);
@@ -63,3 +63,8 @@ assert.match(html, /id="desens-results"[^>]*hidden/);
 assert.match(html, /download=1/);
 assert.doesNotMatch(html, /id="agent-artifacts"/);
 assert.doesNotMatch(html, /id="agent-report-preview"/);
+assert.match(html, /id="ifind-settings-open"/);
+assert.match(html, /<span>iFinD 设置<\/span>/);
+assert.match(html, /id="ifind-settings-dialog"/);
+assert.match(html, /\/api\/settings\/ifind/);
+assert.match(html, /type="password"/);

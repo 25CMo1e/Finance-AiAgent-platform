@@ -1,4 +1,4 @@
-"""本地知识库：文档解析 → 表格键值化 → 分块 → SQLite FTS5 + 本地向量混合检索。
+"""本地知识库：文档解析 → 表格键值化 → 分块 → SQLite FTS5 + 内网向量混合检索。
 
 设计要点（对应 KB_DESIGN.md 的 P1/P2/P3）：
 
@@ -8,8 +8,8 @@
 3. **表格键值化**：表格行转成 ``表=xx | 公司=xx | 指标=xx | 数值=xx`` 的行文本，
    否则「去年营收多少」这类问题必漏。
 4. **增量更新**：按文件 sha256 哈希比对，未变跳过、变了重编、删了清理。
-5. **向量（P3）**：向量由 ``embedding.py`` 生成——默认调用内网 Qwen3-Embedding 网关，
-   ``KB_EMBEDDING_BASE_URL`` 留空时回退本地 sentence-transformers；与 chunk 用稳定的内容寻址 id（``chunks.chunk_id``）
+5. **向量（P3）**：向量统一由 ``embedding.py`` 调用服务器1的内网 Qwen3-Embedding 网关；
+   与 chunk 用稳定的内容寻址 id（``chunks.chunk_id``）
    关联，存在各自分类的 ``kb/projects/<分类>/index.db``；BM25 与向量用 RRF 融合，不做
    「BM25 分值 + 余弦相似度」这种量纲不一致的相加。
 6. **数据边界**：调用方（tools.py）把 kb_index / kb_search 标为 internal，
@@ -1254,7 +1254,7 @@ def parser_signature() -> str:
     为什么要它：文件哈希只看字节，装了 pypdf 之后"文件没变"但抽取能力变了，
     只用哈希判断会永远跳过，老的乱码文本就留在库里了。
 
-    也把远程 OCR 的引擎版本算进来：接上 OCR 之后，之前判为"扫描件/乱码"而没入库的文件
+    也把内网 OCR 的引擎版本算进来：接上 OCR 之后，之前判为"扫描件/乱码"而没入库的文件
     必须重新解析一次，否则它们会永远停在 ``ok=False`` 的状态。
     """
 
@@ -1576,7 +1576,7 @@ def _expand_archives(files: list[Path], kb_dir: Path, log=None,
 
 
 # --------------------------------------------------------------------------- #
-# 向量索引（本地 Embedding，与 chunks 用 chunk_id 关联）
+# 向量索引（内网 Embedding，与 chunks 用 chunk_id 关联）
 # --------------------------------------------------------------------------- #
 
 def _set_meta(con: sqlite3.Connection, values: dict) -> None:
@@ -1772,7 +1772,7 @@ def _record_vector_meta(con: sqlite3.Connection, cfg, *, ok: bool, error: str,
         "doc_prefix": cfg.doc_prefix,
         "max_chars": cfg.max_chars,
         "query_prefix": cfg.query_prefix,
-        "device": cfg.device,
+        "provider": "gateway",
         "chunks": total,
         "vectors": current,
         "coverage": round(current / total, 4) if total else 1.0,
@@ -1827,7 +1827,7 @@ def vector_status(kb_dir: Path = DEFAULT_KB_DIR, probe: bool = False) -> dict:
             "stored_model": meta.get("model", ""),
             "stored_model_key": meta.get("model_key", ""),
             "dim": dim,
-            "local_path": cfg.local_path,
+            "base_url": cfg.base_url,
             "index_version": cfg.index_version,
             "stored_index_version": meta.get("index_version", ""),
             "index_db": str(Path(kb_dir) / "index.db"),
@@ -1895,7 +1895,7 @@ def reindex_all(kb_root: Path = DEFAULT_KB_DIR, *, force: bool = False,
 def index(paths: Iterable[str | Path], kb_dir: Path = DEFAULT_KB_DIR,
           owner: str = "", prune: bool = True, log=None, vectors: bool = True,
           rebuild_vectors: bool = False) -> dict:
-    """索引/更新文档（按哈希增量）并补齐本地向量。返回统计信息。
+    """索引/更新文档（按哈希增量）并补齐内网向量。返回统计信息。
 
     ``vectors=False`` 只更新 BM25 索引（向量索引保持原样，用于临时跳过向量化）；
     ``rebuild_vectors=True`` 丢弃并重算全部向量（换模型/怀疑损坏时用）。
@@ -2321,7 +2321,7 @@ def search(query: str, kb_dir: Path = DEFAULT_KB_DIR, top_k: int = 6,
            kind: Optional[str] = None, snippet_chars: int = 240,
            retrieval: Optional[str] = None, bm25_top_k: Optional[int] = None,
            vector_top_k: Optional[int] = None, rrf_k: Optional[int] = None) -> dict:
-    """知识库检索：BM25（FTS5）+ 本地向量 + RRF 融合。
+    """知识库检索：BM25（FTS5）+ 内网向量 + RRF 融合。
 
     ``retrieval``：``auto``（默认，按配置自动）｜``bm25``｜``vector``｜``hybrid``，
     便于做「单独 BM25 / 单独向量 / 混合」的对照实验。
@@ -3320,8 +3320,8 @@ def _main(argv: Optional[list[str]] = None) -> int:
               f"（dim={vector['dim']}, model={vector['model']}）")
         if vector["reason"]:
             print(f"  提示：{vector['reason']}")
-        if vector["last_error"]:
-            print(f"  上次错误：{vector['last_error']}")
+        if vector.get("last_error"):
+            print(f"  上次错误：{vector.get('last_error')}")
     return 0
 
 

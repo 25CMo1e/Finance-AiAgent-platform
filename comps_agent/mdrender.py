@@ -261,7 +261,7 @@ def render(markdown_text: str, image_resolver: Optional[Callable[[str, str], str
 # OCR 输出渲染
 # --------------------------------------------------------------------------- #
 
-# PaddleOCR 的 PP-StructureV3 把表格输出成 HTML <table>，而 ``render`` 只认 Markdown
+# PaddleOCR 的 PaddleOCR-VL 把表格输出成 HTML <table>，而 ``render`` 只认 Markdown
 # 管道表——直接喂进去会把标签当正文转义掉，表格就变成一坨 <td> 文本。这里把 HTML 表格
 # 单独摘出来渲染，其余部分照旧。
 _RAW_TABLE = re.compile(r"<table\b.*?</table>", re.S | re.I)

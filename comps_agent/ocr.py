@@ -1,33 +1,25 @@
-"""OCR 兜底调用层：Windows PP-StructureV3 或内网 PaddleOCR-VL 网关。
+"""OCR 兜底调用层：只调用服务器1的内网 PaddleOCR-VL 网关。
 
-分工
-----
 ``documents.read_document`` 先做本地解析（pypdf / pdfminer / 内置兜底）；只有在
 「解析失败」或「抽出来的文本可读性不合格」时，才把**原始字节**发给 OCR 服务，拿回来的
 Markdown 再走一遍 ``documents.text_quality`` 体检，通过才算数。
 
-两种后端共用同一套缓存、超时和数据边界检查：
-
-* ``windows``（默认）：Windows 上的 PP-StructureV3 任务服务（``/jobs`` 轮询）；
-* ``gateway``：内网 OpenAI 兼容网关的 PaddleOCR-VL（``/chat/completions`` 图片输入）。
-
-OCR 服务不可用时行为与改造前完全一致——不会因为远程服务没开就把主流程卡住。
+OCR 服务不可用时不会把主流程卡住。
 
 配置（``.env``，前缀 ``COMPS_``，由 ``llm._load_dotenv`` 统一加载）
 ------------------------------------------------------------------
-COMPS_OCR_URL           服务地址，如 ``http://ocr-win:8766``；留空 = 关闭兜底
-COMPS_OCR_TOKEN         Bearer 口令，与服务端 ``COMPS_OCR_TOKEN`` 一致
-COMPS_OCR_PROVIDER      ``windows``（默认）或 ``gateway``；URL 以 /v1 结尾时可自动识别
-COMPS_OCR_MODEL         gateway 模式模型名（默认 ``PaddleOCR-VL-15-wZUI``）
-COMPS_OCR_PROMPT        gateway 模式识别指令
-COMPS_OCR_MAX_TOKENS    gateway 模式单页输出上限（默认 8192）
+COMPS_OCR_URL           内网网关地址，如 ``http://10.128.67.9:30031/v1``；留空 = 关闭兜底
+COMPS_OCR_TOKEN         Bearer 口令（服务器1 网关 Key）
+COMPS_OCR_MODEL         模型名（默认 ``PaddleOCR-VL-15-wZUI``）
+COMPS_OCR_PROMPT        识别指令（默认 ``OCR:``）
+COMPS_OCR_MAX_TOKENS    单页输出上限（默认 8192）
 COMPS_OCR_TIMEOUT       单文件总预算（秒；0 = 不限时）
-COMPS_OCR_DPI           渲染 DPI（默认 200；6GB 显存下别再往上加）
+COMPS_OCR_DPI           渲染 DPI（默认 200）
 COMPS_OCR_MAX_PAGES     单文件页数上限（默认 0 = 不设上限）
 COMPS_OCR_CACHE         结果缓存目录（默认 ``<仓库>/.cache/ocr``）
 COMPS_OCR_ALLOW_PUBLIC  1 = 允许把内部材料发往公网端点（默认 0，只允许内网/组网地址）
 
-协议见 ``windows_ocr/README.md``。只用标准库。
+只使用标准库；PDF 逐页渲染依赖可选的 PyMuPDF。
 """
 
 from __future__ import annotations
@@ -113,13 +105,10 @@ def _config() -> dict:
     max_pages = max(0, int(_num("COMPS_OCR_MAX_PAGES", 0)))
     timeout = max(0.0, _num("COMPS_OCR_TIMEOUT", _budget_for(max_pages)))
     url = (os.environ.get("COMPS_OCR_URL") or "").strip().rstrip("/")
-    provider = (os.environ.get("COMPS_OCR_PROVIDER") or "").strip().lower()
-    if not provider:
-        provider = "gateway" if url.lower().endswith("/v1") else "windows"
     return {
         "url": url,
         "token": (os.environ.get("COMPS_OCR_TOKEN") or "").strip(),
-        "provider": provider,
+        "provider": "gateway",
         "model": (os.environ.get("COMPS_OCR_MODEL") or DEFAULT_GATEWAY_MODEL).strip(),
         "prompt": (os.environ.get("COMPS_OCR_PROMPT") or DEFAULT_GATEWAY_PROMPT).strip(),
         "max_tokens": max(1, int(_num("COMPS_OCR_MAX_TOKENS", 8192))),
@@ -191,113 +180,43 @@ def endpoint_is_private(url: str) -> tuple[bool, str]:
 # --------------------------------------------------------------------------- #
 
 
-def _request(cfg: dict, path: str, method: str = "GET", payload: dict | None = None,
-             timeout: float = 10.0) -> dict:
-    data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    headers: dict[str, str] = {}
-    if cfg["token"]:
-        headers["Authorization"] = f"Bearer {cfg['token']}"
-    if data is not None:
-        headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(cfg["url"] + path, data=data, headers=headers,
-                                 method=method)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
-
-
 def health(timeout: float = 5.0) -> dict:
-    """探一次服务；任何失败都返回 ``{"ok": False, "note": ...}``，不抛异常。"""
+    """探测 PaddleOCR-VL 网关；任何失败都返回 ``ok=False``，不抛异常。"""
 
     cfg = _config()
     if not cfg["url"]:
         return {"ok": False, "note": "未配置 COMPS_OCR_URL"}
-    if cfg.get("provider") == "gateway":
-        try:
-            info = _request(cfg, "/models", timeout=timeout)
-        except urllib.error.HTTPError as exc:
-            return {"ok": False, "note": f"HTTP {exc.code}"}
-        except Exception as exc:  # noqa: BLE001 - 探测不该把调用方拖下水
-            return {"ok": False, "note": f"{type(exc).__name__}: {exc}"}
-        models = [str(item.get("id") or "") for item in (info.get("data") or [])
-                  if isinstance(item, dict)]
-        return {
-            "ok": True,
-            "service": "paddleocr-vl-gateway",
-            "engine": "paddleocr-vl",
-            "engine_version": cfg["model"],
-            "models": models,
-            "note": "",
-        }
+    headers = {"Authorization": f"Bearer {cfg['token']}"} if cfg["token"] else {}
+    req = urllib.request.Request(f"{cfg['url']}/models", headers=headers)
     try:
-        return _request(cfg, "/health", timeout=timeout)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            info = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         return {"ok": False, "note": f"HTTP {exc.code}"}
     except Exception as exc:  # noqa: BLE001 - 探测不该把调用方拖下水
         return {"ok": False, "note": f"{type(exc).__name__}: {exc}"}
-
-
-_SIG: dict = {"at": 0.0, "url": "", "value": ""}
-
-
-def _engine_memo_path(cfg: dict) -> Path:
-    return cfg["cache"] / "engine.json"
-
-
-def _remember_engine(cfg: dict, value: str) -> None:
-    """把最近一次探测到的引擎标识落盘，供服务不可达时沿用。"""
-
-    try:
-        path = _engine_memo_path(cfg)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"signature": value}), encoding="utf-8")
-    except OSError:
-        pass
-
-
-def _last_engine(cfg: dict) -> str:
-    try:
-        payload = json.loads(_engine_memo_path(cfg).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return ""
-    value = payload.get("signature")
-    return value if isinstance(value, str) else ""
+    models = [str(item.get("id") or "") for item in (info.get("data") or [])
+              if isinstance(item, dict)]
+    return {
+        "ok": True,
+        "service": "paddleocr-vl-gateway",
+        "engine": "paddleocr-vl",
+        "engine_version": cfg["model"],
+        "models": models,
+        "note": "",
+    }
 
 
 def signature(max_age: float = 900.0) -> str:
-    """解析器指纹的一部分：OCR 引擎版本变了 → 已入库文件要重新解析。
-
-    **服务在不在线不能影响这个值。** 这一点很要紧：``kb.index`` 判定"要重新解析"时会
-    先删掉旧的分块再写新的，如果 Windows 关机就让指纹变化，整库会被重解析一遍，
-    那些靠 OCR 才入库的文件会被删掉、又因服务不可达而写回 0 块——内容就丢了。
-    所以探测失败时沿用上次记录的引擎标识（落盘在 ``<缓存目录>/engine.json``），
-    实在没有记录才退化成稳定的 ``ocr:on``。
-
-    结果另在进程内缓存 ``max_age`` 秒，避免每个文件都去探一次服务。
-    """
+    """解析器指纹只取决于网关模型和识别参数，绝不受服务在线状态影响。"""
 
     cfg = _config()
     if not cfg["url"]:
         return "ocr:off"
-    if cfg.get("provider") == "gateway":
-        # 网关的签名只取决于本地配置，不依赖服务是否在线；否则一次网络抖动
-        # 就会让整库按新指纹重解析。prompt / max_tokens 变了也视为换引擎。
-        digest = hashlib.sha1(
-            f"{cfg['model']}|{cfg['prompt']}|{cfg['max_tokens']}".encode("utf-8")
-        ).hexdigest()[:8]
-        return f"ocr:paddleocr-vl@{cfg['model']}#{digest}"
-    now = time.time()
-    # 缓存要按地址区分：同一个进程里换服务端（换端口 / 换机器）不能沿用上一个的签名。
-    if _SIG["value"] and _SIG["url"] == cfg["url"] and now - _SIG["at"] < max_age:
-        return str(_SIG["value"])
-    info = health(timeout=3.0)
-    if info.get("ok"):
-        value = f"ocr:{info.get('engine', '?')}@{info.get('engine_version', '?')}"
-        _remember_engine(cfg, value)
-    else:
-        # 不可达是暂时的状态，不能进指纹；沿用上次记下的引擎标识。
-        value = _last_engine(cfg) or "ocr:on"
-    _SIG.update(at=now, url=cfg["url"], value=value)
-    return value
+    digest = hashlib.sha1(
+        f"{cfg['model']}|{cfg['prompt']}|{cfg['max_tokens']}".encode("utf-8")
+    ).hexdigest()[:8]
+    return f"ocr:paddleocr-vl@{cfg['model']}#{digest}"
 
 
 # --------------------------------------------------------------------------- #
@@ -542,7 +461,7 @@ def _ocr_gateway(cfg: dict, name: str, data: bytes, started: float) -> OcrResult
 
 
 def ocr_bytes(name: str, data: bytes, *, use_cache: bool = True) -> OcrResult:
-    """把一份文件交给配置的 OCR 服务，返回文本或失败原因。永不抛异常。"""
+    """把一份文件交给 PaddleOCR-VL 网关，返回文本或失败原因。永不抛异常。"""
 
     cfg = _config()
     if not cfg["url"]:
@@ -562,54 +481,10 @@ def ocr_bytes(name: str, data: bytes, *, use_cache: bool = True) -> OcrResult:
         if hit is not None:
             return hit
 
-    started = time.time()
-    if cfg.get("provider") == "gateway":
-        result = _ocr_gateway(cfg, name, data, started)
-        if use_cache and result.ok:
-            _write_cache(cache_path, sig, result)
-        return result
-
-    try:
-        job = _request(cfg, "/jobs", "POST", {
-            "name": name,
-            "data": base64.b64encode(data).decode("ascii"),
-            "dpi": cfg["dpi"],
-            "max_pages": cfg["max_pages"],
-        }, timeout=30.0)
-    except urllib.error.HTTPError as exc:
-        return OcrResult(error=f"提交失败 HTTP {exc.code}：{_short(exc.read().decode('utf-8', 'ignore'))}")
-    except Exception as exc:  # noqa: BLE001
-        return OcrResult(error=f"提交失败 {type(exc).__name__}: {exc}")
-
-    job_id = job.get("job_id")
-    if not job_id:
-        return OcrResult(error=f"服务未返回 job_id：{_short(job)}")
-
-    deadline = started + cfg["timeout"] if cfg["timeout"] > 0 else None
-    delay, misses = 1.0, 0
-    while deadline is None or time.time() < deadline:
-        time.sleep(delay)
-        delay = min(delay * 1.5, 5.0)
-        try:
-            view = _request(cfg, f"/jobs/{job_id}", timeout=15.0)
-        except Exception:  # noqa: BLE001 - 轮询失败不算致命，继续等
-            misses += 1
-            if misses >= 5:
-                return OcrResult(error="连续 5 次取结果失败，放弃")
-            continue
-        misses = 0
-        status = view.get("status")
-        if status == "done":
-            result = OcrResult(text=view.get("text") or "",
-                               pages=int(view.get("pages") or 0),
-                               engine=str(view.get("engine") or ""),
-                               elapsed=float(view.get("elapsed") or 0.0))
-            if use_cache:
-                _write_cache(cache_path, sig, result)
-            return result
-        if status == "error":
-            return OcrResult(error=f"服务端报错：{_short(view.get('error') or '未知')}")
-    return OcrResult(error=f"等待超时（>{cfg['timeout']:.0f}s）")
+    result = _ocr_gateway(cfg, name, data, time.time())
+    if use_cache and result.ok:
+        _write_cache(cache_path, sig, result)
+    return result
 
 
 def ocr_file(path: str | Path, *, use_cache: bool = True) -> OcrResult:

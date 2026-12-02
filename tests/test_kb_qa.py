@@ -18,7 +18,7 @@ from comps_agent import embedding, kb, kb_qa, llm
 from . import kb_corpus
 
 VECTOR_READY, VECTOR_REASON = embedding.available()
-needs_vector = unittest.skipUnless(VECTOR_READY, f"本地向量不可用：{VECTOR_REASON}")
+needs_vector = unittest.skipUnless(VECTOR_READY, f"内网向量不可用：{VECTOR_REASON}")
 
 
 class KbQaCase(unittest.TestCase):
@@ -672,12 +672,12 @@ class TestGenerationFallbacks(KbQaCase):
     def test_kb_answer_uses_the_dedicated_kb_model(self) -> None:
         with mock.patch.dict(os.environ, {
                 "DEEPSEEK_API_KEY": "sk-test",
-                "DEEPSEEK_MODEL": "Qwen3.8-Flash-Next-bQzB",
-                "KB_LLM_MODEL": "Qwen3.8-Flash-Next-bQzB",
+                "DEEPSEEK_MODEL": "Qwen36-35B-A3B-QxJr",
+                "KB_LLM_MODEL": "Qwen36-35B-A3B-QxJr",
         }), mock.patch.object(llm, "_chat", return_value="ok") as chat:
             llm.answer_from_context("去年营收?", "[1] 来源：甲.md\n营业收入 1 万元")
 
-        self.assertEqual(chat.call_args.kwargs.get("model"), "Qwen3.8-Flash-Next-bQzB")
+        self.assertEqual(chat.call_args.kwargs.get("model"), "Qwen36-35B-A3B-QxJr")
 
     def test_streaming_answer_emits_deltas_and_ignores_reasoning(self) -> None:
         class FakeStream:
@@ -702,7 +702,7 @@ class TestGenerationFallbacks(KbQaCase):
         meta: dict = {}
         with mock.patch.dict(os.environ, {
                 "DEEPSEEK_API_KEY": "sk-test",
-                "KB_LLM_MODEL": "Qwen3.8-Flash-Next-bQzB",
+                "KB_LLM_MODEL": "Qwen36-35B-A3B-QxJr",
         }), mock.patch.object(llm.urllib.request, "urlopen",
                               return_value=FakeStream()) as call:
             chunks = list(llm.answer_from_context_stream(
@@ -713,7 +713,7 @@ class TestGenerationFallbacks(KbQaCase):
         self.assertEqual(meta["finish_reason"], "stop")
         payload = json.loads(call.call_args.args[0].data)
         self.assertTrue(payload["stream"])
-        self.assertEqual(payload["model"], "Qwen3.8-Flash-Next-bQzB")
+        self.assertEqual(payload["model"], "Qwen36-35B-A3B-QxJr")
 
     def test_stream_with_only_reasoning_fails_loudly(self) -> None:
         class ReasoningOnlyStream:
@@ -733,7 +733,7 @@ class TestGenerationFallbacks(KbQaCase):
                                return_value=ReasoningOnlyStream()):
             with self.assertRaises(llm.ModelEmptyResponse) as ctx:
                 list(llm.answer_from_context_stream("问题", "[1] 来源：甲.md\n资料"))
-        self.assertIn("Qwen3.8-Flash-Next-bQzB", str(ctx.exception))
+        self.assertIn("Qwen36-35B-A3B-QxJr", str(ctx.exception))
 
     def test_ask_stream_callbacks_feed_the_same_final_answer(self) -> None:
         chunks: list[str] = []

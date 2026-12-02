@@ -39,7 +39,7 @@ def _timed(label: str, fn, *args, **kwargs):
 def main() -> int:
     print(f"python {sys.version.split()[0]}｜cpu 逻辑核 {os.cpu_count()}")
     cfg = embedding.config()
-    print(f"模型 {cfg.model}｜batch {cfg.batch_size}｜device {cfg.device}｜max_chars {cfg.max_chars}")
+    print(f"模型 {cfg.model}｜batch {cfg.batch_size}｜max_chars {cfg.max_chars}")
 
     root = Path(tempfile.mkdtemp(prefix="kb-bench-"))
     try:
@@ -47,7 +47,7 @@ def main() -> int:
         files = kb_corpus.materialize(corpus)
         kb_dir = root / "kb"
 
-        _timed("首次加载模型（含 import torch）", embedding.encoder, cfg)
+        _timed("首次探测内网向量维度", embedding.encoder, cfg)
         _timed("再次取用（进程内缓存）", embedding.encoder, cfg)
 
         start = time.perf_counter()

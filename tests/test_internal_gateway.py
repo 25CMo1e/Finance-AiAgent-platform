@@ -44,7 +44,7 @@ class _Gateway(BaseHTTPRequestHandler):
         self.seen.append({"path": self.path, "auth": self.headers.get("Authorization")})
         if self.path == "/v1/models":
             self._send(200, {"data": [
-                {"id": "Qwen3.8-Flash-Next-bQzB"},
+                {"id": "Qwen36-35B-A3B-QxJr"},
                 {"id": "Qwen3-Embedding-8B-o9w2"},
                 {"id": "PaddleOCR-VL-15-wZUI"},
             ]})
@@ -95,8 +95,6 @@ class GatewayCase(unittest.TestCase):
         values = dict(
             enabled=True,
             model="Qwen3-Embedding-8B-o9w2",
-            local_path="",
-            device="cpu",
             batch_size=2,
             query_prefix="Instruct: 检索\nQuery: ",
             doc_prefix="",
@@ -115,7 +113,6 @@ class GatewayCase(unittest.TestCase):
         values = {
             "url": self.base,
             "token": TOKEN,
-            "provider": "gateway",
             "model": "PaddleOCR-VL-15-wZUI",
             "prompt": "识别文字",
             "max_tokens": 2048,
@@ -134,8 +131,8 @@ class TestChatGateway(GatewayCase):
         env = {
             "DEEPSEEK_API_KEY": TOKEN,
             "DEEPSEEK_BASE_URL": self.base,
-            "DEEPSEEK_MODEL": "Qwen3.8-Flash-Next-bQzB",
-            "KB_LLM_MODEL": "Qwen3.8-Flash-Next-bQzB",
+            "DEEPSEEK_MODEL": "Qwen36-35B-A3B-QxJr",
+            "KB_LLM_MODEL": "Qwen36-35B-A3B-QxJr",
         }
         with mock.patch.dict("os.environ", env):
             text = llm._chat([{"role": "user", "content": "你好"}])  # noqa: SLF001
@@ -144,7 +141,7 @@ class TestChatGateway(GatewayCase):
         request = _Gateway.seen[-1]
         self.assertEqual(request["path"], "/v1/chat/completions")
         self.assertEqual(request["auth"], f"Bearer {TOKEN}")
-        self.assertEqual(request["payload"]["model"], "Qwen3.8-Flash-Next-bQzB")
+        self.assertEqual(request["payload"]["model"], "Qwen36-35B-A3B-QxJr")
 
     def test_internal_gateway_passes_egress_check(self) -> None:
         allowed, why = llm.internal_egress_allowed(self.base)

@@ -864,7 +864,7 @@ def _md_table_rows(lines: list[str]) -> list[list[str]]:
 
 
 def _html_table_rows(fragment: str) -> list[list[str]]:
-    """PP-StructureV3 的表格是 HTML：按行列取回文字（colspan 只占位，不合并）。"""
+    """PaddleOCR-VL 的表格是 HTML：按行列取回文字（colspan 只占位，不合并）。"""
 
     from html.parser import HTMLParser
 

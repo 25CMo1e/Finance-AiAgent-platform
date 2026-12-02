@@ -1,7 +1,7 @@
-"""远程 OCR 兜底：只在本地解析失手时启用，失败也绝不能拖垮主流程。
+"""内网 OCR 兜底：只在本地解析失手时启用，失败也绝不能拖垮主流程。
 
-真实场景：扫描件 / 子集字体 PDF 本地抽不出可用文字，交给 Windows 上的
-PP-StructureV3 服务再试一次。这里全部打桩，不发任何真实网络请求。
+真实场景：扫描件 / 子集字体 PDF 本地抽不出可用文字，交给服务器1的
+PaddleOCR-VL 网关再试一次。这里全部打桩，不发任何真实网络请求。
 """
 
 from __future__ import annotations
@@ -18,8 +18,10 @@ from tests.test_kb_quality import GOOD_ZH, fake_glyph_pdf, garbage_text
 
 
 def _good_result(pages: int = 2) -> ocr.OcrResult:
-    return ocr.OcrResult(text=GOOD_ZH * 4, pages=pages, engine="pp-structure-v3",
-                         elapsed=1.5)
+    return ocr.OcrResult(
+        text=GOOD_ZH * 4, pages=pages,
+        engine="paddleocr-vl:PaddleOCR-VL-15-wZUI", elapsed=1.5,
+    )
 
 
 class TestOcrFallback(unittest.TestCase):
@@ -33,7 +35,7 @@ class TestOcrFallback(unittest.TestCase):
         return path
 
     def test_healthy_file_never_calls_ocr(self) -> None:
-        """本地能读的文件不该白白占用远程 GPU。"""
+        """本地能读的文件不该白白调用内网 OCR。"""
 
         path = self.tmp / "ok.md"
         path.write_text(GOOD_ZH, encoding="utf-8")
@@ -44,7 +46,7 @@ class TestOcrFallback(unittest.TestCase):
         call.assert_not_called()
 
     def test_garbled_pdf_is_rescued_by_ocr(self) -> None:
-        """本地抽出乱码 → 远程 OCR 救回来，且标注来源是 OCR。"""
+        """本地抽出乱码 → 内网 OCR 救回来，且标注来源是 OCR。"""
 
         path = self._garbled_pdf()
         with mock.patch.object(ocr, "enabled", return_value=True), \
@@ -61,7 +63,10 @@ class TestOcrFallback(unittest.TestCase):
         """OCR 自己也吐乱码时不能照单全收——质量门槛对两边一视同仁。"""
 
         path = self._garbled_pdf()
-        bad = ocr.OcrResult(text=garbage_text(600), pages=1, engine="pp-structure-v3")
+        bad = ocr.OcrResult(
+            text=garbage_text(600), pages=1,
+            engine="paddleocr-vl:PaddleOCR-VL-15-wZUI",
+        )
         with mock.patch.object(ocr, "enabled", return_value=True), \
                 mock.patch.object(ocr, "supports", return_value=True), \
                 mock.patch.object(ocr, "ocr_bytes", return_value=bad):
@@ -108,7 +113,7 @@ class TestTimeoutBudget(unittest.TestCase):
     """默认预算必须跟页数上限走。
 
     真实事故：固定 300 秒配 50 页的上限，按实测约 6 秒/页，50 页光推理就要 300 秒，
-    再加 23MB 上传必然超时——43 页的增资协议就是这么报"远程 OCR 不可用"的。
+    再加 23MB 上传必然超时——43 页的增资协议就是这么报"内网 OCR 不可用"的。
     """
 
     def test_budget_scales_with_page_cap(self) -> None:
@@ -156,51 +161,41 @@ class TestUnlimitedPagesByDefault(unittest.TestCase):
 
 
 class TestSignatureStability(unittest.TestCase):
-    """解析器指纹不能随「Windows 在不在线」抖动。
-
-    真实风险：Windows 关机 → 指纹变化 → kb.index 把整库判为需重解析 → 重解析会先删
-    旧分块，而此刻服务不可达 → 那些靠 OCR 才入库的文件被写成 0 块，内容就丢了。
-    """
+    """解析器指纹只取决于网关模型和识别参数，不受服务在线状态影响。"""
 
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="ocr-sig-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.cfg = {
-            "url": "http://100.64.0.7:8766", "token": "t", "timeout": 5.0,
+            "url": "http://127.0.0.1:30031/v1", "token": "t", "timeout": 5.0,
+            "provider": "gateway", "model": "PaddleOCR-VL-15-wZUI",
+            "prompt": "OCR:", "max_tokens": 4096,
             "dpi": 200, "max_pages": 10, "cache": self.tmp / "cache",
             "allow_public": False,
         }
 
-    def _sig(self, health_result: dict) -> str:
-        with mock.patch.object(ocr, "_config", return_value=self.cfg), \
-                mock.patch.object(ocr, "health", return_value=health_result):
+    def _sig(self, **overrides) -> str:
+        cfg = dict(self.cfg, **overrides)
+        with mock.patch.object(ocr, "_config", return_value=cfg), \
+                mock.patch.object(ocr, "health",
+                                  side_effect=AssertionError("signature 不应探测服务")):
             return ocr.signature(max_age=0.0)
 
-    def test_reachable_records_the_engine(self) -> None:
-        value = self._sig({"ok": True, "engine": "pp-structure-v3",
-                           "engine_version": "3.7.0"})
-        self.assertEqual(value, "ocr:pp-structure-v3@3.7.0")
+    def test_signature_contains_gateway_model(self) -> None:
+        value = self._sig()
+        self.assertTrue(value.startswith("ocr:paddleocr-vl@PaddleOCR-VL-15-wZUI#"))
+        self.assertEqual(value, self._sig(), "服务在线状态不影响指纹")
 
-    def test_outage_keeps_the_previous_value(self) -> None:
-        first = self._sig({"ok": True, "engine": "pp-structure-v3",
-                           "engine_version": "3.7.0"})
-        down = self._sig({"ok": False, "note": "connection refused"})
-        self.assertEqual(down, first, "关机不该让指纹发生变化")
+    def test_model_change_invalidates_parser_cache(self) -> None:
+        self.assertNotEqual(self._sig(), self._sig(model="PaddleOCR-VL-next"))
 
-    def test_outage_without_history_is_stable(self) -> None:
-        value = self._sig({"ok": False, "note": "connection refused"})
-        self.assertEqual(value, "ocr:on")
-        self.assertNotIn("unreachable", value)
-
-    def test_engine_upgrade_does_change_the_value(self) -> None:
-        self._sig({"ok": True, "engine": "pp-structure-v3", "engine_version": "3.7.0"})
-        upgraded = self._sig({"ok": True, "engine": "pp-structure-v3",
-                              "engine_version": "3.9.0"})
-        self.assertEqual(upgraded, "ocr:pp-structure-v3@3.9.0")
+    def test_prompt_or_token_budget_change_invalidates_cache(self) -> None:
+        base = self._sig()
+        self.assertNotEqual(base, self._sig(prompt="Table Recognition:"))
+        self.assertNotEqual(base, self._sig(max_tokens=8192))
 
     def test_disabled_is_off(self) -> None:
-        with mock.patch.object(ocr, "_config", return_value=dict(self.cfg, url="")):
-            self.assertEqual(ocr.signature(max_age=0.0), "ocr:off")
+        self.assertEqual(self._sig(url=""), "ocr:off")
 
 
 class TestEndpointBoundary(unittest.TestCase):
@@ -222,7 +217,9 @@ class TestEndpointBoundary(unittest.TestCase):
 
     def test_public_endpoint_refused_without_explicit_optin(self) -> None:
         cfg = {"url": "http://8.8.8.8:8766", "token": "", "timeout": 1.0,
-               "dpi": 200, "max_pages": 5, "cache": Path(tempfile.gettempdir()),
+               "provider": "gateway", "model": "PaddleOCR-VL-15-wZUI",
+               "prompt": "OCR:", "max_tokens": 4096, "dpi": 200,
+               "max_pages": 5, "cache": Path(tempfile.gettempdir()),
                "allow_public": False}
         with mock.patch.object(ocr, "_config", return_value=cfg):
             result = ocr.ocr_bytes("a.pdf", b"%PDF-1.4 test")

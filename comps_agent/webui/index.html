@@ -49,6 +49,13 @@
   }
   .topbar-title{min-width:0;flex:1 1 auto}
   .topbar-title h1{font-size:13.5px;margin:0;font-weight:600;letter-spacing:-.05px;line-height:1.35}
+  .topbar-settings{
+    display:inline-flex;align-items:center;gap:6px;height:30px;flex:0 0 auto;padding:0 9px;
+    border:1px solid var(--line);background:color-mix(in srgb,var(--code) 45%,var(--panel));
+    color:var(--ink);border-radius:8px;font-size:11.5px;font-weight:600;white-space:nowrap
+  }
+  .topbar-settings:hover:not(:disabled){background:var(--accent-soft);border-color:color-mix(in srgb,var(--accent) 38%,var(--line));color:var(--accent)}
+  .topbar-settings svg{width:16px;height:16px;display:block}
   .nav-toggle{
     width:30px;height:30px;flex:0 0 auto;justify-content:center;padding:0;border:0;
     background:transparent;color:var(--muted);border-radius:7px
@@ -288,6 +295,37 @@
   }
   input[type=text]:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
   .field input[type=text]{flex:1}
+
+  /* ---- iFinD API Key 设置 ---- */
+  #ifind-settings-dialog{
+    width:min(620px,calc(100vw - 32px));max-height:min(760px,calc(100vh - 32px));padding:0;
+    border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);
+    box-shadow:0 28px 90px -34px rgba(0,0,0,.48);overflow:auto
+  }
+  #ifind-settings-dialog::backdrop{background:rgba(10,14,24,.48);backdrop-filter:blur(2px)}
+  .ifind-settings-form{padding:18px 20px 20px}
+  .ifind-settings-head{display:flex;align-items:flex-start;gap:16px;margin-bottom:14px}
+  .ifind-settings-head h2{font-size:16px;line-height:1.35;margin:0;font-weight:650}
+  .ifind-settings-head p{font-size:11.5px;line-height:1.65;color:var(--muted);margin:5px 0 0}
+  .ifind-settings-head .close{margin-left:auto;flex:0 0 auto;padding:5px 10px;font-size:12px}
+  .ifind-settings-status{border:1px solid var(--line);border-radius:10px;padding:10px 12px;
+    background:color-mix(in srgb,var(--code) 36%,var(--panel))}
+  .ifind-settings-line{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600}
+  .ifind-settings-meta{display:flex;flex-direction:column;gap:4px;margin-top:8px;font-size:11.5px;
+    color:var(--muted);overflow-wrap:anywhere}
+  .ifind-settings-meta code{font-family:ui-monospace,Menlo,monospace;color:var(--ink);font-size:11px}
+  .ifind-settings-note{margin-top:10px;border-radius:9px;padding:8px 10px;font-size:11.5px;line-height:1.6}
+  .ifind-settings-note.err{color:var(--err);border:1px solid color-mix(in srgb,var(--err) 40%,transparent);
+    background:color-mix(in srgb,var(--err) 8%,var(--panel))}
+  .ifind-settings-note.ok{color:var(--ok);border:1px solid color-mix(in srgb,var(--ok) 38%,transparent);
+    background:color-mix(in srgb,var(--ok) 8%,var(--panel))}
+  .ifind-settings-field{display:flex;flex-direction:column;gap:6px;margin-top:16px}
+  .ifind-settings-field label{font-size:12px;font-weight:600;color:var(--ink)}
+  .ifind-settings-field input{box-sizing:border-box;width:100%;font:inherit;font-size:12.5px;color:var(--ink);
+    background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:9px 10px;outline:none}
+  .ifind-settings-field input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+  .ifind-settings-hint{font-size:11px;line-height:1.55;color:var(--muted)}
+  .ifind-settings-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
 
   .chat{
     background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
@@ -781,6 +819,14 @@
       <div class="topbar-title">
         <h1 id="view-title">金融研究</h1>
       </div>
+      <button type="button" class="topbar-settings" id="ifind-settings-open"
+              title="设置 iFinD API Key" aria-label="设置 iFinD API Key">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+             aria-hidden="true"><circle cx="12" cy="12" r="3.2"/>
+          <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06-2.87 2.87-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1v.1h-4v-.1a1.7 1.7 0 0 0-1.1-1.6 1.7 1.7 0 0 0-1.87.34l-.06.06-2.87-2.87.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1-.4h-.1v-4H3a1.7 1.7 0 0 0 1.6-1.1 1.7 1.7 0 0 0-.34-1.87l-.06-.06 2.87-2.87.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1v-.1h4V3a1.7 1.7 0 0 0 1.1 1.6 1.7 1.7 0 0 0 1.87-.34l.06-.06 2.87 2.87-.06.06A1.7 1.7 0 0 0 19.4 9c.14.37.35.71.6 1 .27.27.61.4 1 .4h.1v4H21a1.7 1.7 0 0 0-1.6.6Z"
+                stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>iFinD 设置</span>
+      </button>
     </header>
     <div class="app-views" id="app-views">
 
@@ -1202,6 +1248,36 @@
   </div>
 </div>
 
+<dialog id="ifind-settings-dialog" aria-labelledby="ifind-settings-title">
+  <form class="ifind-settings-form" id="ifind-settings-form">
+    <header class="ifind-settings-head">
+      <div>
+        <h2 id="ifind-settings-title">iFinD API Key</h2>
+        <p>用于同花顺 iFinD MCP。只修改本机 Skill 的 config/mcp_config.json，保存后下一次工具调用立即生效，无需重启。</p>
+      </div>
+      <button type="button" class="close" id="ifind-settings-close">关闭</button>
+    </header>
+    <section class="ifind-settings-status" aria-live="polite">
+      <div class="ifind-settings-line">
+        <span class="status-dot" id="ifind-settings-dot"></span>
+        <span id="ifind-settings-status">读取中…</span>
+      </div>
+      <div class="ifind-settings-meta" id="ifind-settings-meta"></div>
+      <div class="ifind-settings-note" id="ifind-settings-note" hidden></div>
+    </section>
+    <div class="ifind-settings-field">
+      <label for="ifind-api-key">新 API Key</label>
+      <input type="password" id="ifind-api-key" name="api_key" autocomplete="new-password"
+             spellcheck="false" placeholder="粘贴新的 iFinD API Key">
+      <span class="ifind-settings-hint">Key 只提交给本机服务，不会回显，也不会保存到浏览器存储。</span>
+    </div>
+    <div class="ifind-settings-actions">
+      <button type="button" id="ifind-settings-cancel">取消</button>
+      <button type="submit" class="primary" id="ifind-settings-save">保存并更换</button>
+    </div>
+  </form>
+</dialog>
+
 <script>
 const $ = (id) => document.getElementById(id);
 const VIEWS = Object.freeze({
@@ -1308,6 +1384,97 @@ function stripTokenFromUrl(){
 
 function escapeHtml(s){ return (s??"").replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 
+// ---- iFinD API Key 设置（仅本机可写，Key 不回显、不进浏览器存储） ----
+let ifindSettingsBusy = false;
+
+function ifindSettingsNote(message, tone){
+  const box = $("ifind-settings-note");
+  box.textContent = message || "";
+  box.className = "ifind-settings-note" + (tone ? " " + tone : "");
+  box.hidden = !message;
+}
+
+function ifindSettingsRender(s, message){
+  const ok = !!(s && s.configured);
+  const dot = $("ifind-settings-dot");
+  dot.className = "status-dot " + (ok ? "ok" : (s && s.config_exists ? "warn" : "err"));
+  $("ifind-settings-status").textContent = ok ? "已配置" : "未配置";
+  const rows = [
+    ["Skill 目录", s && s.skill_dir, s && s.skill_exists],
+    ["配置文件", s && s.config_path, s && s.config_exists],
+    ["配置可写", s && s.config_exists ? (s.config_writable ? "是" : "否") : "—", !!s?.config_writable],
+    ["Key 字段", s && s.field || "—", !!s?.field]
+  ];
+  $("ifind-settings-meta").innerHTML = rows.map(([label, value, good])=>{
+    const mark = value === "—" ? "" : (good ? " ✓" : " ✗");
+    return `<div>${escapeHtml(label)}：<code>${escapeHtml(String(value || "—"))}</code>${mark}</div>`;
+  }).join("");
+  ifindSettingsNote(message || (s && s.error) || "", message ? "ok" : "err");
+}
+
+async function ifindSettingsRefresh(){
+  $("ifind-settings-status").textContent = "读取中…";
+  $("ifind-settings-dot").className = "status-dot";
+  $("ifind-settings-meta").textContent = "";
+  ifindSettingsNote("", "");
+  try{
+    ifindSettingsRender(await api("/api/settings/ifind"));
+  }catch(err){
+    $("ifind-settings-status").textContent = "无法读取";
+    $("ifind-settings-dot").className = "status-dot err";
+    const message = /仅本机/.test(err.message || "") ? "仅本机可管理 iFinD API Key。" : err.message;
+    ifindSettingsNote(message, "err");
+  }
+}
+
+async function ifindSettingsInit(){
+  const dialog = $("ifind-settings-dialog");
+  const input = $("ifind-api-key");
+  const save = $("ifind-settings-save");
+  $("ifind-settings-open").onclick = async ()=>{
+    try{
+      if(typeof dialog.showModal === "function") dialog.showModal();
+      else dialog.setAttribute("open", "");
+    }catch(e){}
+    input.value = "";
+    await ifindSettingsRefresh();
+    input.focus();
+  };
+  const close = ()=> {
+    input.value = "";
+    if(typeof dialog.close === "function") dialog.close();
+    else dialog.removeAttribute("open");
+  };
+  $("ifind-settings-close").onclick = close;
+  $("ifind-settings-cancel").onclick = close;
+  $("ifind-settings-form").onsubmit = async (event)=>{
+    event.preventDefault();
+    if(ifindSettingsBusy) return;
+    const key = input.value.trim();
+    if(!key){ ifindSettingsNote("请输入 iFinD API Key。", "err"); input.focus(); return; }
+    ifindSettingsBusy = true;
+    save.disabled = true;
+    save.textContent = "保存中…";
+    try{
+      await api("/api/settings/ifind", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({api_key: key})
+      });
+      input.value = "";
+      const latest = await api("/api/settings/ifind");
+      ifindSettingsRender(latest, "API Key 已保存并更换，无需重启。");
+    }catch(err){
+      const message = /仅本机/.test(err.message || "") ? "仅本机可管理 iFinD API Key。" : err.message;
+      ifindSettingsNote(message || "保存失败。", "err");
+    }finally{
+      ifindSettingsBusy = false;
+      save.disabled = false;
+      save.textContent = "保存并更换";
+    }
+  };
+}
+
 function fmtSize(n){
   if(n < 1024) return n + " B";
   if(n < 1024*1024) return (n/1024).toFixed(0) + " KB";
@@ -1343,6 +1510,7 @@ async function init(){
   govInit();
   ocrInit();
   agentInit();
+  ifindSettingsInit().catch(()=>{});
 }
 
 // ---- 顶层模块切换 ----------------------------------------------------
@@ -1894,7 +2062,7 @@ function tabsInit(){
   switchView(Object.hasOwn(VIEWS, saved) ? saved : "agent");
 }
 
-// ---- OCR 测试页：本地解析 vs 远程 OCR ---------------------------------
+// ---- OCR 测试页：本地解析 vs 内网 OCR ---------------------------------
 function ocrInit(){
   const dz = $("ocr-dropzone");
   $("ocr-files").onchange = (e)=>{ ocrSetFile(e.target.files && e.target.files[0]); e.target.value = ""; };
@@ -1964,7 +2132,7 @@ function renderOcrStatus(){
   const tone = on ? "ok" : "err";
   const rows = [
     ["地址", s.url || "（空）"],
-    ["后端", s.provider === "gateway" ? `PaddleOCR-VL 网关 · ${s.model || ""}` : "Windows PP-StructureV3"],
+    ["后端", `PaddleOCR-VL 网关 · ${s.model || ""}`],
     ["引擎", `${h.engine || "?"} ${h.engine_version || ""}`.trim()],
     ["已关闭子模块", (h.disabled_modules || []).join("、") || "无（全部启用）"],
     ["访问口令", s.token_set ? "已设置" : "未设置"],
@@ -1993,7 +2161,7 @@ async function ocrRun(){
   }, 1000);
   try{
     const data = await fileToB64(ocrFile);
-    ocrLog(["已提交，等待本地解析与远程 OCR…"]);
+    ocrLog(["已提交，等待本地解析与内网 OCR…"]);
     const res = await api("/api/ocr/test", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
@@ -2011,7 +2179,7 @@ async function ocrRun(){
       : (!ocr.ok ? `不可用：${ocr.error || "未知"}`
         : `成功，${ocr.pages} 页 / ${ocr.chars} 字符 / ${ocr.elapsed}s${ocr.cached ? " / 命中缓存" : ""}`);
     ocrLog([`本地解析：${local.ok ? "可用" : "不可用"}（${local.chars ?? 0} 字符）`,
-            `远程 OCR：${verdict}`]);
+            `内网 OCR：${verdict}`]);
   }catch(err){
     ocrLog([`失败：${err.name === "AbortError" ? "等待超过 20 分钟，已放弃" : err.message}`]);
   }finally{
@@ -2066,7 +2234,7 @@ function renderOcrResult(res){
 
   box.innerHTML =
     `<div class="ocr-card"><b>① 本地解析</b><div class="lines">${localLines.join("<br>")}</div></div>`
-    + `<div class="ocr-card" style="margin-bottom:0"><b>② 远程 OCR</b>`
+    + `<div class="ocr-card" style="margin-bottom:0"><b>② 内网 OCR</b>`
     + `<span class="muted" style="font-weight:400;font-size:11.5px"> · ${escapeHtml(res.name || "")}`
     + ` ${fmtSize(res.bytes || 0)}</span><div class="lines">${ocrLines.join("<br>")}</div></div>`;
 
@@ -2826,14 +2994,9 @@ function renderKbStatus(){
     + `<span>${escapeHtml(vectorLabel)}</span>`
     + (v.pending ? `<span>· 待补算 ${v.pending}</span>` : "");
   const em = s.embedding || {};
-  let modelLine = em.provider === "gateway"
-    ? `模型：${em.model || ""}（内网网关 ${em.base_url || ""}）`
-    : `模型：${em.model || ""}（本地目录 ${em.local_path || ""}）`;
-  if(em.provider !== "gateway" && !v.ready && !em.using_venv){
-    modelLine += em.venv_exists
-      ? `　⚠ 当前服务用系统 Python ${em.python || ""} 启动，向量不可用（依赖装在项目 .venv 里）。`
-        + `请改用 .venv 启动：.venv/bin/python gui.py，或双击「启动GUI.command / 启动网页版.command」后刷新本页。`
-      : `　⚠ 当前解释器（Python ${em.python || ""}）没装向量依赖，请先建 .venv 安装后重启服务。`;
+  let modelLine = `模型：${em.model || ""}（内网网关 ${em.base_url || ""}）`;
+  if(em.ready === false || em.reason){
+    modelLine += `　⚠ ${em.reason || "向量网关暂不可用"}`;
   }
   $("kb-model-line").textContent = modelLine;
 
@@ -3189,7 +3352,7 @@ async function kbUpload(){
       const label = batches.length > 1 ? `第 ${i + 1}/${batches.length} 批` : "本批";
       kbSetLog([`${label}：读取 ${batch.length} 个文件…`]);
       const files = await collectKbUploads(batch, category);
-      kbSetLog([`${label}：已提交 ${files.length} 个文件，正在解析 / 切块 / 建索引（首次会加载本地向量模型，稍慢）…`]);
+      kbSetLog([`${label}：已提交 ${files.length} 个文件，正在解析 / 切块 / 建索引（首次会探测内网向量网关，稍慢）…`]);
       const res = await uploadJson("/api/kb/upload", JSON.stringify({
           files,
           category

@@ -136,7 +136,7 @@ test("answer metadata does not advertise retrieval hit counts", () => {
   const rendered = api.kbAnswerMeta({
     retrieval: "hybrid", scope: "aa", projects: 1, hits: 169,
     answer_source: "llm", vector: { coverage: 1 },
-    llm: { model: "Qwen3.8-Flash-Next-bQzB", used: true },
+    llm: { model: "Qwen36-35B-A3B-QxJr", used: true },
   });
 
   assert.doesNotMatch(rendered, /命中\s*169/);

@@ -65,8 +65,8 @@
   - 归一化：同义词（营收→收入）+ 时间词展开（去年→2025），解决「去年营收 vs 2025 年营业收入」
   - 实测 12 个查询全部命中（含两字中文、中英混合、编号、数字、多关键词）
 - [x] 工具化：`kb_index` / `kb_search` 注册（`scopes=("internal",)`，调用写审计）
-- [x] **P3 完成**：本地 Embedding + 向量混合检索
-  - `comps_agent/embedding.py`（本地模型加载，强制离线，配置集中）；`kb.py` 增 `chunk_vectors` /
+- [x] **P3 完成**：内网 Embedding + 向量混合检索
+  - `comps_agent/embedding.py`（只调用服务器1 `/v1/embeddings`，无本地模型依赖）；`kb.py` 增 `chunk_vectors` /
     `embedding_meta`，chunk 用内容寻址 `chunk_id` 关联向量，未变块复用向量、删文件同步删向量、
     中断可续算、坏向量自愈、换模型不混用（`KB_VECTOR_AUTO_REBUILD`）；
   - `kb_search` 变为 BM25 + 向量 + RRF，写审计时记录实际检索模式与命中文件；

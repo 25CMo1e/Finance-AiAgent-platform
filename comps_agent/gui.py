@@ -229,7 +229,7 @@ def _ocr_status() -> dict:
     return {
         "configured": bool(cfg["url"]),
         "url": cfg["url"],
-        "provider": cfg.get("provider", "windows"),
+        "provider": "gateway",
         "model": cfg.get("model", ""),
         "token_set": bool(cfg["token"]),
         "dpi": cfg["dpi"],
@@ -243,7 +243,7 @@ def _ocr_status() -> dict:
 
 
 def _ocr_test(payload: dict) -> dict:
-    """把一份文件走一遍「本地解析 → 远程 OCR」，两边结果并排返回给测试页。
+    """把一份文件走一遍「本地解析 → 内网 OCR」，两边结果并排返回给测试页。
 
     这是诊断页，不是生产链路：生产链路（``documents.read_document``）只在本地失败时
     才动用 OCR；这里默认也尊重这个判断，只有勾了「强制走 OCR」才会对本地能读的文件
@@ -378,16 +378,12 @@ def _kb_info() -> dict:
         },
         "projects": projects,
         "embedding": {
-            "provider": "gateway" if embed_cfg.remote else "local",
+            "provider": "gateway",
             "model": embed_cfg.model,
             "base_url": embed_cfg.base_url,
-            "local_path": embed_cfg.local_path,
             "batch_size": embed_cfg.batch_size,
             "python": sys.version.split()[0],
             "executable": sys.executable,
-            "venv_python": str(ROOT / ".venv" / "bin" / "python"),
-            "venv_exists": (ROOT / ".venv" / "bin" / "python").exists(),
-            "using_venv": _using_project_venv(),
         },
         "llm": {
             "available": bool(cfg["api_key"]),
@@ -424,16 +420,6 @@ def _kb_table_preview(project: str, table_id: int, *,
     return kb.structured_table_preview(
         KB_DIR, project=project, table_id=int(table_id),
         limit=max(1, min(int(limit), 200)), offset=max(0, int(offset)))
-
-
-def _using_project_venv() -> bool:
-    """服务是不是用项目 .venv 的 Python 跑的（决定了向量能不能用）。"""
-
-    venv_python = (ROOT / ".venv" / "bin" / "python").resolve()
-    try:
-        return Path(sys.executable).resolve() == venv_python
-    except OSError:
-        return False
 
 
 def _kb_upload(payload: dict) -> dict:
@@ -1013,6 +999,18 @@ class Handler(BaseHTTPRequestHandler):
                 self._agent_error(exc)
             return
 
+        if path == "/api/settings/ifind":
+            if not self._client_is_local():
+                self._error(403, "仅本机可管理 iFinD API Key。")
+                return
+            from . import ifind_settings
+
+            try:
+                self._json(ifind_settings.status())
+            except Exception as exc:  # noqa: BLE001
+                self._agent_error(exc)
+            return
+
         if path == "/api/ocr/status":
             self._json(_ocr_status())
             return
@@ -1095,6 +1093,21 @@ class Handler(BaseHTTPRequestHandler):
             self._error(400, "请求体不是合法 JSON。")
             return
 
+        if path == "/api/settings/ifind":
+            if not self._client_is_local():
+                self._error(403, "仅本机可管理 iFinD API Key。")
+                return
+            from . import ifind_settings
+
+            try:
+                if not isinstance(payload, dict):
+                    raise ValueError("请求体必须是 JSON 对象")
+                status = ifind_settings.save_api_key(str(payload.get("api_key") or ""))
+                self._json({"saved": True, "status": status})
+            except Exception as exc:  # noqa: BLE001
+                self._agent_error(exc)
+            return
+
         if path == "/api/agent/sessions":
             try:
                 session = self.agent_service.create_session(self.sid)
@@ -1126,7 +1139,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._agent_error(exc)
             return
 
-        # ---- OCR 测试页：本地解析 vs 远程 OCR 对照 -------------------------
+        # ---- OCR 测试页：本地解析 vs 内网 OCR 对照 -------------------------
         if path == "/api/ocr/test":
             result = _ocr_test(payload)
             if result.get("error"):
@@ -1301,6 +1314,23 @@ def main(argv: Optional[list[str]] = None) -> int:
                         help="do not require a token (only for a trusted network)")
     parser.add_argument("--no-browser", action="store_true", help="do not open a browser window")
     args = parser.parse_args(argv)
+    if args.no_auth:
+        # --no-auth 必须覆盖 .env 里的 COMPS_GUI_TOKEN，否则本机联调仍会跳登录页。
+        args.token = ""
+
+    # 项目内置官方 Skill 模板；第一次启动自动安装，已有 Key 不会被覆盖。
+    try:
+        from .ifind_installer import ensure_installed
+
+        install = ensure_installed()
+        if install.created:
+            print(f"  · 已自动安装 iFinD Skill：{install.skill_dir}")
+        elif install.changed:
+            print(f"  · 已补齐 iFinD Skill：{install.skill_dir}")
+        else:
+            print(f"  · iFinD Skill 已就绪：{install.skill_dir}")
+    except Exception as exc:  # noqa: BLE001 - Skill 安装失败不应阻止其他页面启动
+        print(f"  · ⚠ iFinD Skill 自动安装失败：{type(exc).__name__}: {exc}")
 
     # Secure by default when sharing: generate a token if the user did not
     # provide one, and print it as part of the share link.

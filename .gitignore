@@ -14,6 +14,9 @@ models/
 .hf_cache/
 .paddlex/
 windows_ocr/probe_orientation.out.txt
+# 已下线的本地 OCR 服务只保留本机运行残留，禁止误提交
+windows_ocr/.vs/
+windows_ocr/inspect_out/
 
 # Local generated charts and a separate sibling repository checkout
 /charts/

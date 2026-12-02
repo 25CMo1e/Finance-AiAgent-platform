@@ -6,7 +6,7 @@
 
 **Architecture:** Extract Excel/CSV rows into typed table records in each category's SQLite database, resolve user questions into a validated query-plan object, compile that plan into parameterized SQL, and return deterministic rows/counts. If no valid structured plan exists, retain the current hybrid retrieval path.
 
-**Tech Stack:** Python 3.12, standard-library SQLite, existing `documents.py` text extraction, BM25/FTS5, local sentence-transformers vectors, unittest.
+**Tech Stack:** Python 3.12, standard-library SQLite, existing `documents.py` text extraction, BM25/FTS5, internal Qwen3-Embedding gateway vectors, unittest.
 
 **Spec:** `docs/superpowers/specs/2026-10-30-structured-table-query-design.md`
 

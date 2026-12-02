@@ -1,6 +1,6 @@
 """OCR 输出的渲染：HTML 表格要真的变成表格，且外来内容必须先洗一遍。
 
-背景：PP-StructureV3 把表格输出成 HTML ``<table>``，而 ``mdrender.render`` 只认
+背景：PaddleOCR-VL 把表格输出成 HTML ``<table>``，而 ``mdrender.render`` 只认
 Markdown 管道表——直接喂进去会把标签当正文转义，表格退化成满屏 ``<td>`` 文本，
 人根本没法核对列有没有错位。
 """
