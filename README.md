@@ -1,683 +1,740 @@
-# AI 平台 Demo（ai-platform-demo）
+# AI 平台 Demo
 
-一个**通用分析 Agent 平台**的 Demo：把取数、计算、制表、成文、知识库等能力做成可注册的
-**工具（skill）**，由大模型按需调用；每个业务场景（办公会 / 风控 / 合同 / 投后 …）只需要
-配一套 prompt 与工具白名单。
+一个面向金融研究的可扩展 Agent 平台 Demo。
 
-目前已上线的第一个场景是 **可比公司分析（Comps / Peer Analysis）**：给定一句话需求，
-输出包含 EV/Revenue、EV/Gross Profit、Rule of 40、增长调整后倍数、并购锚点与情景估值的
-Markdown 报告和 SVG 图表；目标公司与可比组由需求解析得出，不绑定行业。
+当前已经落地的核心场景包括：金融研究 Agent、同行比较分析、知识库问答、扫描件 OCR、文件脱敏与可编辑 Word 导出、文件台账与跨文件核对。平台把取数、计算、检索、文档处理和报告生成拆成可注册的工具（Skill），由大模型按需编排；金额、倍数、估值和统计结果由确定性代码计算，不交给模型做算术。
 
-> 平台化路线（工具化 → 模型自主调用 → 知识库 → 多技能编排）见 [ROADMAP.md](./ROADMAP.md)。
+> **Windows 用户只需要双击 `start-web-windows.bat`。** 首次运行会自动准备 Python、Node.js、项目虚拟环境和依赖，然后启动局域网网页版。
 
-## 一、这个 agent 需要哪些能力（skill）
+---
 
-| 能力 | 说明 | 代码位置 |
+## 一、最短使用路径
+
+### 第 1 步：下载项目
+
+在 GitHub 页面点击：
+
+```text
+Code -> Download ZIP
+```
+
+下载后解压整个压缩包。不要只复制 `start-web-windows.bat`，启动需要完整的项目目录。
+
+也可以使用 Git：
+
+```bash
+git clone https://github.com/25CMo1e/ai-platform-demo.git
+```
+
+项目不会把 `.env`、`.venv`、模型缓存和运行输出上传到 GitHub。首次启动时会在本机自动生成。
+
+### 第 2 步：Windows 双击启动
+
+进入解压后的项目文件夹，双击：
+
+```text
+start-web-windows.bat
+```
+
+启动窗口需要保持打开。关闭窗口后，网页服务也会停止。
+
+首次启动会自动完成：
+
+1. 检查项目 `.venv`；
+2. 没有 Python 时，下载官方 Python 3.12 便携环境到 `.bootstrap`；
+3. 没有 Node.js 时，下载官方 Node.js LTS 便携版到 `.bootstrap`；
+4. 安装 `requirements.txt` 中的 Python 依赖；
+5. 从 `.env.example` 生成本机 `.env`；
+6. 检查服务器1 的对话、向量化和 OCR 模型是否可访问；
+7. 自动安装项目内置的 iFinD Skill；
+8. 启动网页服务并打开本机浏览器。
+
+首次启动需要能够访问 Python、Node.js、pip 源和公司内网模型网关，时间可能需要几分钟。
+
+### 第 3 步：填写模型配置
+
+如果 `.env` 还没有填写，启动程序会自动打开记事本。
+
+按照部署人员提供的信息填写模型网关配置，不要把自己的真实 Key 提交到 GitHub。主要变量包括：
+
+```dotenv
+DEEPSEEK_API_KEY=
+DEEPSEEK_BASE_URL=
+DEEPSEEK_MODEL=
+KB_LLM_MODEL=
+
+KB_EMBEDDING_API_KEY=
+KB_EMBEDDING_BASE_URL=
+KB_EMBEDDING_MODEL=
+
+COMPS_OCR_TOKEN=
+COMPS_OCR_URL=
+COMPS_OCR_MODEL=
+```
+
+保存并关闭记事本后，启动程序会继续检查配置和服务连接。
+
+如果公司要求每个使用者使用独立 Key，请分别申请和填写，不要把共享 Key 写进代码或 README。
+
+### 第 4 步：配置 iFinD Key
+
+网页打开后，点击右上角的 **「iFinD 设置」**：
+
+1. 查看当前 Skill 安装状态；
+2. 填写自己的 iFinD MCP API Key；
+3. 保存后下一次工具调用立即生效，无需重启网页。
+
+iFinD Key 保存在本机 Skill 的配置目录中，不写入项目仓库、不回显、不进入浏览器存储。
+
+如果自动安装失败，可以双击：
+
+```text
+install-ifind-skill.bat
+```
+
+手动安装或修复。
+
+---
+
+## 二、同事如何访问
+
+### 1. 找到共享地址
+
+主机启动成功后，启动窗口会打印类似下面的内容：
+
+```text
+本机地址：http://127.0.0.1:8765/
+同事访问：http://192.168.1.23:8765/?token=comps-xxxxxx
+```
+
+把 **「同事访问」这一整条链接** 发给同一办公网络的同事。
+
+不要发送：
+
+```text
+http://127.0.0.1:8765/
+http://localhost:8765/
+```
+
+`127.0.0.1` 永远只代表访问者自己的电脑。
+
+### 2. 同事使用浏览器打开链接
+
+同事直接在浏览器打开带 `?token=` 的链接即可。访问口令会写入浏览器 Cookie，之后通常不需要重复输入。
+
+如果终端没有显示「同事访问」地址，可以在主机执行：
+
+```powershell
+ipconfig
+```
+
+找到当前正在联网的网卡，例如：
+
+```text
+IPv4 Address. . . . . . . . . . . : 192.168.1.23
+Default Gateway . . . . . . . . . : 192.168.1.1
+```
+
+然后使用：
+
+```text
+http://192.168.1.23:8765/?token=你的访问口令
+```
+
+不要使用以下地址发给普通同事：
+
+- `127.0.0.1`：只能访问本机；
+- `100.x.x.x`：通常是 Tailscale 等组网地址，未加入组网的电脑不能访问；
+- `192.168.111.x`、`192.168.114.x`：常见 VMware 虚拟网卡地址；
+- `172.x.x.x`：如果是 WSL、Docker 或虚拟网卡，也不一定是办公室局域网地址。
+
+### 3. Windows 防火墙放行
+
+首次启动如果 Windows 弹出“允许 Python 接受传入网络连接”，请选择允许。
+
+没有弹窗但同事连不上时，在主机上 **以管理员身份打开 PowerShell**，执行：
+
+```powershell
+New-NetFirewallRule -DisplayName "AI Platform Demo 8765" `
+  -Direction Inbound -Protocol TCP -LocalPort 8765 -Action Allow -Profile Any
+```
+
+然后确认服务监听地址：
+
+```powershell
+netstat -ano | findstr :8765
+```
+
+正常应该看到：
+
+```text
+0.0.0.0:8765    LISTENING
+```
+
+如果只看到 `127.0.0.1:8765`，说明服务没有按局域网模式启动。
+
+### 4. 同事无法访问时怎么判断
+
+让同事在自己的电脑上执行：
+
+```powershell
+Test-NetConnection 主机的局域网IP -Port 8765
+```
+
+例如：
+
+```powershell
+Test-NetConnection 192.168.1.23 -Port 8765
+```
+
+| 现象 | 常见原因 | 处理方式 |
 |---|---|---|
-| **工具注册表（skill 化）** | 每个能力声明 名称/说明/参数 schema/数据等级/读写，统一审计 | `tools.py`（`python -m comps_agent.tools` 可查） |
-| 目标公司材料解读 | 收集目标公司发来的文件（公司介绍 / 业务说明 / 财务摘要等），先由模型读出目标公司与材料中提到的同行业公司 | `documents.py` + `llm.interpret_documents` |
-| 扫描件 / 图片 OCR 兜底 | 本地抽不出可用文字时，把 PDF/图片交给内网 PaddleOCR-VL 网关重试；知识库入库与同行比较的材料读取共用同一套 | `ocr.py` + `documents.py`（见 3.5） |
-| 需求解析 | 从一句话里抽出目标公司 / 可比组 / 赛道 / 关注指标（LLM + 规则兜底） | `plan.py` |
-| 金融研究 Agent | LangChain `create_agent` 自主选择工具、读取结果、继续追问，需要时生成报告 | `langchain_runtime.py` + `agent_runtime.py` + `agent_api.py` |
-| 金融数据采集 | A股、港美股、基金、债券、指数、宏观、公告新闻 | 同花顺 MCP + `mcp_finance.py` |
-| 口径对齐 | LTM 跨财年归一、GAAP/Non-GAAP 区分、剔除退市标的 | `data.py` / `report.py` |
-| 估值计算 | EV/Revenue、EV/GP、Rule of 40、增长调整倍数、中位数 | `metrics.py` |
-| 情景估值 | 隐含 EV / 每股价值 / 相对现价 | `metrics.scenario_implied_values` |
-| 可视化 | 倍数对比图、Rule of 40 拆解图、增长-估值气泡图 | `charts.py`（纯 SVG，零依赖） |
-| 报告撰写 | 结构化中文投行风格报告 + 来源与免责声明 | `report.py` |
-| 公司动态 / 行业数据 | 通过 MCP 公告、新闻和 EDB 工具按需查询 | `mcp_tools.py` + `report.py` |
-| 语言/推理（可选） | 结论摘要、分析性文字、综合判断的生成 | `llm.py`（有 `DEEPSEEK_API_KEY` 时启用，默认服务器1 内网模型） |
-| 文档转可编辑 Word（版式还原 + 可选脱敏） | PDF / 图片 / Word → `.docx`：数字版 PDF 按逐行坐标还原版式（页边距 / 字号 / 居中标题 / 缩进 / 表格 / 图片），扫描件走 OCR 按结构还原；导出前可遮掉手机号 / 身份证 / 银行卡 / 邮箱 / 统一社会信用代码 / 金额与自定义关键词 | `page_layout.py` + `desens.py`（见 3.6） |
-| 交互界面 | 本地网页控制台：金融研究 Agent、知识库问答、OCR 对照、文件脱敏 | `gui.py` + `comps_agent/webui/index.html` |
+| `TcpTestSucceeded : False`，连接超时 | 防火墙、不同网段、WiFi AP 隔离 | 放行 8765；检查双方 IP 和网关；联系网络管理员 |
+| `Connection refused` | 网页服务已停止或端口错误 | 回到主机检查启动窗口和 `netstat` |
+| 能打开但提示 401/403 | 访问口令错误、链接缺少 `?token=` | 使用主机打印的完整链接 |
+| 页面能打开但 Agent 报模型网关错误 | 内网模型网关不可达 | 检查 VPN、公司路由和 `.env` 配置 |
+| 本机能开、同事不能开 | 多半是防火墙或网络隔离 | 优先执行端口测试和防火墙规则 |
 
-## 二、架构
+同一个办公室、连接同一个 WiFi 名称，并不代表一定在同一个可互访局域网。访客 WiFi、VLAN、AP 客户端隔离都会阻止同事访问主机。
 
+> 当前共享口令只用于降低误访问风险，不是完整的身份认证系统。不要把 8765 端口直接映射到公网。需要跨公网访问时，应使用公司 VPN、HTTPS 反向代理和正式账号体系。
+
+---
+
+## 三、项目功能
+
+| 模块 | 入口 | 说明 |
+|---|---|---|
+| 金融研究 Agent | 网页「金融研究 Agent」 | 自然语言提问，自主选择取数、计算、检索、制表和报告工具 |
+| 同行比较分析 | Agent 中提出“同行分析” | 解析目标与可比公司，获取财务和行情，生成估值表、图表和固定结构报告 |
+| 知识库问答 | 网页「知识库问答」 | 本地资料分类入库，关键词与向量混合检索，回答带引用 |
+| OCR 对照 | 网页「OCR 对照」 | 检查扫描件和图片的文本识别结果 |
+| 文件脱敏 | 网页「文件脱敏」 | PDF、图片、Word 等转换为可编辑 Word，支持规则或关键词脱敏 |
+| 文件台账 | Agent 工具 `gov_scan` | 扫描一组文件，提取关键指标并核对跨文件差异 |
+| 多轮会话 | 网页对话区 | 保存消息、附件、工具过程、报告和生成文件 |
+| iFinD 设置 | 网页右上角 | 查看 Skill 状态并更换本机 iFinD API Key |
+
+系统的设计原则是：
+
+1. **模型负责理解、规划和调用工具；代码负责可复核的计算。**
+2. **每个工具都有明确输入输出、数据等级和审计记录。**
+3. **优先使用公司内网模型，不加载本地 OCR 或本地向量模型。**
+4. **报告中的关键数字保留来源、计算口径和生成过程。**
+5. **敏感 Key 只保存在本机，不进入 Git。**
+
+---
+
+## 四、总体架构
+
+```text
+┌──────────────────────────────────────────────────────────────┐
+│                         浏览器界面                            │
+│        金融研究 Agent / 知识库 / OCR / 文件脱敏               │
+└──────────────────────────────┬───────────────────────────────┘
+                               │ HTTP 8765 + 访问口令
+                               ▼
+┌──────────────────────────────────────────────────────────────┐
+│ comps_agent/gui.py                                           │
+│ 本地 HTTP 服务、页面路由、鉴权、上传与下载、SSE/接口          │
+└───────────────┬───────────────────────────────┬──────────────┘
+                │                               │
+                ▼                               ▼
+┌──────────────────────────────┐   ┌────────────────────────────┐
+│ AgentApiService / AgentJob    │   │ 知识库、OCR、文档、脱敏      │
+│ 会话、任务、事件、结果持久化   │   │ 独立业务模块                │
+└───────────────┬──────────────┘   └──────────────┬─────────────┘
+                │                                  │
+                ▼                                  ▼
+┌──────────────────────────────┐   ┌────────────────────────────┐
+│ LangChain create_agent        │   │ SQLite / 本地索引 / 缓存    │
+│ 模型规划 + 工具调用循环        │   │ BM25 + 向量 + 原始文件       │
+└───────────────┬──────────────┘   └──────────────┬─────────────┘
+                │                                  │
+                ▼                                  ▼
+┌──────────────────────────────┐   ┌────────────────────────────┐
+│ 统一 Tool Registry            │   │ 文档解析与版式还原          │
+│ schema / 白名单 / scope / 审计│   │ PDF / Office / 图片          │
+└───────┬───────────────┬──────┘   └──────────────┬─────────────┘
+        │               │                         │
+        ▼               ▼                         ▼
+┌──────────────┐ ┌──────────────┐        ┌────────────────────┐
+│ 同花顺 iFinD │ │ 确定性金融    │        │ 服务器1 内网模型    │
+│ MCP / Node   │ │ 计算与报告    │        │ LLM / Embedding/OCR│
+└──────────────┘ └──────────────┘        └────────────────────┘
 ```
-prompt ──► LangChain create_agent ──► 工具注册表 ──► 同花顺 MCP ──► 确定性计算
-                    │                                              │
-                    ├── middleware：调用上限 / 审计 / 固定报告终止    ├── charts(SVG)
-                    │                                              └── report.md
-                    ├── 浏览器 GUI（本地 http.server + 任务线程 + 内联 SVG）
-                    └── 生产环境替换为行情/财报 API 适配器
+
+### 一次 Agent 请求的生命周期
+
+```text
+用户问题
+  -> gui.py 校验访问口令并创建任务
+  -> AgentApiService 创建或恢复会话
+  -> AgentRuntime 组装上下文、附件和工具白名单
+  -> LangChain Agent 调用内网 LLM
+  -> LLM 选择工具并生成工具参数
+  -> Tool Registry 校验参数、数据范围并执行
+  -> iFinD / 知识库 / OCR / 文档 / 计算工具返回结构化结果
+  -> 模型根据工具结果组织回答
+  -> 回答、图表、报告和附件写入会话目录
+  -> 浏览器展示结果并允许下载
 ```
 
-Agent 的模型/工具循环由 `langchain.agents.create_agent` 驱动；平台代码通过
-`AgentMiddleware` 保留调用次数上限、工具审计、结果落盘和同行报告“一次返回固定报告即结束”
-的业务约束。确定性计算、图表和报告模板不经过模型，数字仍可由工具结果完整复核。
-旧的 `llm.chat_with_tools()` 仅作为兼容入口保留，Agent 不再调用它。
+关键点：
 
-- `agent.py`：编排入口（CLI）。
-- `comps_agent/documents.py`：目标公司材料的收集与解读（纯标准库解析 PDF / Word / Excel / PPT / 文本，交给模型抽取结构化信息）。
-- `comps_agent/data.py`：数据源接口 + 离线样例数据（复现参考报告的数字）。
-- `comps_agent/plan.py`：需求 → 分析计划（目标公司、可比组、赛道、关注指标）。
-- `comps_agent/mcp_client.py` / `mcp_tools.py`：连接官方 iFinD Skill，并把工具注册进统一审计层。
-- `comps_agent/mcp_finance.py`：MCP 公司资料、财务、行情、行业与汇率的标准化。
-- `comps_agent/finance_math.py`：TTM、市值、EV 和估值倍数计算。
-- `comps_agent/agent_runtime.py`：LangChain Agent 的会话编排层（历史消息、系统路由、结果回写）。
-- `comps_agent/langchain_runtime.py`：LangChain 模型/工具适配器与 middleware（调用上限、审计、固定报告终止）。
-- `comps_agent/agent_api.py` / `agent_session.py`：会话、后台任务与产物持久化。
-- `comps_agent/metrics.py`：纯函数估值计算，结果可审计。
-- `comps_agent/charts.py`：零依赖 SVG 图表。
-- `comps_agent/report.py`：确定性报告生成。
-- `comps_agent/llm.py`：叙事/抽取层（OpenAI 兼容接口，默认接入服务器1 内网 LLM，保留标准库 `urllib` 实现）。
-- `comps_agent/gui.py`：本地网页 GUI（标准库 `http.server`，后台线程跑任务，`/api/*` 接口）。
-- `comps_agent/webui/index.html`：单文件前端（内联 CSS/JS，无 CDN）。
-- `comps_agent/mdrender.py`：极简 Markdown→HTML 渲染器（GUI 用，零依赖）。
+- 模型只看到必要摘要，完整工具结果落盘保存；
+- 每个问题有工具调用次数上限，避免无限循环和失控消耗；
+- 报表、估值倍数、TTM、EV、情景价值和图表由 Python 代码生成；
+- 需要固定报告时会走预定义 Skill，不由模型自由改写核心结构。
 
-## 三、运行
+---
 
-> **输入驱动**：agent 会先把你的需求解析成「目标公司 + 可比组」的计划，再按这个计划取数。
-> 目标公司完全由你的输入决定——不会出现「问 A 公司、答 B 公司」的情况；无法覆盖的字段会
-> 在报告里标成 n/a 并注明原因，而不是悄悄换一份现成报告。
+## 五、代码结构
 
-Agent 运行时依赖 LangChain（Python 3.10+）；确定性计算、文档解析和网页服务仍只依赖标准库。
-首次部署先安装依赖：
+```text
+ai-platform-demo/
+├─ start-web-windows.bat        # Windows 用户双击的总入口
+├─ bootstrap-windows.ps1        # 下载/校验 Python、Node.js，准备启动环境
+├─ install-ifind-skill.bat      # 手动安装或修复 iFinD Skill
+├─ gui.py                       # 网页版 Python 入口
+├─ agent.py                     # 命令行 Agent 入口
+├─ requirements.txt             # Python 运行依赖
+├─ .env.example                 # 配置模板，不包含真实 Key
+│
+├─ comps_agent/
+│  ├─ gui.py                    # HTTP 服务、路由、静态页面、下载接口
+│  ├─ windows_launcher.py       # Windows 环境、.venv、依赖、.env 启动逻辑
+│  ├─ agent_api.py              # Agent 任务、事件和会话接口
+│  ├─ agent_runtime.py          # 运行时会话和任务编排
+│  ├─ agent_service.py          # 报告生成和业务服务适配
+│  ├─ agent_session.py          # 会话、消息和产物持久化
+│  ├─ langchain_runtime.py      # LangChain Agent、模型适配、中间件
+│  ├─ tools.py                  # Skill/工具注册表、参数校验、审计
+│  │
+│  ├─ llm.py                    # 内网 OpenAI 兼容模型客户端
+│  ├─ embedding.py              # 内网 Embedding 网关客户端
+│  ├─ ocr.py                    # 内网 PaddleOCR-VL 网关与缓存
+│  │
+│  ├─ mcp_client.py             # MCP 客户端
+│  ├─ mcp_bridge.js             # Node.js MCP 桥
+│  ├─ mcp_tools.py              # MCP 工具注册
+│  ├─ mcp_finance.py            # 金融数据标准化
+│  ├─ ifind_installer.py        # iFinD Skill 自动安装
+│  ├─ ifind_settings.py         # iFinD Key 本地设置接口
+│  │
+│  ├─ kb.py                     # SQLite 知识库、全文索引、混合检索
+│  ├─ kb_qa.py                  # 知识库问答与引用
+│  ├─ table_index.py            # Excel/Word 结构化表格索引
+│  ├─ table_query.py            # 受控结构化查询
+│  │
+│  ├─ documents.py              # PDF/Office/图片解析与统一文档接口
+│  ├─ page_layout.py            # 页面坐标、版式和 Word 还原
+│  ├─ desens.py                 # 脱敏规则和遮罩
+│  ├─ export.py                 # DOCX/PDF/CSV 等导出
+│  ├─ gov.py                    # 文件台账、跨文件差异核对
+│  │
+│  ├─ plan.py                   # 需求解析和分析计划
+│  ├─ peer_analysis.py          # 同行比较流程
+│  ├─ peer_tables.py            # 同行比较表格
+│  ├─ finance_math.py           # TTM、EV、倍数、情景估值
+│  ├─ metrics.py                # 指标计算
+│  ├─ charts.py                 # SVG 图表
+│  ├─ report.py                 # 报告模板和渲染
+│  └─ webui/                    # 前端页面、脚本和样式
+│
+├─ vendor/ifind-finance-data/   # 内置的官方 iFinD Skill
+├─ tests/                       # Python 与前端测试
+├─ docs/                        # 开发和评测辅助脚本
+├─ output/                      # 本地运行产物，不提交到 Git
+├─ KB_DESIGN.md                 # 知识库设计说明
+└─ ROADMAP.md                   # 平台演进路线
+```
+
+### 各层职责
+
+#### 1. 启动与接入层
+
+- `start-web-windows.bat` 是用户入口；
+- `bootstrap-windows.ps1` 负责准备 Python 和 Node.js；
+- `windows_launcher.py` 负责 `.venv`、依赖、`.env` 和网页启动；
+- `comps_agent/gui.py` 负责浏览器访问、鉴权、上传、下载和页面接口。
+
+Windows 一键启动最终执行的核心命令等价于：
+
+```powershell
+.venv\Scripts\python.exe gui.py --lan --port 8765
+```
+
+其中 `--lan` 会绑定 `0.0.0.0`，允许同一局域网内的同事访问。
+
+#### 2. Agent 编排层
+
+- `langchain_runtime.py` 使用 LangChain `create_agent` 构建模型与工具的循环；
+- `AgentMiddleware` 负责工具调用上限、审计、固定报告终止和结果落盘；
+- `agent_api.py` 和 `agent_runtime.py` 管理异步任务、事件和会话；
+- `agent_session.py` 保存消息、上传文件、工具原始结果和最终产物。
+
+#### 3. 工具注册层
+
+所有能力统一注册在 `tools.py`：
+
+- 工具名称、标题和说明；
+- JSON Schema 参数；
+- 只读/写入属性；
+- 数据等级，例如 `internal`；
+- 审计附加信息；
+- 实际 Python handler。
+
+模型不能直接执行任意代码。它只能调用白名单里的工具，工具参数需要经过校验，调用结果写入：
+
+```text
+output/tool_calls.jsonl
+```
+
+#### 4. 模型层
+
+当前只保留服务器1 的内网模型链路，不加载本地 GPU OCR 或本地向量模型：
+
+| 能力 | 模型 | 主要配置 |
+|---|---|---|
+| 对话 / Agent / 知识库问答 | `Qwen36-35B-A3B-QxJr` | `DEEPSEEK_MODEL`、`KB_LLM_MODEL` |
+| 向量化 | `Qwen3-Embedding-8B-o9w2` | `KB_EMBEDDING_MODEL` |
+| OCR | `PaddleOCR-VL-15-wZUI` | `COMPS_OCR_MODEL` |
+
+三个服务使用 OpenAI 兼容接口。变量名保留 `DEEPSEEK_*` 是为了兼容已有代码，并不代表只支持 DeepSeek。
+
+#### 5. 知识库层
+
+资料按分类入库到本地 SQLite：
+
+```text
+kb/projects/<分类>/index.db
+```
+
+检索流程：
+
+```text
+用户问题
+  -> FTS5/BM25 关键词召回
+  -> 内网 Embedding 向量召回
+  -> RRF 倒数排名融合
+  -> 返回带来源和章节的片段
+  -> 内网 LLM 根据片段生成回答和引用
+```
+
+特点：
+
+- 支持文本块和结构化表格；
+- Excel/Word 表格会保存表头、类型化单元格和行记录；
+- 常见统计问题优先走受控 SQL 查询；
+- 模型不直接执行 SQL；
+- 更换向量模型后可以重建向量索引；
+- 向量服务不可用时可以按配置降级为 BM25，不会静默伪造向量结果。
+
+#### 6. 文档与 OCR 层
+
+统一的文档读取策略：
+
+```text
+PDF / Word / Excel / PPT / 图片
+  -> 优先本地解析
+  -> 检查文本完整性和可读性
+  -> 扫描件、乱码或无文字层才调用内网 OCR
+  -> 结果再次进行质量检查
+  -> 进入 Agent 上下文或知识库
+```
+
+OCR 结果按文件哈希、DPI、页数策略和模型指纹缓存，避免同一文件重复识别。
+
+文件转 Word 支持：
+
+- 数字版 PDF 按坐标还原版式和分页；
+- 扫描件按 OCR 结构还原；
+- 真表格、图片和基础样式；
+- 手机号、身份证、银行卡、邮箱、统一社会信用代码、金额和自定义关键词脱敏；
+- 可选择标签替换或保留头尾。
+
+#### 7. 金融数据与同行比较层
+
+外部金融数据来自同花顺 iFinD MCP，通过 Node.js 桥接。项目内置官方 `ifind-finance-data` Skill，首次启动自动安装。
+
+同行比较能力拆成一组可组合 Skill：
+
+1. `resolve_peer_set`：确认目标公司和候选可比组；
+2. `fetch_peer_dataset`：批量取数并统一口径；
+3. `build_peer_tables`：生成估值、经营、范围和质量表；
+4. `build_peer_charts`：生成估值、增长利润率和气泡图；
+5. `analyze_peer_structure`：生成行业结构分析；
+6. `run_peer_analysis`：串联取数、计算、制表、作图和报告；
+7. `export_peer_report`：导出 Word/PDF。
+
+核心计算规则：
+
+- 利润表使用 TTM：本期累计 + 上年全年 - 上年同期累计；
+- 资产负债表使用最新报告期时点值；
+- 市值使用交易日价格 × 交易日股本；
+- 汇率来自 MCP EDB，取不到可靠汇率时不生成跨币种倍数；
+- EV、TTM、估值倍数和情景估值由 `finance_math.py` 计算；
+- 银行、券商、保险等金融机构会单独处理，避免直接使用不适合的 EV 倍数规则。
+
+#### 8. 产物与审计层
+
+每次任务会保存：
+
+```text
+output/agent_sessions/<session-id>/
+├─ uploads/     # 用户附件
+├─ raw/         # 完整工具返回结果
+├─ charts/      # SVG 图表
+└─ ...          # 报告和导出文件
+```
+
+好处是：
+
+- 会话之间可以恢复；
+- 报告数字可以追溯；
+- 模型上下文只接收摘要，减少超长上下文；
+- 出问题时可以检查原始工具结果，而不是只看模型最终回答。
+
+---
+
+## 六、配置说明
+
+完整模板见 `.env.example`。最常用的变量如下。
+
+### 模型网关
+
+| 变量 | 作用 |
+|---|---|
+| `DEEPSEEK_API_KEY` | 内网对话模型 API Key |
+| `DEEPSEEK_BASE_URL` | OpenAI 兼容网关地址 |
+| `DEEPSEEK_MODEL` | Agent 使用的对话模型 |
+| `KB_LLM_MODEL` | 知识库问答使用的对话模型 |
+
+### 内网向量模型
+
+| 变量 | 作用 |
+|---|---|
+| `KB_VECTOR_ENABLED` | 是否启用向量召回 |
+| `KB_EMBEDDING_BASE_URL` | 内网 Embedding 网关地址 |
+| `KB_EMBEDDING_API_KEY` | Embedding API Key |
+| `KB_EMBEDDING_MODEL` | Embedding 模型名 |
+| `KB_EMBEDDING_BATCH_SIZE` | 批处理大小 |
+| `KB_VECTOR_FALLBACK_TO_BM25` | 向量不可用时是否降级到 BM25 |
+
+### 内网 OCR
+
+| 变量 | 作用 |
+|---|---|
+| `COMPS_OCR_URL` | PaddleOCR-VL 网关地址；留空则关闭 OCR 兜底 |
+| `COMPS_OCR_TOKEN` | OCR API Key |
+| `COMPS_OCR_MODEL` | OCR 模型名 |
+| `COMPS_OCR_DPI` | PDF 扫描页渲染 DPI |
+| `COMPS_OCR_MAX_PAGES` | 单文件 OCR 页数限制，0 表示不限制 |
+| `COMPS_OCR_ALLOW_PUBLIC` | 是否允许把内部材料发往公网端点，默认不允许 |
+
+### 网页与共享
+
+| 变量 | 作用 |
+|---|---|
+| `COMPS_GUI_PORT` | 网页端口，默认 `8765` |
+| `COMPS_GUI_TOKEN` | 局域网共享访问口令 |
+
+### iFinD
+
+iFinD API Key 不放在 `.env`，而是通过网页「iFinD 设置」写入本机 Skill 配置：
+
+```text
+~/.codex/skills/ifind-finance-data/config/mcp_config.json
+```
+
+如果 Skill 安装在其它目录，可在 `.env` 设置：
+
+```dotenv
+IFIND_MCP_SKILL_DIR=绝对路径
+```
+
+---
+
+## 七、手动启动与开发
+
+### Windows 推荐方式
+
+直接双击：
+
+```text
+start-web-windows.bat
+```
+
+### macOS / Linux 手动启动
+
+要求 Python 3.10+，推荐 Python 3.12；iFinD 取数需要 Node.js 14+。
 
 ```bash
 python3.12 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python gui.py --lan --token 你的访问口令
 ```
 
-已有 `.venv` 时只需确认其中包含 `langchain`、`langchain-openai` 和 `langgraph`。
+macOS 也可以尝试双击：
 
-Windows 不需要手工执行上面的命令：双击 **`start-web-windows.bat`** 即可。即使电脑上
-**没有安装 Python 或 Node.js**，首次启动也会自动准备项目专用运行环境，然后创建 `.venv`、
-安装运行依赖、生成 `.env`、检查服务器1 模型网关，并启动局域网网页版。
+```text
+启动网页版.command
+```
 
-### 3.1 图形界面（推荐）
+### 本机模式
+
+只允许当前电脑访问：
 
 ```bash
-python gui.py                 # 或 python agent.py --gui
+python gui.py
 ```
 
-会自动在浏览器打开 <http://127.0.0.1:8765/>（macOS 也可直接双击 `启动GUI.command`）。
+打开：
 
-> **启动方式决定知识库能力**：请用 `.venv/bin/python gui.py`（或直接双击 `启动GUI.command` /
-> `启动网页版.command`，两个脚本都会优先用 `.venv`）。若用系统 `python3` 启动，页面功能都在，
-> 但知识库页顶部会提示「向量未就绪」，检索退化为纯关键词 BM25——向量依赖装在 `.venv` 里，
-> 而判断是**按当前服务进程的解释器**做的。两个脚本都会在终端打印用的是哪一个。
-
-界面能力：
-
-- **模块入口**：顶栏提供金融研究 Agent、知识库问答、OCR 对照和文件脱敏四个页面；同行比较由 Agent 的 Skill 统一提供。
-- **对话式研究**：Agent 默认入口支持多轮追问，文件可在提问时一起上传；回答、表格和图表都保存在对应会话中。
-- **同行比较**：直接要求 Agent 做同行分析即可调用取数、计算、制表、架构分析、作图和报告 Skill。
-- **知识库**：上传文件入库后可直接提问，AI 依据知识库内容回答并逐条给出引用。
-
-> **关于泛化**：GUI 不绑定任何公司或行业——占位提示词、预设模板、报告渲染都是目标无关的。
-> 「实时联网数据」（默认）会先解析你的需求，再按目标公司取数；拿不到权威数据（非美股、未上市）
-> 的公司会走搜索 + 模型抽取，并在报告里标注来源与缺口。
-
-常用参数：
-
-```bash
-python gui.py --port 8800        # 换端口（0 = 随机空闲端口）
-python gui.py --no-browser       # 不自动开浏览器
-python gui.py --out output/agent_sessions   # Agent 会话目录
+```text
+http://127.0.0.1:8765/
 ```
 
-> GUI 只监听 `127.0.0.1`，仅本机可访问；关闭终端窗口或按 `Ctrl+C` 即停止。
-
-### 3.2 办公室共享（局域网网页版）
-
-让同事在**同一办公网络**里用浏览器直接用（推荐先设访问口令）：
-
-```bash
-python gui.py --lan --token 你的口令        # 绑定 0.0.0.0 并开启口令
-```
-
-启动后终端会打印同事可访问的地址，例如：
-
-```
-· 本机地址：http://127.0.0.1:8765/
-· 同事访问：http://192.168.1.23:8765/?token=你的口令
-```
-
-把这个带 `?token=` 的链接发到群里，同事点开即用（口令会写进 cookie，之后不用再输）。
-macOS 直接双击 **`启动网页版.command`**，Windows 双击 **`start-web-windows.bat`**：
-两条路径都会自动生成临时口令（或在 `.env` 里设置 `COMPS_GUI_TOKEN` 固定口令）并打印分享链接。
-`--lan` 且未给口令时会自动生成 `comps-xxxxxx` 并打印；要完全开放加 `--no-auth`。
-
-**Windows 一键启动说明**
-
-1. 确认 Windows 能访问内网模型网关 `http://10.128.67.9:30031/v1`；不在公司网络时先连 VPN。
-2. 双击 `start-web-windows.bat`。首次运行会自动完成：
-   - 没有 Python 时，从 python.org 下载 Python 3.12，并校验官方 Authenticode 签名后安装到
-     项目内的 `.bootstrap`；不会修改系统 PATH，也不需要管理员权限；
-   - 没有 Node.js 时，从 nodejs.org 下载官方 LTS 便携版，用官方 SHA256 清单校验后解压到
-     `.bootstrap`；只对本次启动进程生效；
-   - 创建项目专用 `.venv`，后续启动不再依赖系统 Python 包；
-   - 安装 `requirements.txt` 以及 `numpy`、`pypdf`、`pdfminer.six`、`PyMuPDF`；若包被删除
-     或损坏，启动时会自动检测并重新安装；
-   - 若没有 `.env`，从 `.env.example` 生成并打开记事本；
-   - 检查 `.env` 中 LLM、Embedding、OCR 三个 Key 是否已填写；
-   - 自动安装项目内置的 iFinD Skill（已有配置和 Key 不会被覆盖）；
-   - 检查服务器1 的 `/v1/models`、Node.js 和 iFinD Skill，并打印诊断结果；
-   - 启动网页版并打印带访问口令的「同事访问」链接。
-3. 首次弹出记事本时，把三处 `<服务器1 APIKey>` 替换成同一个真实 Key，保存并关闭记事本，
-   安装和启动会自动继续。
-
-> **自动下载仍需要网络**：首次部署必须能访问 `python.org`、`nodejs.org`、pip 源和
-> `10.128.67.9:30031`。公司网络限制外网时，可先配置 `HTTPS_PROXY` 与内部
-> `PIP_INDEX_URL` 镜像，或预先安装 Python/Node.js 后重试。
->
-> 官方 iFinD Skill 已内置在 `vendor/ifind-finance-data`，首次启动会自动安装到本机。旧版
-> `.doc/.xls/.ppt` 转换仍需要另行安装 LibreOffice，内网 VPN 也必须由电脑使用者配置。
->
-> 不建议把 macOS 的 `.venv` 拷到 Windows，Windows 必须在自己的机器上重新创建虚拟环境。
-
-**换一台电脑部署（比如换成自己的笔记本）**需要准备：
-
-1. **整个项目代码文件夹**；`.env` 可以带上（里面是服务器1 内网模型 Key，别外传），也可以在
-   首次启动时按提示填写。多人共享使用建议单独申请一个内网 Key；
-2. Windows 电脑可直接双击 `start-web-windows.bat`，无需预先安装 Python 或 Node.js；首次启动会
-   自动下载并校验运行环境。macOS 电脑仍需自行准备 Python 3.10+；
-3. 首次启动时要能访问 python.org、nodejs.org、pip 源和内网模型网关；项目内置的
-   `ifind-finance-data` Skill 会自动安装，MCP 密钥保存在本机 Skill 配置中；
-4. 不需要拷 `.cache/` 和 `output/`，程序会自动生成。
-
-长期挂在办公室机器上：
-
-```bash
-nohup .venv/bin/python gui.py --lan --token 你的口令 > /tmp/comps-gui.log 2>&1 &
-caffeinate -i &     # macOS：防止跑任务时机器休眠（可选）
-```
-
-几个使用约定：
-
-- **访问口令**：不设 `--token` 时局域网内任何人都能打开并发起任务（会消耗你的 API key），
-  所以终端会打印一条 ⚠️ 提醒。口令只防误入，不是加密，别把它当安全边界。
-- **会话归属**：每个人只看到自己的 Agent 会话和上传文件；回答内的文件链接只对当前会话有效。
-- **防火墙**：首次启动 macOS / Windows 可能询问是否允许 Python 接受传入网络连接，选**允许**；
-  没弹出但同事连不上时，去系统防火墙设置里放行 Python 或 8765 端口。
-- **超出局域网**（跨网段/外网）：不要直接端口映射到公网。要么放在公司内网 VPN 里，
-  要么加一层带 HTTPS 和账号体系的反向代理（如 Nginx + Basic Auth），否则等于把 API key 敞开。
-
-### 3.3 命令行
+### 命令行使用
 
 ```bash
 python agent.py "帮我做 XX 公司的同行分析，可比公司包括 A、B、C"
 ```
 
-默认走「解析需求 → 联网取数」这条路径，输出到 `output/report.md`，图表在 `output/charts/*.svg`。
-
-如果目标公司提供了材料，可以让 agent 先读材料再分析（材料里提到的同行业公司会自动并入可比组）：
+带材料一起分析：
 
 ```bash
-python agent.py "帮我做 XX 公司的同行分析" --files 公司介绍.pdf 业务说明.docx 财务摘要.xlsx
+python agent.py "帮我分析 XX 公司" --files 公司介绍.pdf 财务摘要.xlsx
 ```
 
-> 材料解析使用 Python 标准库：`docx / xlsx / pptx` 直接解 zip 里的 XML；PDF 若装了 `pypdf`
-> （或 `PyPDF2` / `pdfminer`）优先用它们，否则走内置兜底解析（扫描版 / 图片型 PDF 取不到文字，
-> 报告里会标注「未读取」并提示换文字版）。旧版 `.doc/.xls/.ppt` 会优先尝试 LibreOffice /
-> macOS `textutil` 转换；没有转换器时退回 OLE 文本兼容解析，可能不完整。
-> 没配服务器1 模型 Key（`DEEPSEEK_API_KEY`）时，材料只做原文摘录、不做结构化抽取。
-
-可选启用模型生成「结论摘要 / 分析性文字 / 综合判断」（数字与表格仍由代码计算）。
-默认接入服务器1 的内网模型网关；LLM、Embedding、OCR 共用同一个 Key。变量名沿用
-`DEEPSEEK_*`，仅为兼容已有代码：
+启用模型润色：
 
 ```bash
-export DEEPSEEK_API_KEY=<服务器1 APIKey>
-export DEEPSEEK_BASE_URL=http://10.128.67.9:30031/v1
-export DEEPSEEK_MODEL=Qwen36-35B-A3B-QxJr
-python agent.py "..." --llm
+python agent.py "帮我做同行分析" --llm
 ```
 
-可选环境变量：
-
-| 变量 | 说明 | 本部署值 |
-|---|---|---|
-| `DEEPSEEK_API_KEY` | 服务器1 内网模型 API Key | — |
-| `DEEPSEEK_BASE_URL` | OpenAI 兼容接口地址 | `http://10.128.67.9:30031/v1` |
-| `DEEPSEEK_MODEL` | 对话模型名 | `Qwen36-35B-A3B-QxJr` |
-| `KB_LLM_MODEL` | 知识库问答专用模型；需输出正文，推理型模型可能耗尽额度导致正文为空 | `Qwen36-35B-A3B-QxJr` |
-
-服务器1 当前使用的三类模型：
-
-| 能力 | 模型 | 配置变量 |
-|---|---|---|
-| LLM / 知识库问答 | `Qwen36-35B-A3B-QxJr` | `DEEPSEEK_MODEL` / `KB_LLM_MODEL` |
-| 向量化 | `Qwen3-Embedding-8B-o9w2` | `KB_EMBEDDING_MODEL` |
-| OCR | `PaddleOCR-VL-15-wZUI` | `COMPS_OCR_MODEL` |
-
-> `--llm` 只是把「确定性底稿」交给模型重写分析性/总结性文字；所有表格、倍数、百分比、
-> 情景表、图与免责声明都会要求模型逐字保留，避免数字漂移。未配置 key 时 `--llm` 会自动
-> 退回确定性模板。
-
-### 3.4 本地知识库（BM25 + 向量混合检索）
-
-知识库工具把内部资料按项目分类索引到本地 SQLite（`kb/projects/<分类>/index.db`），检索走
-「关键词（FTS5 + BM25）+ 向量」两路召回，再用 RRF（倒数排名融合）合并。向量固定调用服务器1
-的内网网关 `Qwen3-Embedding-8B-o9w2`；本项目不加载本地向量模型，也不下载 torch 权重。
-`KB_EMBEDDING_BASE_URL` 留空只会关闭向量召回，不会切换到本地模型。
-
-```bash
-# 1) 项目虚拟环境（Windows 使用 .venv\Scripts\python.exe）
-uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python -r requirements.txt
-
-# 2) 在 .env 配置内网 Embedding 网关
-#    KB_EMBEDDING_BASE_URL / KB_EMBEDDING_API_KEY / KB_EMBEDDING_MODEL
-#    KB_EMBEDDING_MODEL=Qwen3-Embedding-8B-o9w2
-
-# 3) 入库 + 检索（也可直接调用 agent 工具 kb_index / kb_search）
-.venv/bin/python -m comps_agent.kb --index ./我的资料 --category 投后 --status
-.venv/bin/python -m comps_agent.kb --rebuild-vectors        # 只补缺失/过期的向量
-.venv/bin/python -m comps_agent.kb --rebuild-vectors --force # 换模型后全部重算
-.venv/bin/python -m comps_agent.kb --migrate                # 老版单库按 project 拆成分类库（幂等）
-.venv/bin/python -c "from comps_agent import kb; print(kb.search_scope('回款变慢', top_k=3))"
-```
-
-`kb_vector status` 会显示 `provider=gateway`、网关地址和实际向量维度
-（Qwen3-Embedding-8B 为 4096）。网关不可达、鉴权失败或模型名不匹配时，向量路径会明确
-报错，并按 `KB_VECTOR_FALLBACK_TO_BM25` 决定是否降级到 BM25；不会伪造向量结果。
-
-**换向量模型后必须重建一次**：`model_key` 变了，旧向量不会被混用。
-`.venv/bin/python -m comps_agent.kb --rebuild-vectors --force`（或在页面/工具里执行
-`kb_vector rebuild`）。
-
-工具（均标记 `internal`，调用写审计 `output/tool_calls.jsonl`，含调用者、检索模式、命中文件）：
-
-| 工具 | 用途 |
-|---|---|
-| `kb_index` | 入库/增量更新（哈希增量；未变的块复用已有向量），`category` 指定入库到哪个分类知识库（留空 = 未分类） |
-| `kb_search` | 统一检索入口：`retrieval=auto/hybrid/bm25/vector`；`category` 留空 = 全局搜索所有分类，支持 `kind` 过滤 |
-| `kb_vector` | 向量索引 `status` / `rebuild`（只动向量，不动原文与关键词索引） |
-
-**Excel / CSV / Word 结构化查询**：入库时除文本块外，还会把每个工作表或原生 Word
-表格保存为表头、类型化单元格和行级记录（原始值 + 展示值）。Word 表格直接读取
-OOXML 的 `w:tbl → w:tr → w:tc`，不经过 OCR。行业、年份、项目名称、金额范围、空值、
-列表和计数等问题会优先生成受校验的查询计划，由 SQLite 参数化执行并返回完整数量；
-结果响应中的 `query_mode="structured"` 表示没有使用 Top-K 或模型自行计数。
-
-**报表结构预览**：知识库状态区新增「查看报表结构」，直接读取本地 `index.db` 中的
-`table_sources / table_columns / table_records`，按分类、期间和报表类型列出行列数与完整表头，
-点开即可看到按原表顺序保存的全部行。资产负债表的左右并排栏位会显示为「第1栏 / 第2栏」，
-不再暴露内部的 `项目_2` 列名。预览接口 `/api/kb/tables`、`/api/kb/table?id=...`
-只读本地结构化索引，不重新解析文件、不调用 OCR，也不会补算向量。
-
-**跨期报表比较**：表格块会保留真实工作表名、报表类型和期间（如
-`报表日期=2025-06-30`）。问题点名多个期间时，问答会整表取回对应期间，而不是依赖 Top-K
-碰运气；单点事实只取点名的期间和报表类型，再按固定字符预算装配上下文。`24年 / 25年`
-会归一化为四位年份；只写“2024年”时优先解析到该年的年末报表，避免误取 6 月中期数。
-单期科目事实直接保留“本期 / 本年累计 / 期末 / 期初”等全部金额口径。实现细节见
-[KB_DESIGN.md](./KB_DESIGN.md) 9.9。
-
-知识库回答默认整理为「结论 / 关键分析 / 关注点」。跨期报表问题还会追加程序计算的
-科目对比表、变化额和变化率，并为可比报表生成柱状图；期间累计指标会明确提示口径
-不可直接同比。实现细节见 [KB_DESIGN.md](./KB_DESIGN.md) 9.10。
-
-跨期对比不维护固定科目白名单：优先按规范化科目标签对齐，`合计 / 总计` 做通用归一化；
-不用会随报表版本变化的「行次」作为跨期主键。默认表只展示问题点名科目，没有点名时才按
-实际变化额选择，并保留一个默认折叠的「展开全部可比科目」。完整科目表只用于页面展开，
-不进入模型上下文，避免上下文膨胀和模型重新计算。
-
-网页版问答走 `/api/kb/ask/stream` 的 SSE 流式输出：先返回检索状态，再逐段显示模型正文，
-最后用完整结果替换为带 Markdown、对比表、图表和可点击引用的版本。模型只返回推理内容、
-正文为空时不会再显示成“没有结论 + 上百条引用”：问答会明确报错原因，并且只列前 5 条
-关键原文，完整召回仍保留在默认折叠的「引文来源」中。
-
-每条回答下方可以直接导出或归档：
-
-- **Word 报告**：问题、完整回答、全部期间对比表、柱状图和已引用来源，由
-  `POST /api/kb/export` 生成 `.docx`；
-- **Markdown / 对比 CSV**：Markdown 保留可编辑正文和表格；CSV 包含每期原值、相邻期
-  变化额与变化率，可直接用 Excel 打开；
-- **存入知识库**：把同一份 Word 报告直接写入当前回答所属分类，并立即建立索引
-  （`POST /api/kb/archive`）。报告首部标注“由知识库问答生成”，避免后续检索时误当成原始底稿。
-
-规则无法规划时可设置 `KB_TABLE_LLM_PLANNER=1` 允许模型生成受字段/操作符白名单校验的
-JSON 计划；模型不直接生成或执行 SQL。非结构化问题继续走 BM25 + 向量混合检索。
-
-配置集中在 `.env` / 环境变量（完整清单见 `.env.example`）：`KB_VECTOR_ENABLED`、
-`KB_EMBEDDING_BASE_URL`、`KB_EMBEDDING_API_KEY`、`KB_EMBEDDING_MODEL`、`KB_EMBEDDING_BATCH_SIZE`、
-`KB_VECTOR_TOP_K`、`KB_BM25_TOP_K`、`KB_RRF_K`、`KB_VECTOR_FALLBACK_TO_BM25` 等。
-其中 `KB_RRF_BM25_OR_WEIGHT`（默认 0.5）控制"关键词没有精确命中、放宽匹配(OR)时"那一路的权重：
-放宽匹配的名次本身不可信，降权可避免无关段落被排到引用第一条（实测见 KB_DESIGN 9.7）。
-
-**关掉向量检索**：`KB_VECTOR_ENABLED=0` —— BM25 路径保持不变，`kb_search` 会在结果里
-注明实际用的是哪种检索模式。
-
-**故障排查**：
-
-| 现象 | 处理 |
-|---|---|
-| `kb_search` 结果里 `retrieval: bm25` + 网关告警 | 检查 `KB_EMBEDDING_BASE_URL`、VPN/内网连通性和 `KB_EMBEDDING_API_KEY`；若 `KB_VECTOR_ENABLED=0`，BM25 是预期行为 |
-| 网关返回 HTTP 401 / 403 | 更新 `.env` 中的 `KB_EMBEDDING_API_KEY`，然后重启网页服务或重新发起任务 |
-| 网关返回模型不存在 | 核对 `KB_EMBEDDING_MODEL=Qwen3-Embedding-8B-o9w2`，并确认服务器1 已加载该模型 |
-| 警告「向量索引不完整 / 覆盖 xx%」 | `.venv/bin/python -m comps_agent.kb --rebuild-vectors`（失败可安全重试） |
-| `kb_vector status` 显示 `reason: 向量索引与当前模型/配置不一致` | 换过模型：`--rebuild-vectors --force`（旧向量会被清除，不会与新向量混用） |
-| 第一次检索慢或超时 | 首次调用可能包含网关冷启动；检查内网带宽，必要时降低 `KB_EMBEDDING_BATCH_SIZE` 或提高 `KB_EMBEDDING_TIMEOUT` |
-| 依赖装不上（网络受限） | 只需安装 `requirements.txt` 中的解析/索引依赖；不再需要下载 torch、sentence-transformers 或本地模型 |
-| **引用出来的原文是乱码** | 见下面「解析质量」一节：装 pypdf 后重新入库，扫描件则启用内网 OCR 后重新入库 |
-
-**解析质量（重要）**：PDF 如果使用**子集字体 / CID 编码**（很多中文合同、扫描件、排版软件导出的 PDF 都是），
-或者根本是扫描件，抽取出来的可能是"看着有内容、其实是字形码"的乱码。知识库做了两道闸：
-
-1. **入库质量闸**：解析出的正文先做可读性体检（坏字符 = 替换符/控制符/私用区码位占比）。
-   坏字符超过 6%、或有效字符占比低于 30%，就判定解析失败：**不写入索引**，文件备注里写明原因，
-   页面「已入库文件」会显示橙色的 `解析异常` 标签（鼠标悬停看具体原因）。
-2. **问答质量闸**：就算库里已经躺着老版本索引的乱码，问答也会先检查命中片段的可读性；
-   不达标就不调用模型，直接返回「命中的片段无法正常识别 + 建议（OCR / 装 pypdf / 换关键词）」，
-   不会再把乱码当"原文引用"发给模型，也不会得到"无法辨识"这种没有信息量的回答。
-
-处理办法（按优先级）：**配好 OCR 兜底后重新入库**（见 3.5）→ 装 `pypdf` 后重新入库 →
-或者提供文字版文件。装了解析库不需要手动删库：索引里记了「解析器指纹」，解析能力变化后
-会**自动重新解析**原文未变的文件；`ocr.signature()` 也算进指纹，所以 OCR 服务从"没接"
-变成"接上了"、或者引擎版本升级，同样会触发重解析。
-
-**实测（本机 MacBook Air，16GB，CPU；合成测试语料 12 个文档 / 26 个块）**：模型加载
-≈2.0s、26 块首次入库 0.14s、单次检索 BM25 0.4ms / 向量 3.6ms / 混合 3.5ms、进程峰值
-RSS ≈550MB、`index.db` 220KB。语料小，召回差异体现在 MRR 上（语义型查询 BM25 0.64 →
-混合 0.92）。完整对照与限制见 [KB_DESIGN.md](./KB_DESIGN.md) 第九节。
-
-> 数据边界：知识库检索结果属于 `internal`，按设计只应进本地/内网模型。当前 `llm.py` 里
-> 上传材料解析（`interpret_documents`）已标记为 `internal`；设置 `KB_BLOCK_INTERNAL_EGRESS=1`
-> 可让该类调用在目标是公网端点时直接报错（默认 0 = 沿用改造前行为，不做静默改变）。
-
-#### 网页版知识库问答（GUI 顶栏「知识库问答」Tab）
-
-不用命令行也能用：`python gui.py`（或双击 `启动网页版.command`，它会优先用 `.venv`），
-顶栏切到「知识库问答」。
-
-页面上能做的事：
-
-| 区域 | 功能 |
-|---|---|
-| 知识库状态 | 分类数 / 文档数 / 文本块数 / 结构化表数与行数、向量就绪与覆盖率、模型与本地路径；`刷新` / `重建向量索引` / `强制全量重建`；`查看报表结构` 可直接核对表头与全部行 |
-| 上传文件进知识库 | 拖拽文件或**整个文件夹**（也可点「选择文件夹」），会递归读取所有子文件夹。常见文档（PDF / Word / Excel / PPT / 图片 / 文本 / Markdown / CSV / HTML / RTF / ODF / EPUB / OFD / 邮件）都会尝试解析；压缩包（zip/tar/gz/7z/rar）自动安全展开，旧版 Office（.doc/.xls/.ppt/.wps/.et/.dps）优先用 LibreOffice 或 textutil 转换。文件夹名自动填入「项目分类」，树形目录结构保留在 `materials/` 下，不同子目录的同名文件不会互相覆盖；同一相对路径再次上传视为更新，大批量文件夹会自动分批提交 |
-| 已入库文件 | 按相对路径列出每个文件及所属分类；网页上传的文件右侧有 `×` 可删除（只删该分类的索引，原内容立刻检索不到） |
-| 右侧问答框 | 一整块固定的长问答框（高度贴合视口，问答按时间往下累积，内容在框内滚动向下查看，输入区固定贴在框底）。输入问题（⌘/Ctrl + Enter 发送）→ 服务器先用 BM25 + 向量检索，再把命中的片段交给模型组织回答，逐条标注 `[1][2]` 引用；引用列表默认只显示「编号 + 来源文件 + 章节」和是否被引用的标记，点文件名展开下拉框才显示该片段的完整原文、关键词排名 / 向量排名 / 融合分（点正文里的 `[n]` 也会直接展开对应条目） |
-
-问答区的几个开关与提示：
-
-- **用模型生成结论**：勾上 = 模型基于检索结果写结论；不勾 = 只返回检索到的原文片段（不生成结论）。
-  没配服务器1 模型 Key（`DEEPSEEK_API_KEY`）时会自动退化成「只给原文片段」。
-- **知识库 / 检索模式 / 条数**：下拉框第一项固定是「全局搜索（所有知识库）」，忘了文件放哪个分类时直接用它；
-  选具体分类则只在该分类的库里检索，召回范围更小、更快，也不会串到别的项目资料。
-  检索方式和命令行一致（`自动 / 混合 / 仅关键词 / 仅向量`）。
-- **「条数」是召回数量，不是答案条数**：它决定每次从库里取多少片段（3/5/8）交给模型、并显示成引用卡片。
-  检索总是取"最接近的 N 条"，**资料里没有相关内容时也会返回 N 条**，所以要看清每张引用卡片上的标记：
-  `已被回答引用` = 模型确实用它作为依据；`仅召回·未使用` = 只是这次检索里比较接近的候选，不是答案依据。
-  一条都没被引用，基本可以判定知识库里没有能回答这个问题的内容。
-- **数据边界提示条**：如果模型端点是公网地址，页面会明确提示「检索到的知识库正文会随问题一起发往该端点」；
-  设置 `KB_BLOCK_INTERNAL_EGRESS=1` 后，问答只返回原文片段、不把正文发出去（页面会显示拦截原因）。
-- **回答卡片底部**会写清本次实际用了哪种检索模式（混合 / 仅关键词 / 仅向量）、命中块数、向量覆盖率，
-  以及「模型结论」还是「未用模型：仅原文片段」——不会假装用了模型。
-- **横线是零值，空白才是缺失**：金额/余额栏中的 `-`、`—`、`–` 按 `0.00` 处理；
-  空白、`/`、`N/A`、`不适用` 显示为「缺失（非0）」，不计算变化额/变化率，也不进入图表。
-- **报表问题不依赖 Top-K 碰运气**：显式点名报表、给出期间，或提出比较/分析类问题时，
-  系统按资料自身的报表类型和日期整表扫描；没有日期就覆盖全部已入库财务报表期间。
-  查询侧不靠「货币资金 / 净利润 / 偿债能力」等词表猜报表类型，因此换一种问法不会失效。
-
-### 3.5 扫描件 / 图片：内网 OCR 兜底
-
-本地解析拿不下的时候（扫描件没有文字层、PDF 子集字体抽出乱码、只有水印的电子签章件），
-可以把**原始字节**交给服务器1 的 PaddleOCR-VL 网关再做一次。当前只保留这一条内网 OCR
-链路，不再启动或调用任何本地 OCR 服务。知识库入库与同行比较的材料读取
-共用同一套网关：
-
-- **知识库入库**（`kb_index`）：扫描件 PDF 在入库前会走 OCR，结果同样过一遍可读性体检；
-- **同行比较的目标公司材料**（`read_document`）：PDF 和**图片**（png/jpg/tif/bmp/webp）
-  都能读，OCR 来源与耗时写进报告「目标公司提供材料解读」表的**备注列**
-  （`OCR 兜底（paddleocr-vl:PaddleOCR-VL-15-wZUI，N 页，…）`）。
-
-**触发条件是“本地失手”，不是“所有文件都发”**：本地能正常抽出可用文字的文件绝不会调用
-内网服务。OCR 回来的文本还要过同一道质量闸，不合格就退回“解析失败”，不会把半成品塞进
-索引或喂给模型。
-
-网关模式先用 PyMuPDF 把 PDF 逐页渲染成 PNG，再逐页调用 PaddleOCR-VL；图片则直接
-base64 发送。配置项如下：
-
-```bash
-# 不配 COMPS_OCR_URL 就完全关闭，行为与没有它时完全一致
-COMPS_OCR_URL=http://10.128.67.9:30031/v1
-COMPS_OCR_TOKEN=<服务器1 APIKey>      # Authorization: Bearer <Key>
-COMPS_OCR_MODEL=PaddleOCR-VL-15-wZUI
-COMPS_OCR_MAX_TOKENS=8192             # 单页输出上限
-COMPS_OCR_DPI=200                     # 扫描件渲染 DPI
-COMPS_OCR_MAX_PAGES=0                 # 0 = 单文件不限页；正数可用于主动限流
-COMPS_OCR_TIMEOUT=0                   # 0 = 不限总时长
-COMPS_OCR_CACHE=                      # 默认 <仓库>/.cache/ocr
-COMPS_OCR_ALLOW_PUBLIC=0              # 1 = 允许发往公网端点（默认只允许内网 / 组网地址）
-```
-
-PDF 渲染依赖已列入 `requirements.txt`；没装 PyMuPDF 时图片仍可识别，PDF 会返回
-「gateway OCR 需要 PyMuPDF」而不是静默失败。
-
-几个容易踩的点：
-
-- **知识库默认不限制单个文件的页数。** `COMPS_OCR_MAX_PAGES=0` 会处理整份扫描件；
-  旧环境若显式配了正数，该值仍会生效，需要改成 0 才会取消。
-- **服务在不在线不影响主流程。** 不可达时行为与没有 OCR 时一致（本地该怎么失败就怎么失败，
-  并给出可操作的原因）。`ocr.signature()` 只由模型、提示词和 token 预算决定，不探测网络；
-  避免服务暂时不可达时把靠 OCR 入库的文件误判成需要清空重解析。
-- **同一份文件不会重复打 OCR。** 结果按「文件哈希 + DPI + 页数策略」缓存，命中还要求引擎
-  指纹一致，所以模型或提示词升级后旧结果自动失效。
-- **数据边界。** 默认只允许发往内网 / Tailscale 组网地址（`100.64.0.0/10` 也算内网），
-  要发往公网端点必须显式设 `COMPS_OCR_ALLOW_PUBLIC=1`。
-
-> 知识库现在会尝试所有普通文件，不再按扩展名白名单丢弃：图片（png/jpg/tif/bmp/webp/gif）
-> 走 OCR；RTF / ODF / EPUB / OFD / EML / MHT / iWork 预览版有内置解析；压缩包递归展开；
-> 旧版 Office 需要本机有 LibreOffice 或 macOS `textutil`，没有转换器时会退回 OLE 文本兼容解析
-> （可能不完整）。加密压缩包、DRM 文件、纯二进制可执行文件等无法提取正文的，仍会以
-> 「解析异常」记录在文件列表里并写明原因，而不是静默消失。
-
-### 3.6 文件脱敏：结构化提取 → 可编辑 Word（版式还原）
-
-GUI 顶栏的 **「文件脱敏」**：把一份 PDF / 图片 / Word 变成**能在 Word 里继续编辑**的
-`.docx`，版式尽量贴回原稿；需要的话，导出前先把敏感信息遮掉。
-
-页面上能做的事：
-
-| 区域 | 功能 |
-|---|---|
-| 选择文件 | 拖拽或点选，一次一份（PDF / 图片 / Word / 文本）；`强制走 OCR` 让数字版 PDF 也用 OCR 结果重建 |
-| 还原方式 | `流式排版`（默认，段落 + 真表格，改起来顺手）/ `绝对定位`（每行按原坐标浮动，最像原稿） |
-| 脱敏（可选） | 手机号 / 身份证 / 银行卡 / 邮箱 / 统一社会信用代码 / 金额，外加自定义关键词；`打标签`（`[手机号]`）或 `保留头尾`（`138****5678`）；可勾选在 Word 里用黄色底纹标出被遮位置 |
-| 转换结果 | 提取方式、页数、段落 / 标题 / 表格 / 图片数量、脱敏命中统计与遮罩后的样例（不回显原值） |
-| 版面预览 | 与导出的 Word 是同一份模型渲染出来的，被遮掉的位置在预览里高亮 |
-| 下载 .docx | 文件名沿用原文件；下载链路与产出目录见下 |
-
-**三条提取路径，保真度不一样，页面会明确标出用的哪一条：**
-
-| 来源 | 怎么还原 | 保真度 |
-|---|---|---|
-| 数字版 PDF | pdfminer 读到**逐行坐标**：页面尺寸、页边距、字号、粗体、居中 / 右对齐、缩进、行距、表格边框线、内嵌图片 | 高 —— 「格式和原 PDF 尽量一样」主要指这条路 |
-| 扫描件 / 图片 | 本地没有文字层 → 走 3.5 的内网 OCR，拿结构化 Markdown 按标题 / 段落 / 表格层级还原 | 中 —— 内容与层级对得上，行位置不逐行对齐 |
-| Word / 文本 | 本来就没有版式坐标，按结构还原 | 结构级 |
-
-两条路径导出的是同一套 OOXML（标准库 `zipfile` 手写，与 `export.py` 同一做法，零第三方依赖）：
-
-- **一页一个节**：页面尺寸 / 页边距照抄原稿，分节符天然形成原来的分页；
-- 表格是真表格（列宽来自原稿的列边界，表头加粗），图片按原位尺寸内嵌；
-- 字体走 `Times New Roman` + 宋体（标题用黑体），字号按原稿的磅值写回；
-- `absolute` 模式下文字用浮动框架（`framePr`）定位、表格用 `tblpPr`、图片用 `wp:anchor`，
-  都锚在页面上，逐行贴合原稿。
-
-命令行 / 模型侧走同一个能力（工具 `document_to_docx`，审计记录进 `output/tool_calls.jsonl`）：
-
-```bash
-# 直接转换
-python -c "from comps_agent import tools; print(tools.value('document_to_docx', \
-  path='合同.pdf', out_path='合同-可编辑.docx'))"
-
-# 导出前脱敏（保留头尾 + 黄色底纹标注）
-python -c "from comps_agent import tools; print(tools.value('document_to_docx', \
-  path='合同.pdf', out_path='合同-脱敏.docx', rules=['phone','idcard','bank'], \
-  keywords=['项目代号'], style='partial', mark_masks=True))"
-```
-
-HTTP 接口（GUI 用的就是它们）：
-
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET | `/api/desens/options` | 规则清单、遮蔽方式、还原方式、OCR / pdfminer 是否就绪 |
-| POST | `/api/desens/convert` | 入参 `{files, rules, keywords, style, mode, mark_masks, force_ocr, use_cache}`，返回预览 HTML + 统计 + 下载地址 |
-| GET | `/api/desens/files/<job_id>/<文件名>` | 下载产出的 `.docx`（中文名按 RFC 5987 编码，路径做了越界校验） |
-
-产出落在 `output/desens/<时间戳>-<随机串>/`，与同行比较的任务目录分开，便于按次清理。
-
-几个要说清的边界：
-
-- **脱敏是"改写文本"，不是"涂黑原稿"**：它按规则替换版面模型里的文字（正则 + 左优先不重叠），
-  原始文件不会被改动，也不做图片内文字的识别与遮盖（图里的字要遮请在原稿上处理）。
-  金额规则只在带币种符号或「元 / 万元 / 亿元」时才命中，避免把普通数字全遮掉。
-- **扫描件拿不到坐标**：内网 PaddleOCR-VL 网关只回结构化 Markdown，没有逐行 bbox，所以
-  扫描件只能做「结构还原」；数字版 PDF 仍按本地坐标还原版式。
-- **坐标还原不是像素级复制**：字体替换（原稿是嵌入子集字体）、行距取整、表格列宽取整
-  都会带来几个点的偏差；复杂的多栏 / 表单类版面建议用 `绝对定位` 模式，或在 Word 里微调。
-- **没有 Unicode 映射的字形**：原稿用子集字体时，个别字符会被 pdfminer 读成 `(cid:NNN)`。
-  只有最确定的一个（项目符号 `(cid:127)` → `•`）会被还原，其余原样保留，并在页面「说明」
-  里写明有几处——不猜字形，免得把内容改错。
-- 只处理**单份文件**：一次一份，避免产出物与来源对不上号。
-
-## 四、同花顺 MCP 数据链路
-
-当前版本的外部金融数据只来自同花顺 iFinD MCP。旧的 HTTP iFinD、腾讯自选股、
-SEC EDGAR、Nasdaq 行情和 DuckDuckGo 搜索适配器均已删除。
-
-前置条件：
-
-- Node.js 14+；
-- 项目已内置官方 `ifind-finance-data` 1.6.0，首次启动会自动安装；也可双击
-  `install-ifind-skill.bat` 手动安装/修复；
-- 启动网页后，在右上角「iFinD 设置」填写每个使用者自己的 MCP API Key。
-
-默认 Skill 目录：
-
-```text
-~/.codex/skills/ifind-finance-data
-```
-
-如果安装在别处，在 `.env` 设置：
-
-```bash
-IFIND_MCP_SKILL_DIR=/absolute/path/to/ifind-finance-data
-```
-
-网页右上角有显式的「iFinD 设置」按钮，可查看配置状态并直接更换 API Key。设置接口只允许本机访问，新 Key 不回显、不写入浏览器存储或项目目录；保存到本机 Skill 的 `config/mcp_config.json` 后，下一次工具调用立即生效，无需重启网页服务。
-
-> 不要把个人 iFinD API Key 写入 `vendor/`、README 或 Git。其他人下载项目后应各自在「iFinD 设置」中填写自己的 Key。
-
-### 4.1 Agent 与 MCP 工具
-
-网页顶部「金融研究 Agent」提供自然语言研究入口。运行路径：
-
-```text
-用户问题
-→ 模型选择工具
-→ 同花顺 MCP
-→ 标准化数据与确定性计算
-→ 模型基于结果回答
-→ 需要时生成同行比较报告
-```
-
-MCP 当前提供 38 个只读工具，覆盖：
-
-- A 股选股、财务、行情、股东、事件、风险和 ESG；
-- 港股和美股；
-- 基金、债券、指数板块、期货；
-- 公告、新闻和热点事件语义搜索；
-- 宏观及行业 EDB 数据。
-
-每个问题最多执行 8 次工具调用。完整工具结果保存到
-`output/agent_sessions/<session-id>/raw/`，模型只接收摘要，避免上下文过载。
-
-同行业务能力分为六个 Skill：
-
-1. `resolve_peer_set`：确认目标与候选可比公司；
-2. `fetch_peer_dataset`：批量获取并标准化 MCP 数据；
-3. `build_peer_tables`：生成估值、经营、可比范围和数据质量表；
-4. `build_peer_charts`：生成估值柱状图、增长利润率图和增长估值气泡图；
-5. `analyze_peer_structure`：生成固定七段行业架构分析；
-6. `run_peer_analysis`：一次完成取数、计算、制表、作图和固定报告；
-7. `export_peer_report`：按数据集导出 Word/PDF。
-
-用户明确要求“同行分析”或“可比公司报告”时，Agent 直接返回
-`run_peer_analysis` 的固定报告，不再另写一套替代结构。只要求表格或架构分析时，
-可以分别调用 `build_peer_tables` 和 `analyze_peer_structure`。
-只要求图表时调用 `build_peer_charts`，返回 SVG、Markdown 图片引用和数据。
-
-聊天回答由服务端安全渲染 Markdown，因此表格会显示为 HTML 表格；原始 Markdown
-仍保留用于复制和导出。会话右侧同时提供报告预览和文件下载。
-
-Agent 聊天框支持在提问时同时添加多个文件。附件保存到
-`output/agent_sessions/<session-id>/uploads/`，然后复用 `documents.read_documents()`：
-先用本地代码解析；解析失败、乱码、扫描件或水印文字才会进入内网 PaddleOCR-VL 兜底。
-解析结果作为本轮问题上下文交给 Agent，附件名称、类型、字符数和解析说明会随消息显示。
-
-### 4.2 口径：TTM 与时点值
-
-- 利润表使用 TTM：`本期累计 + 上年全年 − 上年同期累计`；
-- 资产负债表使用最新报告期时点值；
-- 市值使用交易日价格 × 交易日股本；
-- 汇率来自 MCP EDB，取不到可靠汇率时不生成跨币种倍数；
-- TTM、EV 和估值倍数由 `finance_math.py` 计算，不交给模型做算术。
-
-报告期由 `latest_report_period()` 按法定披露截止日选择。没有数据或字段无法解析时
-保留为空并说明原因，不通过模型记忆补全。
-
-### 4.3 调试与测试
-
-离线测试：
+### 测试
 
 ```bash
 .venv/bin/python -m unittest discover -s tests -t . -v
 node tests/test_agent_ui.mjs
+node tests/test_kb_qa_ui.mjs
 ```
 
-真实 MCP 冒烟测试会消耗少量 MCP 请求额度：
+Windows 使用：
+
+```powershell
+.venv\Scripts\python.exe -m unittest discover -s tests -t . -v
+```
+
+真实 MCP 冒烟测试会消耗少量 iFinD 请求额度：
+
+```powershell
+.venv\Scripts\python.exe tests\agent_live_smoke.py
+```
+
+---
+
+## 八、常见问题
+
+### 1. 首次启动很慢
+
+首次运行需要下载运行环境、安装依赖、校验模型网关并安装 iFinD Skill。后续启动会快很多。
+
+### 2. 提示找不到 Python
+
+不要手动安装，先直接重新双击 `start-web-windows.bat`。启动引导会尝试下载官方 Python 到项目内的 `.bootstrap`。
+
+如果公司网络无法访问 python.org，需要配置代理、内部镜像，或由管理员预先安装 Python 3.12。
+
+### 3. 同事无法访问网页
+
+按顺序检查：
+
+1. 主机窗口不能关闭；
+2. 使用「同事访问」链接，不要用 `127.0.0.1`；
+3. `netstat -ano | findstr :8765` 是否监听在 `0.0.0.0`；
+4. Windows 防火墙是否放行 8765；
+5. 双方是否在同一可互访网段；
+6. WiFi 是否启用了客户端隔离或访客网络隔离。
+
+### 4. 页面能打开，但 Agent 提示模型不可用
+
+检查：
+
+- 当前电脑是否能访问公司内网模型网关；
+- `.env` 中 API Key 和网关地址是否正确；
+- 是否需要连接公司 VPN；
+- 模型名是否仍然有效；
+- 启动窗口打印的网关自检结果。
+
+### 5. 知识库显示“向量未就绪”
+
+可能是：
+
+- 没有使用项目 `.venv` 启动；
+- `KB_EMBEDDING_*` 未配置；
+- 内网 Embedding 模型不可达；
+- 更换模型后还没有重建向量索引。
+
+可以使用 `kb_vector status` 查看状态，再用 `kb_vector rebuild` 补算。
+
+### 6. iFinD 查询失败
+
+检查：
+
+- 网页右上角「iFinD 设置」中是否填写了自己的 Key；
+- Skill 是否已经安装；
+- Node.js 是否可用；
+- 当前电脑是否能访问 iFinD MCP 服务；
+- 是否只是单个工具或数据权限不可用。
+
+### 7. `.venv` 要不要拷贝给别人
+
+不要。
+
+`.venv` 包含本机 Python 解释器、依赖路径和缓存，跨电脑复制容易失效。其他人下载项目后首次双击 `start-web-windows.bat`，程序会自动重建。
+
+### 8. API Key 会不会被上传到 GitHub
+
+不会。以下内容默认被 `.gitignore` 忽略：
 
 ```text
-.venv/bin/python tests/agent_live_smoke.py
+.env
+.venv/
+.bootstrap/
+.cache/
+output/
 ```
 
-### 4.4 金融业的 EV 倍数排除规则
+iFinD Key 保存在用户目录下的 Skill 配置中，也不进入项目仓库。
 
-银行、券商、保险的资产负债表与工商企业不可比：负债端主要是客户存款、客户保证金、
-卖出回购与同业拆借，资产端有大量客户资金与自营金融资产——这些是它们的**经营标的**，
-不是为经营资产融资借来的钱。于是 `EV = 市值 + 债务 − 现金` 这个式子在它们身上失去
-业务含义，算出来的 EV/Revenue 看着再低也不能横向比（本组中信证券就是活例子）。
+---
 
-规则（`models.classify_financial` + `metrics.median_by_group`）：
+## 九、当前边界与后续方向
 
-- **分类依据优先用行业标签**，使用 MCP 公司资料返回的行业分类（如 非银金融 / 银行），
-  缺失时才退回公司名关键字。
-  **有标签时绝不用关键词推翻它**——否则「财富趋势」（做证券行情交易软件，行业=计算机）
-  会因为业务描述里有"证券"被误伤成券商。
-- **任何 `ev_` 前缀的指标都排除金融企业**（不只是 EV/Revenue、EV/Gross Profit；
-  以后加 EV/EBITDA、EV/FCF 会自动纳入，不用改代码）。
-- **不删数据**：被排除公司的市值、EV、PE/PB、收入、利润率照常保留并展示，
-  EV 倍数在表里带 `†` 标记，供审计追溯。
-- **不把缺失/不适用当 0**：`median_of` 先滤掉 `None`，被排除的公司直接不进样本。
-- **Rule of 40、PE、PB 不受影响**——它们不含 EV，金融企业照常参与统计。
-  报告会写清这两类指标的样本量不同（EV 倍数 4 家 vs Rule of 40 6 家）。
+当前版本是内网可用的 Demo，不是公网 SaaS 成品：
 
-报告里新增「估值口径说明」一节，内容全部从实际计算结果生成：点名列出被排除的公司与
-子行业、解释结构差异、给出 PE/PB 的样本量与中位数及缺失原因。
+- 网页服务使用 Python 标准库 HTTP Server；
+- 会话和知识库使用本地 SQLite；
+- 局域网访问口令是粗粒度访问控制；
+- 没有正式账号、组织权限、HTTPS 和审计后台；
+- 长任务依赖单机进程，不适合直接承担高并发生产流量。
 
-**已知覆盖缺口**：部分小市值或新上市标的可能没有完整行业字段；没有任何行业依据时
-不作金融判定，宁可不排除也不误伤。
+后续演进方向见 [ROADMAP.md](./ROADMAP.md)，知识库设计细节见 [KB_DESIGN.md](./KB_DESIGN.md)。
 
-> **一个已实测的口径坑**：MCP 返回的 PE / PB 与
-> "市值 ÷ 我们自己算的 TTM 归母"**对不上**——同一交易日它给 PE=82.4，而
-> 1502 亿市值 ÷ 36.56 亿 TTM 归母 = 41.1，正好差 2 倍，说明它用的是另一套口径
-> （大概率扣非归母或不同年化方式）。所以报告里不要把它和我们自算的倍数混在一张表里。
-> 另外实测总股本会因送转变化，算市值必须取**交易日当天**的股本，不能拿报告期的。
+如果要部署到公网，建议增加：
 
-> 注意：MCP 未返回的字段会保持为空，对应市值/EV 可能显示 n/a。
+1. Nginx 或其他反向代理；
+2. HTTPS；
+3. 公司 SSO/账号体系；
+4. 独立任务队列；
+5. 持久化数据库与备份；
+6. 更细粒度的数据权限和审计。
 
-## 五、输出示例
+---
 
-默认输出与参考报告同源同口径：核心可比组（SNOW/MDB/ESTC/TDC）中位数
-EV/Revenue 7.4x、EV/GP 10.0x，全组中位数（含 PLTR）EV/Revenue 21.9x；SNOW 自身
-EV/Revenue 21.9x、EV/GP 32.6x、Rule of 40 50.4。
+## 十、一句话总结
 
-> 口径说明：本 agent 的数字是「从原始输入一次性重算」得到的。原始参考报告在
-> 市值、EV、营收、毛利率等字段各自做了多次四舍五入，因此少数推导倍数可能与手写
-> 报告有 ±0.1 的尾差（例如 MDB EV/Revenue 9.9x vs 9.8x）。这正是「计算引擎可审计、
-> 可复现」的代价，也便于换成真实数据源后自动重算。
-
-> 免责声明：本 agent 生成内容基于公开数据与量化分析，仅供参考，不构成投资建议。
+**下载项目后，在 Windows 主机双击 `start-web-windows.bat`，填写本机模型和 iFinD Key，把启动窗口打印的「同事访问」链接发给同一局域网同事即可使用；代码侧由 Web 接入层、Agent 编排层、统一工具层、内网模型层和确定性金融计算层组成。**
